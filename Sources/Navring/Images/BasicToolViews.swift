@@ -1,0 +1,664 @@
+import AppKit
+import SwiftUI
+
+private func fileSize(_ url: URL) -> Int {
+    ((try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize) ?? 0
+}
+
+struct CompressToolView: View {
+    @Environment(\.closeTool) private var closeTool
+    let urls: [URL]
+    @State private var image: CGImage?
+    @State private var compressedImage: CGImage?
+    @State private var compressedBytes = 0
+    @State private var compressedQuality = 0.0
+    @State private var compressedPixels = 0
+    @State private var error: String?
+    @State private var quality = 0.75
+    @State private var maxPixels = "2560"
+    @State private var targetMB = ""
+    @State private var previewTask: Task<Void, Never>?
+
+    init(urls: [URL], initialImage: CGImage? = nil) {
+        self.urls = urls
+        _image = State(initialValue: initialImage)
+    }
+
+    private var targetBytes: Int? {
+        guard let value = Double(targetMB), value > 0 else { return nil }
+        return Int(value * 1024 * 1024)
+    }
+
+    private var maxPixelValue: Int? {
+        guard !maxPixels.isEmpty else { return nil }
+        guard let value = Int(maxPixels), value > 0 else { return nil }
+        return value
+    }
+
+    private var settingsError: String? {
+        if !maxPixels.isEmpty && maxPixelValue == nil { return "Largest side must be a positive whole number." }
+        if !targetMB.isEmpty && targetBytes == nil { return "Target must be a positive number of megabytes." }
+        return nil
+    }
+
+    var body: some View {
+        ToolLayout {
+            ImagePreview(image: compressedImage ?? image, message: "Making preview…")
+        } controls: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Quality")
+                    Slider(value: $quality, in: 0.05...1)
+                        .accessibilityLabel("JPEG quality")
+                    Text("\(Int(quality * 100))%").frame(width: 42, alignment: .trailing)
+                }
+                HStack {
+                    Text("Largest side")
+                    TextField("Pixels", text: $maxPixels)
+                        .frame(width: 90)
+                        .accessibilityLabel("Largest side in pixels")
+                    Text("Target MB")
+                    TextField("Optional", text: $targetMB)
+                        .frame(width: 90)
+                        .accessibilityLabel("Target size in megabytes")
+                    if targetBytes != nil { Text("Target wins over quality").foregroundStyle(.secondary) }
+                }
+                HStack {
+                    if let url = urls.first, fileSize(url) > 0 { Text("Now \(byteString(fileSize(url)))") }
+                    Spacer()
+                    if compressedBytes > 0 {
+                        Text("New \(byteString(compressedBytes))")
+                            .fontWeight(.semibold)
+                        if compressedPixels > 0 { Text("largest side \(compressedPixels)").foregroundStyle(.secondary) }
+                        if compressedQuality > 0 { Text("quality \(Int(compressedQuality * 100))%").foregroundStyle(.secondary) }
+                    }
+                }
+                if let settingsError { Text(settingsError).foregroundStyle(.orange) }
+                else if let error { Text(error).foregroundStyle(.orange) }
+            }
+        } actions: {
+            Button("Copy compressed image") {
+                if let compressedImage { copyImage(compressedImage) }
+            }
+            .disabled(compressedImage == nil)
+            Button("Save copy") { save() }
+                .keyboardShortcut("s", modifiers: .command)
+                .disabled(image == nil || settingsError != nil)
+        }
+        .task { await loadIfNeeded() }
+        .onChange(of: quality) { schedulePreview() }
+        .onChange(of: maxPixels) { schedulePreview() }
+        .onChange(of: targetMB) { schedulePreview() }
+        .onDisappear { previewTask?.cancel() }
+        .onExitCommand { closeTool() }
+    }
+
+    private func loadIfNeeded() async {
+        if image != nil { schedulePreview(); return }
+        guard let url = urls.first else { return }
+        do { image = try await loadImageAsync(url, fullSize: true); schedulePreview() }
+        catch { self.error = error.localizedDescription }
+    }
+
+    private func schedulePreview() {
+        previewTask?.cancel()
+        guard let image else { return }
+        let qualityCopy = quality
+        let targetCopy = targetBytes
+        let maxCopy = maxPixelValue
+        previewTask = Task {
+            try? await Task.sleep(for: .milliseconds(180))
+            guard !Task.isCancelled else { return }
+            do {
+                let result = try await Task.detached(priority: .userInitiated) {
+                    if let targetCopy {
+                        let compressed = try ImageEngine.compressToTarget(image, targetBytes: targetCopy, maxPixelSize: maxCopy)
+                        return (compressed.data, compressed.quality, compressed.pixelSize)
+                    }
+                    let data = try ImageEngine.compressedData(image, quality: qualityCopy, maxPixelSize: maxCopy)
+                    return (data, qualityCopy, maxCopy ?? max(image.width, image.height))
+                }.value
+                guard !Task.isCancelled else { return }
+                let decoded = try ImageEngine.decode(result.0)
+                compressedImage = decoded
+                compressedBytes = result.0.count
+                compressedQuality = result.1
+                compressedPixels = max(decoded.width, decoded.height)
+                error = nil
+            } catch is CancellationError {
+            } catch {
+                if !Task.isCancelled { self.error = error.localizedDescription }
+            }
+        }
+    }
+
+    private func save() {
+        Jobs.run("Compress images") { progress in
+            try await ImageEngine.compressAndWrite(urls, quality: quality, maxPixelSize: maxPixelValue, targetBytes: targetBytes, progress: progress)
+        }
+        closeTool()
+    }
+}
+
+struct PDFPageThumbnail: View {
+    let url: URL
+    @State private var image: CGImage?
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .fill(Color.white.opacity(0.08))
+            if let image {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .scaledToFit()
+                    .padding(2)
+            } else {
+                Image(systemName: "photo")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: 42, height: 54)
+        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        .task { image = try? await loadImageAsync(url) }
+        .accessibilityLabel("\(url.lastPathComponent) page thumbnail")
+    }
+}
+
+struct ConvertPDFToolView: View {
+    @Environment(\.closeTool) private var closeTool
+    @State private var ordered: [URL]
+
+    init(urls: [URL]) { _ordered = State(initialValue: urls) }
+
+    var body: some View {
+        ToolLayout {
+            List {
+                ForEach(ordered, id: \.self) { url in
+                    HStack {
+                        PDFPageThumbnail(url: url)
+                        Text(url.lastPathComponent).lineLimit(1)
+                        Spacer()
+                        Button("Move up") { move(url, offset: -1) }
+                            .disabled(ordered.first == url)
+                        Button("Move down") { move(url, offset: 1) }
+                            .disabled(ordered.last == url)
+                    }
+                    .controlSize(.small)
+                }
+                .onMove { indices, offset in ordered.move(fromOffsets: indices, toOffset: offset) }
+            }
+            .frame(minHeight: 320)
+        } controls: {
+            Text("Pages are written in this order. Drag rows or use the move buttons.")
+                .foregroundStyle(.secondary)
+        } actions: {
+            Button("Save PDF") {
+                let urls = ordered
+                Jobs.run("Make PDF") { progress in try await ImageEngine.convertToPDF(urls: urls, progress: progress) }
+                closeTool()
+            }
+            .keyboardShortcut("s", modifiers: .command)
+            .disabled(ordered.isEmpty)
+        }
+        .onExitCommand { closeTool() }
+    }
+
+    private func move(_ url: URL, offset: Int) {
+        guard let index = ordered.firstIndex(of: url) else { return }
+        let destination = index + offset
+        guard ordered.indices.contains(destination) else { return }
+        ordered.move(fromOffsets: IndexSet(integer: index), toOffset: destination > index ? destination + 1 : destination)
+    }
+}
+
+struct ResizeExactToolView: View {
+    @Environment(\.closeTool) private var closeTool
+    let urls: [URL]
+    @State private var image: CGImage?
+    @State private var width = 1920
+    @State private var height = 1080
+    @State private var mode = ResizeMode.fit
+
+    init(urls: [URL], initialImage: CGImage? = nil) {
+        self.urls = urls
+        _image = State(initialValue: initialImage)
+    }
+
+    var body: some View {
+        ToolLayout {
+            ImagePreview(image: image)
+        } controls: {
+            HStack {
+                Stepper("Width \(width)", value: $width, in: 1...20000)
+                    .accessibilityLabel("Width in pixels")
+                Stepper("Height \(height)", value: $height, in: 1...20000)
+                    .accessibilityLabel("Height in pixels")
+                Picker("Fit", selection: $mode) {
+                    Text("Fit").tag(ResizeMode.fit)
+                    Text("Fill").tag(ResizeMode.fill)
+                    Text("Stretch").tag(ResizeMode.stretch)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .accessibilityLabel("Resize mode")
+                .frame(width: 230)
+            }
+        } actions: {
+            Button("Save copy") {
+                Jobs.run("Resize images") { progress in
+                    try await ImageEngine.resizeAndWrite(urls, maxDimension: nil, exact: CGSize(width: width, height: height), mode: mode, suffix: "resized", progress: progress)
+                }
+                closeTool()
+            }
+            .keyboardShortcut("s", modifiers: .command)
+        }
+        .task {
+            if image == nil, let first = urls.first { image = try? await loadImageAsync(first) }
+        }
+        .onExitCommand { closeTool() }
+    }
+}
+
+struct BackgroundRemoveToolView: View {
+    @Environment(\.closeTool) private var closeTool
+    let url: URL
+    @State private var source: CGImage?
+    @State private var cutout: CGImage?
+    @State private var error: String?
+
+    init(url: URL, initialImage: CGImage? = nil, initialCutout: CGImage? = nil) {
+        self.url = url
+        _source = State(initialValue: initialImage)
+        _cutout = State(initialValue: initialCutout)
+    }
+
+    var body: some View {
+        ToolLayout {
+            ImagePreview(image: cutout ?? source, message: "Removing background…")
+        } controls: {
+            HStack {
+                if cutout == nil { ProgressView().controlSize(.small); Text("Finding the foreground") }
+                else { Text("Transparent PNG ready") }
+                if let error { Text(error).foregroundStyle(.orange) }
+            }
+        } actions: {
+            Button("Copy cutout") { if let cutout { copyImage(cutout) } }
+                .keyboardShortcut("c", modifiers: .command)
+                .disabled(cutout == nil)
+            Button("Save PNG") { save() }
+                .keyboardShortcut("s", modifiers: .command)
+                .disabled(cutout == nil)
+        }
+        .task { await prepare() }
+        .onExitCommand { closeTool() }
+    }
+
+    private func prepare() async {
+        guard source == nil || cutout == nil else { return }
+        do {
+            let loaded: CGImage
+            if let source { loaded = source } else { loaded = try await loadImageAsync(url, fullSize: true) }
+            source = loaded
+            let removed = try await Task.detached(priority: .userInitiated) { try ImageEngine.removeBackground(loaded) }.value
+            cutout = removed
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func save() {
+        guard let cutout else { return }
+        Jobs.run("Save cutout") { _ in
+            let destination = Output.sibling(of: url, suffix: "cutout", ext: ImageFormat.png.ext)
+            try await ImageEngine.write(cutout, format: .png, to: destination)
+            return JobResult(message: "Cutout saved", urls: [destination])
+        }
+        closeTool()
+    }
+}
+
+struct BackgroundAddToolView: View {
+    @Environment(\.closeTool) private var closeTool
+    let url: URL
+    @State private var image: CGImage?
+    @State private var output: CGImage?
+    @State private var color = Color.white
+    @State private var gradientColor = Color.blue
+    @State private var useGradient = false
+    @State private var padding = 48.0
+    @State private var shadowRadius = 18.0
+    @State private var shadowOpacity = 0.35
+    @State private var task: Task<Void, Never>?
+
+    init(url: URL, initialImage: CGImage? = nil) {
+        self.url = url
+        _image = State(initialValue: initialImage)
+    }
+
+    var body: some View {
+        ToolLayout {
+            ImagePreview(image: output ?? image)
+        } controls: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    ColorPicker("Background", selection: $color)
+                    Toggle("Gradient", isOn: $useGradient)
+                    ColorPicker("Gradient end", selection: $gradientColor).disabled(!useGradient)
+                }
+                HStack {
+                    Text("Padding")
+                    Slider(value: $padding, in: 0...240).accessibilityLabel("Padding")
+                    Text("\(Int(padding)) px").frame(width: 54, alignment: .trailing)
+                }
+                HStack {
+                    Text("Shadow")
+                    Slider(value: $shadowRadius, in: 0...80).accessibilityLabel("Shadow blur")
+                    Slider(value: $shadowOpacity, in: 0...1).frame(width: 100).accessibilityLabel("Shadow opacity")
+                }
+            }
+        } actions: {
+            Button("Copy image") { copyOutput() }.disabled(image == nil)
+                .keyboardShortcut("c", modifiers: .command)
+            Button("Save PNG") { save() }
+                .keyboardShortcut("s", modifiers: .command)
+                .disabled(image == nil)
+        }
+        .task { await load() }
+        .onChange(of: color) { renderPreview() }
+        .onChange(of: gradientColor) { renderPreview() }
+        .onChange(of: useGradient) { renderPreview() }
+        .onChange(of: padding) { renderPreview() }
+        .onChange(of: shadowRadius) { renderPreview() }
+        .onChange(of: shadowOpacity) { renderPreview() }
+        .onDisappear { task?.cancel() }
+        .onExitCommand { closeTool() }
+    }
+
+    private func load() async {
+        guard image == nil else { renderPreview(); return }
+        image = try? await loadImageAsync(url)
+        renderPreview()
+    }
+
+    private func settings() -> (String, String?, Int, Double, Double) {
+        (hexString(for: color), useGradient ? hexString(for: gradientColor) : nil, Int(padding), shadowRadius, shadowOpacity)
+    }
+
+    private func renderPreview() {
+        task?.cancel()
+        guard let image else { return }
+        let setting = settings()
+        task = Task {
+            try? await Task.sleep(for: .milliseconds(100))
+            guard !Task.isCancelled else { return }
+            output = try? await Task.detached(priority: .userInitiated) {
+                try ImageEngine.addBackground(image, colorHex: setting.0, gradientHex: setting.1, padding: setting.2, shadowRadius: setting.3, shadowOpacity: setting.4)
+            }.value
+        }
+    }
+
+    private func renderFull() async throws -> CGImage {
+        let loaded = try await loadImageAsync(url, fullSize: true)
+        let setting = settings()
+        return try await Task.detached(priority: .userInitiated) {
+            try ImageEngine.addBackground(loaded, colorHex: setting.0, gradientHex: setting.1, padding: setting.2, shadowRadius: setting.3, shadowOpacity: setting.4)
+        }.value
+    }
+
+    private func copyOutput() {
+        Task {
+            do { copyImage(try await renderFull()) }
+            catch { Jobs.fail(error.localizedDescription) }
+        }
+    }
+
+    private func save() {
+        let setting = settings()
+        Jobs.run("Add background") { _ in
+            let loaded = try ImageEngine.load(url)
+            let rendered = try ImageEngine.addBackground(loaded, colorHex: setting.0, gradientHex: setting.1, padding: setting.2, shadowRadius: setting.3, shadowOpacity: setting.4)
+            let destination = Output.sibling(of: url, suffix: "background", ext: ImageFormat.png.ext)
+            try await ImageEngine.write(rendered, format: .png, to: destination)
+            return JobResult(message: "Image saved", urls: [destination])
+        }
+        closeTool()
+    }
+}
+
+struct CollageToolView: View {
+    @Environment(\.closeTool) private var closeTool
+    let urls: [URL]
+    @State private var images: [CGImage]
+    @State private var output: CGImage?
+    @State private var layout = CollageLayout.grid
+    @State private var spacing = 24.0
+    @State private var background = Color.white
+    @State private var format = ImageFormat.jpg
+    @State private var task: Task<Void, Never>?
+
+    init(urls: [URL], initialImages: [CGImage] = []) {
+        self.urls = urls
+        _images = State(initialValue: initialImages)
+    }
+
+    var body: some View {
+        ToolLayout {
+            ImagePreview(image: output, message: "Making collage…")
+        } controls: {
+            HStack(spacing: 16) {
+                Picker("Layout", selection: $layout) {
+                    ForEach(CollageLayout.allCases) { Text($0.title).tag($0) }
+                }
+                .frame(width: 210)
+                HStack {
+                    Text("Spacing")
+                    Slider(value: $spacing, in: 0...120).accessibilityLabel("Spacing")
+                    Text("\(Int(spacing)) px").frame(width: 52, alignment: .trailing)
+                }
+                ColorPicker("Background", selection: $background)
+                Picker("Format", selection: $format) {
+                    Text("JPG").tag(ImageFormat.jpg)
+                    Text("PNG").tag(ImageFormat.png)
+                }
+                .frame(width: 130)
+            }
+        } actions: {
+            Button("Copy collage") { copyCollage() }
+                .keyboardShortcut("c", modifiers: .command)
+                .disabled(urls.count < 2)
+            Button("Save copy") { save() }
+                .keyboardShortcut("s", modifiers: .command)
+                .disabled(urls.count < 2)
+        }
+        .task { await load() }
+        .onChange(of: layout) { renderPreview() }
+        .onChange(of: spacing) { renderPreview() }
+        .onChange(of: background) { renderPreview() }
+        .onDisappear { task?.cancel() }
+        .onExitCommand { closeTool() }
+    }
+
+    private func load() async {
+        guard images.isEmpty else { renderPreview(); return }
+        var loaded: [CGImage] = []
+        for url in urls {
+            if let image = try? await loadImageAsync(url) { loaded.append(image) }
+        }
+        images = loaded
+        renderPreview()
+    }
+
+    private func renderPreview() {
+        task?.cancel()
+        guard !images.isEmpty else { return }
+        let input = images
+        let chosenLayout = layout
+        let gap = Int(spacing)
+        let hex = hexString(for: background)
+        task = Task {
+            try? await Task.sleep(for: .milliseconds(100))
+            guard !Task.isCancelled else { return }
+            output = try? await Task.detached(priority: .userInitiated) {
+                try ImageEngine.collage(input, layout: chosenLayout, spacing: gap, backgroundHex: hex)
+            }.value
+        }
+    }
+
+    private func renderFull() async throws -> CGImage {
+        let input = try await Task.detached(priority: .userInitiated) {
+            try urls.map { try ImageEngine.load($0) }
+        }.value
+        let chosenLayout = layout
+        let gap = Int(spacing)
+        let hex = hexString(for: background)
+        return try await Task.detached(priority: .userInitiated) {
+            try ImageEngine.collage(input, layout: chosenLayout, spacing: gap, backgroundHex: hex)
+        }.value
+    }
+
+    private func copyCollage() {
+        Task {
+            do { copyImage(try await renderFull()) }
+            catch { Jobs.fail(error.localizedDescription) }
+        }
+    }
+
+    private func save() {
+        let chosenLayout = layout
+        let gap = Int(spacing)
+        let hex = hexString(for: background)
+        let chosenFormat = format
+        Jobs.run("Make collage") { _ in
+            let input = try urls.map { try ImageEngine.load($0) }
+            let rendered = try ImageEngine.collage(input, layout: chosenLayout, spacing: gap, backgroundHex: hex)
+            guard let first = urls.first else { throw ToolError("Choose at least two images.") }
+            let destination = Output.sibling(of: first, suffix: "collage", ext: chosenFormat.ext)
+            try await ImageEngine.write(rendered, format: chosenFormat, quality: 0.9, to: destination)
+            return JobResult(message: "Collage saved", urls: [destination])
+        }
+        closeTool()
+    }
+}
+
+struct ReadQRToolView: View {
+    @Environment(\.closeTool) private var closeTool
+    let url: URL
+    @State private var image: CGImage?
+    @State private var values: [String]
+    @State private var error: String?
+
+    init(url: URL, initialImage: CGImage? = nil, initialValues: [String] = []) {
+        self.url = url
+        _image = State(initialValue: initialImage)
+        _values = State(initialValue: initialValues)
+    }
+
+    var body: some View {
+        ToolLayout {
+            ImagePreview(image: image)
+        } controls: {
+            VStack(alignment: .leading, spacing: 8) {
+                if values.isEmpty {
+                    Text(error ?? (image == nil ? "Reading code…" : "No code found"))
+                        .foregroundStyle(error == nil ? Color.secondary : Color.orange)
+                } else {
+                    ForEach(values, id: \.self) { value in
+                        HStack {
+                            Text(value).textSelection(.enabled).lineLimit(2)
+                            Spacer()
+                            Button("Copy") { copyTextToPasteboard(value) }
+                        }
+                    }
+                }
+            }
+        } actions: {
+            Button("Copy all") { copyTextToPasteboard(values.joined(separator: "\n")) }
+                .keyboardShortcut("c", modifiers: .command)
+                .disabled(values.isEmpty)
+        }
+        .task { await read() }
+        .onExitCommand { closeTool() }
+    }
+
+    private func read() async {
+        guard values.isEmpty else { return }
+        do {
+            let loaded: CGImage
+            if let image { loaded = image } else { loaded = try await loadImageAsync(url, fullSize: true) }
+            image = loaded
+            values = try await Task.detached(priority: .userInitiated) { try ImageEngine.readBarcodes(loaded) }.value
+            if values.isEmpty { error = "No QR code or barcode was found." }
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+struct CopyTextToolView: View {
+    @Environment(\.closeTool) private var closeTool
+    let url: URL
+    @State private var image: CGImage?
+    @State private var text: String
+    @State private var error: String?
+
+    init(url: URL, initialImage: CGImage? = nil, initialText: String = "") {
+        self.url = url
+        _image = State(initialValue: initialImage)
+        _text = State(initialValue: initialText)
+    }
+
+    var body: some View {
+        ToolLayout {
+            HStack(spacing: 0) {
+                ImagePreview(image: image)
+                Divider()
+                TextEditor(text: $text)
+                    .font(.body)
+                    .padding(10)
+                    .frame(minWidth: 300)
+                    .accessibilityLabel("Recognized text")
+            }
+        } controls: {
+            HStack {
+                Text(text.isEmpty ? (error ?? "Recognizing text…") : "\(text.count) characters")
+                    .foregroundStyle(error == nil ? Color.secondary : Color.orange)
+                Spacer()
+                Text("Edit before copying if recognition missed a character")
+                    .foregroundStyle(.secondary)
+            }
+        } actions: {
+            Button("Copy text") { copyTextToPasteboard(text) }
+                .keyboardShortcut("c", modifiers: .command)
+                .disabled(text.isEmpty)
+            Button("Save text") { saveText() }
+                .keyboardShortcut("s", modifiers: .command)
+                .disabled(text.isEmpty)
+        }
+        .task { await recognize() }
+        .onExitCommand { closeTool() }
+    }
+
+    private func recognize() async {
+        guard text.isEmpty else { return }
+        do {
+            let loaded: CGImage
+            if let image { loaded = image } else { loaded = try await loadImageAsync(url, fullSize: true) }
+            image = loaded
+            text = try await Task.detached(priority: .userInitiated) { try ImageEngine.recognizeText(loaded) }.value
+            if text.isEmpty { error = "No text was found." }
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func saveText() {
+        let value = text
+        Jobs.run("Save text") { _ in
+            let destination = Output.sibling(of: url, suffix: "text", ext: "txt")
+            try await Output.write(to: destination) { temp in try value.write(to: temp, atomically: true, encoding: .utf8) }
+            return JobResult(message: "Text saved", urls: [destination])
+        }
+    }
+}

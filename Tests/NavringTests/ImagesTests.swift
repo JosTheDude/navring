@@ -1,0 +1,414 @@
+import AppKit
+import CoreImage
+import Foundation
+import ImageIO
+import Testing
+import UniformTypeIdentifiers
+@testable import Navring
+
+@Suite struct ImagesTests {
+    enum Fixture {
+        static func folder() throws -> URL {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("navring-images-tests-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            return url
+        }
+
+        static func cleanup(_ url: URL) {
+            try? FileManager.default.removeItem(at: url)
+        }
+
+        static func context(width: Int, height: Int, colorSpace: CGColorSpace? = nil) throws -> CGContext {
+            try ImageEngine.bitmapContext(width: width, height: height, colorSpace: colorSpace)
+        }
+
+        static func quadrants(width: Int = 200, height: Int = 160) throws -> CGImage {
+            let context = try context(width: width, height: height)
+            let w = CGFloat(width), h = CGFloat(height)
+            // Quartz y is upward, so these are visual top-left, top-right, bottom-left and bottom-right.
+            context.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+            context.fill(CGRect(x: 0, y: h / 2, width: w / 2, height: h / 2))
+            context.setFillColor(CGColor(srgbRed: 0, green: 0.8, blue: 0, alpha: 1))
+            context.fill(CGRect(x: w / 2, y: h / 2, width: w / 2, height: h / 2))
+            context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: w / 2, height: h / 2))
+            context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 0, alpha: 1))
+            context.fill(CGRect(x: w / 2, y: 0, width: w / 2, height: h / 2))
+            return try #require(context.makeImage())
+        }
+
+        static func noisy(width: Int = 800, height: Int = 800) throws -> CGImage {
+            let context = try context(width: width, height: height)
+            var seed: UInt32 = 42
+            func random() -> CGFloat {
+                seed = seed &* 1664525 &+ 1013904223
+                return CGFloat(seed % 255) / 255
+            }
+            for y in stride(from: 0, to: height, by: 8) {
+                for x in stride(from: 0, to: width, by: 8) {
+                    context.setFillColor(CGColor(srgbRed: random(), green: random(), blue: random(), alpha: 1))
+                    context.fill(CGRect(x: x, y: y, width: 8, height: 8))
+                }
+            }
+            return try #require(context.makeImage())
+        }
+
+        static func transparent() throws -> CGImage {
+            let context = try context(width: 80, height: 80)
+            context.clear(CGRect(x: 0, y: 0, width: 80, height: 80))
+            context.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 0.6))
+            context.fillEllipse(in: CGRect(x: 10, y: 10, width: 60, height: 60))
+            return try #require(context.makeImage())
+        }
+
+        static func text(_ text: String, width: Int = 1000, height: Int = 360) throws -> CGImage {
+            let image = NSImage(size: NSSize(width: width, height: height))
+            image.lockFocus()
+            NSColor.white.setFill()
+            NSRect(x: 0, y: 0, width: width, height: height).fill()
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 54, weight: .medium),
+                .foregroundColor: NSColor.black,
+            ]
+            (text as NSString).draw(in: NSRect(x: 34, y: 120, width: width - 68, height: 180), withAttributes: attributes)
+            image.unlockFocus()
+            var rect = NSRect(x: 0, y: 0, width: width, height: height)
+            return try #require(image.cgImage(forProposedRect: &rect, context: nil, hints: nil))
+        }
+
+        static func write(_ image: CGImage, to url: URL, format: ImageFormat = .png, metadata: [String: Any] = [:]) throws {
+            let data = try ImageEngine.encode(image, format: format, metadata: metadata as CFDictionary)
+            try data.write(to: url)
+        }
+
+        static func pixel(_ image: CGImage, x: Int, y: Int) throws -> (red: Int, green: Int, blue: Int, alpha: Int) {
+            let rep = NSBitmapImageRep(cgImage: image)
+            let color = try #require(rep.colorAt(x: x, y: y)).usingColorSpace(.sRGB)
+            let unwrapped = try #require(color)
+            return (Int((unwrapped.redComponent * 255).rounded()),
+                    Int((unwrapped.greenComponent * 255).rounded()),
+                    Int((unwrapped.blueComponent * 255).rounded()),
+                    Int((unwrapped.alphaComponent * 255).rounded()))
+        }
+    }
+
+    @MainActor @Test func imageItemIDsArePresentAndNested() {
+        func flatten(_ items: [RingItem]) -> [String] { items.flatMap { [$0.id] + flatten($0.children) } }
+        let ids = Set(flatten(ImagesModule.items))
+        for id in [
+            "image.convert", "image.convert.jpg", "image.convert.png", "image.convert.heic", "image.convert.tiff", "image.convert.pdf",
+            "image.compress", "image.resize", "image.resize.50percent", "image.resize.1080", "image.resize.1920", "image.resize.4k", "image.resize.exact",
+            "image.background", "image.background.remove", "image.background.add", "image.crop", "image.annotate", "image.redact",
+            "image.shareSafely", "image.collage", "image.readQR", "image.copyText",
+        ] {
+            #expect(ids.contains(id))
+        }
+        #expect(ImagesModule.items.allSatisfy { $0.rings == [.image] })
+        func flatItems(_ items: [RingItem]) -> [RingItem] { items + items.flatMap { flatItems($0.children) } }
+        for item in flatItems(ImagesModule.items) {
+            #expect(NSImage(systemSymbolName: item.symbol, accessibilityDescription: nil) != nil, "Missing SF Symbol \(item.symbol)")
+        }
+    }
+
+    @Test func orientationIsAppliedAndHugePreviewsAreDownsampled() async throws {
+        let folder = try Fixture.folder()
+        defer { Fixture.cleanup(folder) }
+        let image = try Fixture.quadrants(width: 1200, height: 600)
+        let source = folder.appendingPathComponent("oriented.png")
+        try Fixture.write(image, to: source, metadata: [kCGImagePropertyOrientation as String: 6])
+        let loaded = try ImageEngine.load(source)
+        #expect(loaded.width == 600)
+        #expect(loaded.height == 1200)
+        let preview = try ImageEngine.preview(source, maxPixelSize: 300)
+        #expect(max(preview.width, preview.height) <= 300)
+    }
+
+    @Test func jpegFlattensTransparencyOntoWhite() throws {
+        let image = try Fixture.transparent()
+        let data = try ImageEngine.encode(image, format: .jpg, quality: 0.9)
+        let decoded = try ImageEngine.decode(data)
+        let corner = try Fixture.pixel(decoded, x: 2, y: 2)
+        #expect(corner.red > 245 && corner.green > 245 && corner.blue > 245)
+    }
+
+    @Test func pngKeepsDisplayP3ColourSpace() throws {
+        guard let p3 = CGColorSpace(name: CGColorSpace.displayP3) else { return }
+        let context = try Fixture.context(width: 30, height: 30, colorSpace: p3)
+        context.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 30, height: 30))
+        let image = try #require(context.makeImage())
+        let decoded = try ImageEngine.decode(try ImageEngine.encode(image, format: .png))
+        #expect(decoded.colorSpace?.name == p3.name)
+    }
+
+    @Test func resizeCropRotateAndFlipProduceExpectedPixels() throws {
+        let image = try Fixture.quadrants(width: 200, height: 160)
+        let resized = try ImageEngine.resized(image, maxDimension: 100)
+        #expect(resized.width == 100)
+        #expect(resized.height == 80)
+
+        let crop = try ImageEngine.cropped(image, normalizedTopLeftRect: CGRect(x: 0, y: 0, width: 0.5, height: 0.5))
+        #expect(crop.width == 100)
+        #expect(crop.height == 80)
+        #expect(try Fixture.pixel(crop, x: 20, y: 20).red > 240)
+
+        let rotated = try ImageEngine.rotated(image, quarterTurnsClockwise: 1)
+        #expect(rotated.width == 160)
+        #expect(rotated.height == 200)
+        let flipped = try ImageEngine.flipped(image, horizontal: true)
+        #expect(try Fixture.pixel(flipped, x: 20, y: 20).green > 150)
+    }
+
+    @Test func exactResizeModesProduceExactDimensions() throws {
+        let image = try Fixture.quadrants(width: 400, height: 200)
+        for mode in [ResizeMode.fit, .fill, .stretch] {
+            let output = try ImageEngine.resizedExact(image, width: 320, height: 240, mode: mode)
+            #expect(output.width == 320)
+            #expect(output.height == 240)
+        }
+    }
+
+
+    @Test func pngHEICAndTIFFConversionEncodersWork() throws {
+        let image = try Fixture.quadrants(width: 120, height: 90)
+        for format in [ImageFormat.png, .heic, .tiff] {
+            let data = try ImageEngine.encode(image, format: format)
+            let decoded = try ImageEngine.decode(data)
+            #expect(decoded.width == image.width)
+            #expect(decoded.height == image.height)
+        }
+    }
+
+    @Test func conversionWritesJPGAndPDFWithoutTouchingOriginal() async throws {
+        let folder = try Fixture.folder()
+        defer { Fixture.cleanup(folder) }
+        let source = folder.appendingPathComponent("source.png")
+        try Fixture.write(try Fixture.quadrants(), to: source)
+        let before = try Data(contentsOf: source)
+        let converted = try await ImageEngine.convert([source], to: .jpg) { _ in }
+        #expect(converted.urls.count == 1)
+        #expect(converted.urls[0].pathExtension == "jpg")
+        #expect(FileManager.default.fileExists(atPath: converted.urls[0].path))
+        #expect(try Data(contentsOf: source) == before)
+
+        let second = folder.appendingPathComponent("second.png")
+        try Fixture.write(try Fixture.quadrants(width: 90, height: 130), to: second)
+        let pdf = try await ImageEngine.convertToPDF(urls: [source, second]) { _ in }
+        #expect(pdf.urls.count == 1)
+        #expect(pdf.urls[0].pathExtension == "pdf")
+        guard let document = CGPDFDocument(pdf.urls[0] as CFURL) else {
+            Issue.record("PDF did not open")
+            return
+        }
+        #expect(document.numberOfPages == 2)
+        #expect(document.page(at: 1)?.getBoxRect(.mediaBox).width == 200)
+        #expect(document.page(at: 1)?.getBoxRect(.mediaBox).height == 160)
+        #expect(document.page(at: 2)?.getBoxRect(.mediaBox).width == 90)
+        #expect(document.page(at: 2)?.getBoxRect(.mediaBox).height == 130)
+    }
+
+    @Test func targetCompressionReallyFitsAndReportsEncodedSize() throws {
+        let image = try Fixture.noisy()
+        let target = 50 * 1024
+        let result = try ImageEngine.compressToTarget(image, targetBytes: target, maxPixelSize: 800)
+        #expect(result.data.count < target)
+        #expect(result.data.count > 1024)
+        let decoded = try ImageEngine.decode(result.data)
+        #expect(max(decoded.width, decoded.height) == result.pixelSize || result.pixelSize == 800)
+    }
+
+    @Test func manualSolidRedactionDestroysPixelsAndMetadata() throws {
+        let folder = try Fixture.folder()
+        defer { Fixture.cleanup(folder) }
+        let image = try Fixture.quadrants(width: 200, height: 160)
+        let sensitiveMetadata: [String: Any] = [
+            kCGImagePropertyGPSDictionary as String: [kCGImagePropertyGPSLatitude as String: 51.5],
+            kCGImagePropertyExifDictionary as String: [kCGImagePropertyExifDateTimeOriginal as String: "2026:01:01 10:00:00"],
+        ]
+        let source = folder.appendingPathComponent("private.jpg")
+        try Fixture.write(image, to: source, format: .jpg, metadata: sensitiveMetadata)
+        let loaded = try ImageEngine.load(source)
+        let region = RedactionRegion(rect: CGRect(x: 0, y: 0, width: 0.5, height: 0.5), kind: .manual, text: "Manual")
+        let redacted = try RedactionEngine.apply(loaded, regions: [region])
+        let hidden = try Fixture.pixel(redacted, x: 30, y: 25)
+        #expect(hidden.red < 20 && hidden.green < 20 && hidden.blue < 20)
+        let untouched = try Fixture.pixel(redacted, x: 150, y: 120)
+        #expect(untouched.red > 180 && untouched.green > 180 && untouched.blue < 80)
+
+        let stripped = try RedactionEngine.encodeStripped(redacted, format: .jpg)
+        let output = folder.appendingPathComponent("stripped.jpg")
+        try stripped.write(to: output)
+        let metadata = try ImageEngine.metadata(from: output)
+        #expect(metadata[kCGImagePropertyGPSDictionary as String] == nil)
+        #expect(metadata[kCGImagePropertyExifDictionary as String] == nil)
+        let roundTrip = try ImageEngine.load(output)
+        #expect(roundTrip.width == redacted.width)
+        #expect(roundTrip.height == redacted.height)
+        let strippedPNG = try RedactionEngine.encodeStripped(redacted, format: .png)
+        #expect(try ImageEngine.decode(strippedPNG).width == redacted.width)
+    }
+
+    @Test func pixelateIsCoarseAndReplacesOriginalPixels() throws {
+        let image = try Fixture.noisy(width: 160, height: 160)
+        let region = RedactionRegion(rect: CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5), kind: .manual, text: "Manual", style: .pixelate)
+        let output = try RedactionEngine.apply(image, regions: [region])
+        var differences = 0
+        var colors = Set<String>()
+        for y in 44..<68 {
+            for x in 44..<68 {
+                let before = try Fixture.pixel(image, x: x, y: y)
+                let after = try Fixture.pixel(output, x: x, y: y)
+                if before != after { differences += 1 }
+                colors.insert("\(after.red),\(after.green),\(after.blue)")
+            }
+        }
+        #expect(differences > 200)
+        #expect(colors.count < 40)
+    }
+
+    @Test func privacyClassifierFindsSensitiveStrings() {
+        let text = "Jane Doe lives at 1 Infinite Loop, Cupertino, CA 95014. Call (415) 555-2671, email jane@example.com, visit https://example.com, card 4111 1111 1111 1111, code 123456, key ABCD-EFGH-IJKL."
+        let matches = PrivacyClassifier.matches(in: text)
+        let kinds = Set(matches.map(\.kind))
+        #expect(kinds.contains(.email))
+        #expect(kinds.contains(.phone))
+        #expect(kinds.contains(.link))
+        #expect(kinds.contains(.card))
+        #expect(kinds.contains(.code))
+        #expect(kinds.contains(.address))
+        #expect(kinds.contains(.name))
+    }
+
+    @Test func luhnAcceptsOnlyValidCardNumbers() {
+        #expect(PrivacyClassifier.luhn("4111111111111111"))
+        #expect(!PrivacyClassifier.luhn("4111111111111112"))
+        #expect(!PrivacyClassifier.luhn("123456"))
+    }
+
+    @MainActor @Test func annotationDocumentMovesDeletesUndoesAndRedoes() {
+        let document = AnnotationDocument()
+        document.beginInteraction()
+        let annotation = document.make(.box, at: CGPoint(x: 0.2, y: 0.2), colorHex: "#FF0000", width: 4)
+        document.insert(annotation)
+        document.endInteraction()
+        #expect(document.annotations.count == 1)
+        #expect(document.canUndo)
+
+        document.beginInteraction()
+        document.update(annotation.moved(by: CGPoint(x: 0.1, y: 0.1)))
+        document.endInteraction()
+        #expect(abs(document.annotations[0].start.x - 0.3) < 0.000001)
+
+        document.deleteSelected()
+        #expect(document.annotations.isEmpty)
+        document.undo()
+        #expect(document.annotations.count == 1)
+        document.redo()
+        #expect(document.annotations.isEmpty)
+    }
+
+    @Test func annotationRendererBurnsMarksIntoPixels() throws {
+        let image = try Fixture.quadrants(width: 200, height: 160)
+        let redaction = Annotation(kind: .redact, start: CGPoint(x: 0, y: 0), end: CGPoint(x: 0.5, y: 0.5), colorHex: "#000000", width: 4)
+        let arrow = Annotation(kind: .arrow, start: CGPoint(x: 0.6, y: 0.6), end: CGPoint(x: 0.9, y: 0.9), colorHex: "#FF0000", width: 4)
+        let output = try AnnotationRenderer.render(image, annotations: [redaction, arrow])
+        let hidden = try Fixture.pixel(output, x: 30, y: 25)
+        #expect(hidden.red < 20 && hidden.green < 20 && hidden.blue < 20)
+    }
+
+
+    @Test func renderedAnnotationTextIsReadableAndUpright() throws {
+        let context = try Fixture.context(width: 500, height: 260)
+        context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 500, height: 260))
+        let image = try #require(context.makeImage())
+        let text = Annotation(kind: .text, start: CGPoint(x: 0.18, y: 0.3), end: CGPoint(x: 0.18, y: 0.3), text: "HELLO 123", colorHex: "#000000", width: 6)
+        let output = try AnnotationRenderer.render(image, annotations: [text])
+        let recognized = try ImageEngine.recognizeText(output)
+        #expect(recognized.localizedCaseInsensitiveContains("HELLO"))
+        #expect(recognized.contains("123"))
+    }
+
+    @Test func collageAndBackgroundAdditionHaveExpectedDimensions() throws {
+        let first = try Fixture.quadrants(width: 300, height: 200)
+        let second = try Fixture.quadrants(width: 200, height: 300)
+        let collage = try ImageEngine.collage([first, second], layout: .grid, spacing: 24)
+        #expect(collage.width == 2024)
+        #expect(collage.height == 1000)
+        let background = try ImageEngine.addBackground(first, colorHex: "#112233", gradientHex: nil, padding: 20, shadowRadius: 0, shadowOpacity: 0)
+        #expect(background.width == 340)
+        #expect(background.height == 240)
+    }
+
+
+    @Test func visionBackgroundRemovalReturnsTransparentPNGSize() throws {
+        guard let image = DemoImage.make(width: 700, height: 500) else {
+            Issue.record("Demo image could not be created")
+            return
+        }
+        let cutout = try ImageEngine.removeBackground(image)
+        #expect(cutout.width == image.width)
+        #expect(cutout.height == image.height)
+        #expect(cutout.alphaInfo != .none)
+    }
+
+
+    @Test func animatedImagesLoadTheirFirstFrame() throws {
+        let folder = try Fixture.folder()
+        defer { Fixture.cleanup(folder) }
+        let first = try Fixture.quadrants(width: 80, height: 60)
+        let second = try Fixture.noisy(width: 80, height: 60)
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(data, UTType.gif.identifier as CFString, 2, nil) else {
+            Issue.record("GIF destination unavailable")
+            return
+        }
+        CGImageDestinationAddImage(destination, first, nil)
+        CGImageDestinationAddImage(destination, second, nil)
+        #expect(CGImageDestinationFinalize(destination))
+        let url = folder.appendingPathComponent("animated.gif")
+        try (data as Data).write(to: url)
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
+            Issue.record("GIF source unavailable")
+            return
+        }
+        #expect(CGImageSourceGetCount(source) == 2)
+        let loaded = try ImageEngine.load(url)
+        #expect(loaded.width == 80)
+        #expect(loaded.height == 60)
+    }
+
+    @Test func generatedQRCodeCanBeRead() throws {
+        guard let filter = CIFilter(name: "CIQRCodeGenerator") else {
+            Issue.record("QR generator unavailable")
+            return
+        }
+        filter.setValue(Data("https://example.com/navring".utf8), forKey: "inputMessage")
+        filter.setValue("M", forKey: "inputCorrectionLevel")
+        guard let output = filter.outputImage else {
+            Issue.record("QR generation failed")
+            return
+        }
+        let scaled = output.transformed(by: CGAffineTransform(scaleX: 12, y: 12))
+        let image = try ImageEngine.render(scaled)
+        let values = try ImageEngine.readBarcodes(image)
+        #expect(values.contains("https://example.com/navring"))
+    }
+
+    @Test func visionOCRFindsGeneratedText() throws {
+        let image = try Fixture.text("HELLO NAVRING 123")
+        let text = try ImageEngine.recognizeText(image)
+        #expect(text.localizedCaseInsensitiveContains("HELLO"))
+        #expect(text.contains("123"))
+    }
+
+    @Test func shareSafelyAnalyzerFindsSensitiveTextWithRegion() throws {
+        let image = try Fixture.text("Email jane@example.com")
+        let regions = try PrivacyAnalyzer.analyze(image)
+        #expect(regions.contains { $0.kind == .email })
+        if let email = regions.first(where: { $0.kind == .email }) {
+            #expect(email.rect.width > 0.01)
+            #expect(email.rect.height > 0.01)
+        }
+    }
+}
