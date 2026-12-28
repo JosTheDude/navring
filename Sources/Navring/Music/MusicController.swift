@@ -1,0 +1,148 @@
+import SwiftUI
+
+@MainActor final class MusicController: ObservableObject {
+    static let shared = MusicController()
+
+    @Published private(set) var playback: MusicPlaybackSnapshot = .inactive(.appleMusic)
+    @Published private(set) var lyricsState: LyricsLoadState = .idle
+    @Published var lyricsOpen = false {
+        didSet { MusicWindowController.shared.updateLayout() }
+    }
+
+    private var observers: [NSObjectProtocol] = []
+    private var lyricsTask: Task<Void, Never>?
+    private let lyricsClient = LRCLibClient()
+
+    private init() {}
+
+    var lyricsEnabled: Bool {
+        UserDefaults.standard.bool(forKey: "music.lyrics.enabled")
+    }
+
+    func start() {
+        guard observers.isEmpty else { return }
+        let center = DistributedNotificationCenter.default()
+        for kind in MusicPlayerKind.allCases {
+            let observer = center.addObserver(forName: kind.notificationName, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.playerDidChange(kind) }
+            }
+            observers.append(observer)
+        }
+        refreshInitially()
+    }
+
+    func stop() {
+        let center = DistributedNotificationCenter.default()
+        for observer in observers { center.removeObserver(observer) }
+        observers.removeAll()
+        lyricsTask?.cancel()
+        lyricsTask = nil
+        MusicWindowController.shared.hide()
+        SongPillController.shared.hide()
+    }
+
+    func toggleVisible() {
+        MusicWindowController.shared.toggle()
+    }
+
+    var isVisible: Bool {
+        MusicWindowController.shared.isVisible
+    }
+
+    private func refreshInitially() {
+        let snapshots = MusicPlayerKind.allCases.compactMap { MusicScriptBridge.query($0) }
+        if let playing = snapshots.first(where: { $0.state == .playing }) {
+            updatePlayback(playing, announceSong: false)
+        } else if let active = snapshots.first(where: { $0.track != nil }) {
+            updatePlayback(active, announceSong: false)
+        }
+    }
+
+    private func playerDidChange(_ kind: MusicPlayerKind) {
+        guard let snapshot = MusicScriptBridge.query(kind) else {
+            if playback.kind == kind {
+                updatePlayback(.inactive(kind), announceSong: false)
+            }
+            return
+        }
+        updatePlayback(snapshot, announceSong: true)
+    }
+
+    private func updatePlayback(_ snapshot: MusicPlaybackSnapshot, announceSong: Bool) {
+        let oldID = playback.track?.stableID
+        playback = snapshot
+        let newID = snapshot.track?.stableID
+        guard oldID != newID else { return }
+        if announceSong, oldID != nil, let track = snapshot.track {
+            SongPillController.shared.show(track: track, kind: snapshot.kind)
+        }
+        loadLyricsForCurrentTrack()
+    }
+
+    func playPause() {
+        let kind = playback.kind
+        MusicScriptBridge.playPause(kind)
+        refreshAfterCommand(kind)
+    }
+
+    func previousTrack() {
+        let kind = playback.kind
+        MusicScriptBridge.previousTrack(kind)
+        refreshAfterCommand(kind)
+    }
+
+    func nextTrack() {
+        let kind = playback.kind
+        MusicScriptBridge.nextTrack(kind)
+        refreshAfterCommand(kind)
+    }
+
+    func seek(to position: TimeInterval) {
+        playback = playback.replacing(position: position)
+        MusicScriptBridge.setPosition(position, kind: playback.kind)
+    }
+
+    private func refreshAfterCommand(_ kind: MusicPlayerKind) {
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard let self, !Task.isCancelled else { return }
+            if let snapshot = MusicScriptBridge.query(kind) {
+                self.updatePlayback(snapshot, announceSong: true)
+            }
+        }
+    }
+
+    func allowLyrics() {
+        UserDefaults.standard.set(true, forKey: "music.lyrics.enabled")
+        loadLyricsForCurrentTrack()
+    }
+
+    func lyricsSettingChanged() {
+        loadLyricsForCurrentTrack()
+    }
+
+    private func loadLyricsForCurrentTrack() {
+        lyricsTask?.cancel()
+        guard let track = playback.track, playback.state != .stopped else {
+            lyricsState = .idle
+            return
+        }
+        guard lyricsEnabled else {
+            lyricsState = .needsConsent
+            return
+        }
+        lyricsState = .loading
+        lyricsTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let parsed = try await self.lyricsClient.fetch(track: track)
+                guard !Task.isCancelled, self.playback.track?.stableID == track.stableID else { return }
+                self.lyricsState = parsed.isEmpty ? .unavailable("No lyrics were found for this song") : .loaded(parsed)
+            } catch is CancellationError {
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.lyricsState = .unavailable(error.localizedDescription)
+            }
+        }
+    }
+}
