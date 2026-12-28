@@ -1,0 +1,358 @@
+import AVFoundation
+import CryptoKit
+import Foundation
+import ImageIO
+import PDFKit
+import UniformTypeIdentifiers
+
+struct FileIdentity: Equatable, Sendable {
+    var system: UInt64
+    var file: UInt64
+
+    static func at(_ url: URL) -> FileIdentity? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let system = attributes[.systemNumber] as? NSNumber,
+              let file = attributes[.systemFileNumber] as? NSNumber else { return nil }
+        return FileIdentity(system: system.uint64Value, file: file.uint64Value)
+    }
+}
+
+struct UndoEntry: Sendable {
+    enum Kind: Sendable { case move, copy, trash }
+    var original: URL
+    var result: URL
+    var kind: Kind
+    var identity: FileIdentity?
+
+    init(original: URL, result: URL, kind: Kind) {
+        self.original = original
+        self.result = result
+        self.kind = kind
+        identity = FileIdentity.at(result)
+    }
+
+    func resultStillMatches() -> Bool {
+        guard let identity else { return false }
+        return FileIdentity.at(result) == identity
+    }
+}
+
+struct TransferOutcome: Sendable {
+    var outputs: [URL] = []
+    var undoEntries: [UndoEntry] = []
+    var failures: [String] = []
+    var notes: [String] = []
+
+    var detail: String? {
+        let parts = failures + notes
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
+    }
+}
+
+typealias Trasher = @Sendable (URL) throws -> URL
+
+enum FileTransfer {
+    static let systemTrasher: Trasher = { url in
+        var object: NSURL?
+        try FileManager.default.trashItem(at: url, resultingItemURL: &object)
+        guard let trashed = object as URL? else { throw ToolError("The Trash did not say where the item went.") }
+        return trashed
+    }
+
+    static func move(_ urls: [URL], to folder: URL) throws -> TransferOutcome {
+        try transfer(urls, to: folder, kind: .move)
+    }
+
+    static func copy(_ urls: [URL], to folder: URL) throws -> TransferOutcome {
+        try transfer(urls, to: folder, kind: .copy)
+    }
+
+    private static func transfer(_ urls: [URL], to folder: URL, kind: UndoEntry.Kind) throws -> TransferOutcome {
+        guard !urls.isEmpty else { throw ToolError("Choose a file first.") }
+        var outcome = TransferOutcome()
+        let manager = FileManager.default
+        var isFolder: ObjCBool = false
+        guard manager.fileExists(atPath: folder.path, isDirectory: &isFolder), isFolder.boolValue else {
+            throw ToolError("The destination folder does not exist.")
+        }
+        for source in urls {
+            try Task.checkCancellation()
+            if kind == .move && FileSystem.sameLocation(source.deletingLastPathComponent(), folder) {
+                outcome.notes.append("\(source.lastPathComponent) is already in that folder.")
+                continue
+            }
+            if FileSystem.isInsideOrSame(folder, root: source) {
+                outcome.failures.append("\(source.lastPathComponent): a folder cannot be moved or copied into itself.")
+                continue
+            }
+            let destination = freeDestination(for: source, in: folder)
+            do {
+                switch kind {
+                case .move: try manager.moveItem(at: source, to: destination)
+                case .copy: try manager.copyItem(at: source, to: destination)
+                case .trash: throw ToolError("Trash does not use a folder transfer.")
+                }
+                outcome.outputs.append(destination)
+                outcome.undoEntries.append(UndoEntry(original: source, result: destination, kind: kind))
+            } catch {
+                outcome.failures.append("\(source.lastPathComponent): \(error.localizedDescription)")
+            }
+        }
+        return try checked(outcome, nothing: "Nothing was transferred.")
+    }
+
+    static func trash(_ urls: [URL], trasher: Trasher = systemTrasher) throws -> TransferOutcome {
+        guard !urls.isEmpty else { throw ToolError("Choose a file first.") }
+        var outcome = TransferOutcome()
+        for source in urls {
+            try Task.checkCancellation()
+            do {
+                let result = try trasher(source)
+                outcome.outputs.append(result)
+                outcome.undoEntries.append(UndoEntry(original: source, result: result, kind: .trash))
+            } catch {
+                outcome.failures.append("\(source.lastPathComponent): \(error.localizedDescription)")
+            }
+        }
+        return try checked(outcome, nothing: "Nothing was moved to the Trash.")
+    }
+
+    static func checked(_ outcome: TransferOutcome, nothing message: String) throws -> TransferOutcome {
+        if outcome.outputs.isEmpty {
+            throw ToolError(outcome.failures.first ?? outcome.notes.first ?? message)
+        }
+        return outcome
+    }
+
+    static func freeDestination(for source: URL, in folder: URL) -> URL {
+        let ext = source.pathExtension
+        let base = source.deletingPathExtension().lastPathComponent
+        return Output.free(in: folder, base: base, ext: ext)
+    }
+}
+
+struct UndoReport: Sendable {
+    var restored: [URL] = []
+    var relocated: [URL] = []
+    var failures: [String] = []
+}
+
+enum Undoer {
+    static func closure(for entries: [UndoEntry], trasher: @escaping Trasher = FileTransfer.systemTrasher) -> @Sendable () throws -> Void {
+        {
+            let report = try perform(entries, trasher: trasher)
+            if !report.failures.isEmpty {
+                throw ToolError("Some items could not be restored: " + report.failures.joined(separator: " "))
+            }
+        }
+    }
+
+    static func perform(_ entries: [UndoEntry], trasher: Trasher = FileTransfer.systemTrasher) throws -> UndoReport {
+        var report = UndoReport()
+        let manager = FileManager.default
+        for entry in entries.reversed() {
+            switch entry.kind {
+            case .copy:
+                guard entry.resultStillMatches() else {
+                    report.failures.append("\(entry.result.lastPathComponent) is no longer the file Navring made.")
+                    continue
+                }
+                do { _ = try trasher(entry.result) }
+                catch { report.failures.append("\(entry.result.lastPathComponent): \(error.localizedDescription)") }
+            case .move, .trash:
+                guard entry.resultStillMatches() else {
+                    report.failures.append("\(entry.original.lastPathComponent) is no longer the file Navring moved.")
+                    continue
+                }
+                let parent = entry.original.deletingLastPathComponent()
+                do {
+                    try manager.createDirectory(at: parent, withIntermediateDirectories: true)
+                    var target = entry.original
+                    if manager.fileExists(atPath: target.path) {
+                        target = Output.free(in: parent,
+                                             base: entry.original.deletingPathExtension().lastPathComponent,
+                                             ext: entry.original.pathExtension)
+                        report.relocated.append(target)
+                    }
+                    try manager.moveItem(at: entry.result, to: target)
+                    report.restored.append(target)
+                } catch {
+                    report.failures.append("\(entry.original.lastPathComponent): \(error.localizedDescription)")
+                }
+            }
+        }
+        return report
+    }
+}
+
+struct RenamePlan: Equatable, Sendable {
+    var source: URL
+    var target: URL
+}
+
+enum RenameEngine {
+    static func plan(_ urls: [URL], pattern: String) throws -> [RenamePlan] {
+        let trimmed = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw ToolError("Type a new name or pattern.") }
+        guard !trimmed.contains("/") && !trimmed.contains("\0") else { throw ToolError("Names cannot contain slashes.") }
+        var plans: [RenamePlan] = []
+        var plannedNames = Set<String>()
+        for (index, source) in urls.enumerated() {
+            var rendered = trimmed
+                .replacingOccurrences(of: "{name}", with: source.deletingPathExtension().lastPathComponent)
+                .replacingOccurrences(of: "{ext}", with: source.pathExtension)
+                .replacingOccurrences(of: "{n}", with: String(index + 1))
+            if !trimmed.contains("{ext}") {
+                if trimmed.contains("{name}") || trimmed.contains("{n}") {
+                    if !source.pathExtension.isEmpty { rendered += "." + source.pathExtension }
+                } else if urls.count > 1 {
+                    if !source.pathExtension.isEmpty { rendered += "." + source.pathExtension }
+                }
+            }
+            guard rendered != "." && rendered != ".." && !rendered.isEmpty else {
+                throw ToolError("The pattern makes an empty name.")
+            }
+            var target = source.deletingLastPathComponent().appendingPathComponent(rendered)
+            if target != source && !isCaseOnlyRename(from: source, to: target) {
+                target = freeTarget(target, plannedNames: &plannedNames)
+            }
+            plannedNames.insert(target.standardizedFileURL.path)
+            if target != source { plans.append(RenamePlan(source: source, target: target)) }
+        }
+        return plans
+    }
+
+    private static func isCaseOnlyRename(from source: URL, to target: URL) -> Bool {
+        guard source.deletingLastPathComponent().standardizedFileURL == target.deletingLastPathComponent().standardizedFileURL,
+              source.standardizedFileURL.path.caseInsensitiveCompare(target.standardizedFileURL.path) == .orderedSame else { return false }
+        let values = try? source.deletingLastPathComponent().resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey])
+        return values?.volumeSupportsCaseSensitiveNames == false
+    }
+
+    private static func freeTarget(_ desired: URL, plannedNames: inout Set<String>) -> URL {
+        let manager = FileManager.default
+        guard manager.fileExists(atPath: desired.path) || plannedNames.contains(desired.standardizedFileURL.path) else { return desired }
+        let folder = desired.deletingLastPathComponent()
+        let base = desired.deletingPathExtension().lastPathComponent
+        let ext = desired.pathExtension
+        var number = 2
+        while true {
+            let name = "\(base) \(number)" + (ext.isEmpty ? "" : ".\(ext)")
+            let candidate = folder.appendingPathComponent(name)
+            if !manager.fileExists(atPath: candidate.path) && !plannedNames.contains(candidate.standardizedFileURL.path) { return candidate }
+            number += 1
+        }
+    }
+
+    static func apply(_ plans: [RenamePlan]) throws -> TransferOutcome {
+        guard !plans.isEmpty else { throw ToolError("Nothing needs renaming.") }
+        var outcome = TransferOutcome()
+        var plannedNames = Set<String>()
+        for plan in plans {
+            try Task.checkCancellation()
+            var target = plan.target
+            if FileManager.default.fileExists(atPath: target.path), !isCaseOnlyRename(from: plan.source, to: target) {
+                target = freeTarget(target, plannedNames: &plannedNames)
+                outcome.notes.append("\(plan.source.lastPathComponent) was renamed to \(target.lastPathComponent) because the planned name was taken.")
+            }
+            do {
+                try FileManager.default.moveItem(at: plan.source, to: target)
+                plannedNames.insert(target.standardizedFileURL.path)
+                outcome.outputs.append(target)
+                outcome.undoEntries.append(UndoEntry(original: plan.source, result: target, kind: .move))
+            } catch {
+                outcome.failures.append("\(plan.source.lastPathComponent): \(error.localizedDescription)")
+            }
+        }
+        return try FileTransfer.checked(outcome, nothing: "Nothing was renamed.")
+    }
+}
+
+enum DuplicateEngine {
+    static func duplicate(_ urls: [URL]) throws -> TransferOutcome {
+        guard !urls.isEmpty else { throw ToolError("Choose a file first.") }
+        var outcome = TransferOutcome()
+        for source in urls {
+            try Task.checkCancellation()
+            let destination = Output.sibling(of: source, suffix: "copy")
+            do {
+                try FileManager.default.copyItem(at: source, to: destination)
+                outcome.outputs.append(destination)
+                outcome.undoEntries.append(UndoEntry(original: source, result: destination, kind: .copy))
+            } catch {
+                outcome.failures.append("\(source.lastPathComponent): \(error.localizedDescription)")
+            }
+        }
+        return try FileTransfer.checked(outcome, nothing: "Nothing was duplicated.")
+    }
+}
+
+struct FileInfo: Sendable {
+    var url: URL
+    var size: Int64
+    var kind: String
+    var created: Date?
+    var modified: Date?
+    var dimensions: CGSize?
+    var sha256: String?
+}
+
+enum FileInfoEngine {
+    static func info(for url: URL) async throws -> FileInfo {
+        let values = try url.resourceValues(forKeys: [.contentTypeKey, .creationDateKey, .contentModificationDateKey, .isDirectoryKey])
+        let size = try totalSize(of: url)
+        var dimensions: CGSize?
+        if values.isDirectory != true, let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+           let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+           let width = properties[kCGImagePropertyPixelWidth] as? CGFloat,
+           let height = properties[kCGImagePropertyPixelHeight] as? CGFloat {
+            dimensions = CGSize(width: width, height: height)
+        } else if values.isDirectory != true,
+                  values.contentType?.conforms(to: .pdf) == true,
+                  let document = PDFDocument(url: url),
+                  let page = document.page(at: 0) {
+            dimensions = page.bounds(for: .mediaBox).size
+        } else if values.isDirectory != true,
+                  values.contentType?.conforms(to: .movie) == true || values.contentType?.conforms(to: .video) == true {
+            let asset = AVURLAsset(url: url)
+            if let track = try? await asset.loadTracks(withMediaType: .video).first {
+                dimensions = try? await track.load(.naturalSize)
+            }
+        }
+        let typeDescription = values.contentType?.localizedDescription ?? values.contentType?.identifier ?? "File"
+        return FileInfo(url: url,
+                        size: size,
+                        kind: typeDescription,
+                        created: values.creationDate,
+                        modified: values.contentModificationDate,
+                        dimensions: dimensions,
+                        sha256: values.isDirectory == true ? nil : try sha256(of: url))
+    }
+
+    private static func totalSize(of url: URL) throws -> Int64 {
+        let values = try url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey])
+        if values.isDirectory != true { return Int64(values.fileSize ?? 0) }
+        guard let enumerator = FileManager.default.enumerator(at: url,
+                                                              includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey],
+                                                              options: []) else { return 0 }
+        var total: Int64 = 0
+        for case let child as URL in enumerator {
+            let childValues = try child.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+            if childValues.isRegularFile == true { total += Int64(childValues.fileSize ?? 0) }
+        }
+        return total
+    }
+
+    private static func sha256(of url: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var hash = SHA256()
+        while true {
+            try Task.checkCancellation()
+            let data = try handle.read(upToCount: 1024 * 1024) ?? Data()
+            if data.isEmpty { break }
+            hash.update(data: data)
+        }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+}
