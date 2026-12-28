@@ -47,6 +47,7 @@ final class PDFPlacementEditorView: NSView {
         pdfView.backgroundColor = NSColor(white: 0.18, alpha: 1)
         addSubview(pdfView)
         NotificationCenter.default.addObserver(self, selector: #selector(pageChanged), name: .PDFViewPageChanged, object: pdfView)
+        NotificationCenter.default.addObserver(self, selector: #selector(followPage), name: .PDFViewScaleChanged, object: pdfView)
     }
 
     required init?(coder: NSCoder) { nil }
@@ -57,6 +58,10 @@ final class PDFPlacementEditorView: NSView {
         get { pdfView.document }
         set {
             pdfView.document = newValue
+            if let clip = pdfView.documentView?.enclosingScrollView?.contentView {
+                clip.postsBoundsChangedNotifications = true
+                NotificationCenter.default.addObserver(self, selector: #selector(followPage), name: NSView.boundsDidChangeNotification, object: clip)
+            }
             updateOverlayVisibility()
             updatePageState()
             fitPageToView()
@@ -74,19 +79,37 @@ final class PDFPlacementEditorView: NSView {
         guard pageSize.width > 0, pageSize.height > 0 else { return }
         pdfView.autoScales = false
         pdfView.scaleFactor = min((pdfView.bounds.width - 18) / pageSize.width, (pdfView.bounds.height - 18) / pageSize.height)
+        pdfView.layoutDocumentView()
+        followPage()
+    }
+
+    /// Items belong to a spot on the page, so they stay there when the window or zoom changes.
+    @objc private func followPage() {
+        for overlay in overlays where overlay.page == pdfView.currentPage {
+            overlay.frame = convert(pdfView.convert(overlay.pageRect, from: overlay.page), from: pdfView)
+        }
+    }
+
+    private func pageRect(of overlay: PDFOverlayItemView) -> CGRect {
+        pdfView.convert(convert(overlay.frame, to: pdfView), to: overlay.page)
     }
 
     func addElement(kind: SignElementKind, ink: SignatureInk, text: String) {
         guard let page = pdfView.currentPage ?? pdfView.document?.page(at: 0) else { return }
-        let size: CGSize
+        // In page points, so an item is the same size whatever the zoom
+        var size: CGSize
         switch kind {
         case .signature: size = CGSize(width: 170, height: 70)
-        case .text, .date: size = CGSize(width: 150, height: 34)
-        case .tick: size = CGSize(width: 38, height: 38)
+        case .text, .date:
+            let font = NSFont.systemFont(ofSize: PDFSignEngine.fontSize(boxHeight: 18))
+            size = CGSize(width: (text as NSString).size(withAttributes: [.font: font]).width + 14, height: 18)
+        case .tick: size = CGSize(width: 30, height: 30)
         }
-        let center = CGPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2)
-        let frame = CGRect(origin: center, size: size)
+        size = CGSize(width: size.width * pdfView.scaleFactor, height: size.height * pdfView.scaleFactor)
+        let frame = CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2, width: size.width, height: size.height)
         let overlay = PDFOverlayItemView(frame: frame, kind: kind, page: page, ink: ink, text: text)
+        overlay.pageRect = pageRect(of: overlay)
+        overlay.onMove = { [weak self] item in if let self { item.pageRect = self.pageRect(of: item) } }
         overlay.onSelect = { [weak self] item in self?.select(item) }
         addSubview(overlay)
         overlays.append(overlay)
@@ -105,22 +128,19 @@ final class PDFPlacementEditorView: NSView {
     func resizeSelected(factor: CGFloat) {
         guard let selected else { return }
         let old = selected.frame
-        let width = max(24, old.width * factor)
-        let height = max(20, old.height * factor)
+        let width = old.width * factor, height = old.height * factor
+        guard min(width, height) >= 8 else { return }
         selected.frame = CGRect(x: old.midX - width / 2, y: old.midY - height / 2, width: width, height: height)
+        selected.pageRect = pageRect(of: selected)
         selected.needsDisplay = true
     }
 
     func placements() -> [SignPlacement] {
         guard let document = pdfView.document else { return [] }
         return overlays.compactMap { overlay in
-            let lowerLeft = pdfView.convert(CGPoint(x: overlay.frame.minX, y: overlay.frame.minY), to: overlay.page)
-            let upperRight = pdfView.convert(CGPoint(x: overlay.frame.maxX, y: overlay.frame.maxY), to: overlay.page)
-            let rect = CGRect(x: min(lowerLeft.x, upperRight.x), y: min(lowerLeft.y, upperRight.y),
-                              width: abs(upperRight.x - lowerLeft.x), height: abs(upperRight.y - lowerLeft.y))
-            guard rect.width > 1, rect.height > 1 else { return nil }
+            guard overlay.pageRect.width > 1, overlay.pageRect.height > 1 else { return nil }
             let index = document.index(for: overlay.page)
-            return SignPlacement(kind: overlay.kind, pageIndex: index, rect: rect, text: overlay.text)
+            return SignPlacement(kind: overlay.kind, pageIndex: index, rect: overlay.pageRect, text: overlay.text)
         }
     }
 
@@ -165,7 +185,10 @@ final class PDFOverlayItemView: NSView {
     let ink: SignatureInk
     let text: String
     var isSelected = false { didSet { needsDisplay = true } }
+    /// Where the item sits on its page, in page space.
+    var pageRect = CGRect.zero
     var onSelect: (PDFOverlayItemView) -> Void = { _ in }
+    var onMove: (PDFOverlayItemView) -> Void = { _ in }
     private var dragOffset = CGPoint.zero
 
     init(frame frameRect: NSRect, kind: SignElementKind, page: PDFPage, ink: SignatureInk, text: String) {
@@ -190,14 +213,14 @@ final class PDFOverlayItemView: NSView {
             PDFSignEngine.image(of: ink, size: bounds.size).draw(in: bounds)
         case .text, .date, .tick:
             let content = kind == .tick ? "✓" : text
-            let size: CGFloat = kind == .tick ? 28 : 14
+            let size = PDFSignEngine.fontSize(boxHeight: bounds.height)
             let attributes: [NSAttributedString.Key: Any] = [
-                .font: NSFont.systemFont(ofSize: size, weight: kind == .tick ? .semibold : .regular),
+                .font: NSFont.systemFont(ofSize: size),
                 .foregroundColor: NSColor.black,
             ]
             let attributed = NSAttributedString(string: content, attributes: attributes)
-            let fitted = attributed.boundingRect(with: CGSize(width: bounds.width - 6, height: bounds.height - 4), options: [.usesLineFragmentOrigin])
-            attributed.draw(with: CGRect(x: (bounds.width - fitted.width) / 2, y: (bounds.height - fitted.height) / 2, width: fitted.width, height: fitted.height), options: [.usesLineFragmentOrigin])
+            let fitted = attributed.size()
+            attributed.draw(at: CGPoint(x: (bounds.width - fitted.width) / 2, y: (bounds.height - fitted.height) / 2))
         }
         if isSelected {
             NSColor.controlAccentColor.setStroke()
@@ -221,6 +244,7 @@ final class PDFOverlayItemView: NSView {
         origin.x = min(max(0, origin.x), max(0, superview.bounds.width - frame.width))
         origin.y = min(max(0, origin.y), max(0, superview.bounds.height - frame.height))
         frame.origin = origin
+        onMove(self)
     }
 
     override var acceptsFirstResponder: Bool { true }
@@ -242,6 +266,7 @@ final class PDFOverlayItemView: NSView {
             x: min(max(0, frame.minX + delta.x), max(0, superview.bounds.width - frame.width)),
             y: min(max(0, frame.minY + delta.y), max(0, superview.bounds.height - frame.height))
         )
+        onMove(self)
     }
 }
 

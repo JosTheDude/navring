@@ -285,9 +285,12 @@ import Foundation
         #expect(sheet.contains("Name"))
         #expect(sheet.contains("Qty"))
         #expect(sheet.contains("A3"))
-        #expect(sheet.contains("E3"))
-        #expect(sheet.contains("F3"))
-    }
+        // Every row's columns must go up, or Excel calls the file damaged
+        for row in sheet.components(separatedBy: "<row ").dropFirst() {
+            let columns = row.components(separatedBy: "<c r=\"").dropFirst().map { String($0.prefix { $0.isLetter }) }
+            #expect(!columns.isEmpty && Set(columns).count == columns.count && columns == columns.sorted { ($0.count, $0) < ($1.count, $1) })
+        }
+            }
 
     @Test func powerPointOutputIsValidOOXMLWithEditableTextAndPictures() throws {
         let area = try TempArea()
@@ -335,6 +338,119 @@ import Foundation
         let actualCenter = CGPoint(x: changed.midX, y: changed.midY)
         #expect(abs(actualCenter.x - expectedCenter.x) < 10, "x \(actualCenter.x) expected \(expectedCenter.x)")
         #expect(abs(actualCenter.y - expectedCenter.y) < 10, "y \(actualCenter.y) expected \(expectedCenter.y)")
+    }
+
+    @Test func protectedPDFsStayProtectedAndCanBeSigned() throws {
+        let area = try TempArea()
+        let source = area.file("plain.pdf"), locked = area.file("locked.pdf")
+        try makeTextPDF(source, pageText: ["one", "two"], table: false)
+        try PDFEngine.lock(source, destination: locked, password: "abc")
+        let organized = area.file("organized.pdf"), signed = area.file("signed.pdf"), merged = area.file("merged.pdf")
+        try PDFEngine.organize(locked, pages: [PDFOrganizePage(sourceIndex: 1, rotation: 0)], destination: organized, password: "abc")
+        try PDFEngine.merge([source, locked], destination: merged, password: "abc")
+        // As the Sign window does it: the edited document goes through data, which locks it again
+        let live = try #require(try PDFOpen.document(at: locked, password: "abc").dataRepresentation().flatMap { PDFDocument(data: $0) })
+        try PDFSignEngine.sign(locked, destination: signed, placements: [
+            SignPlacement(kind: .tick, pageIndex: 0, rect: CGRect(x: 40, y: 40, width: 30, height: 30)),
+        ], ink: SignatureInk(strokes: []), password: "abc", liveDocument: live)
+        for url in try [organized, signed, merged] + PDFEngine.split(locked, mode: .everyPage, password: "abc") {
+            #expect(PDFOpen.isLocked(url), "\(url.lastPathComponent)")
+            #expect(try PDFOpen.document(at: url, password: "abc").pageCount > 0)
+        }
+        let scan = area.file("scan.pdf"), lockedScan = area.file("locked scan.pdf"), searchable = area.file("searchable.pdf")
+        try makeScanPDF(scan, text: "LOCKED SCAN", rotateAndCrop: false)
+        try PDFEngine.lock(scan, destination: lockedScan, password: "abc")
+        try PDFEngine.makeSearchable(lockedScan, destination: searchable, password: "abc")
+        #expect(pdfText(try PDFOpen.document(at: searchable, password: "abc")).contains("LOCKED"))
+    }
+
+    @Test(arguments: [0, 90, 180, 270]) func signaturesAreUprightOnRotatedPages(rotation: Int) throws {
+        let area = try TempArea()
+        let source = area.file("a.pdf"), turned = area.file("b.pdf"), signed = area.file("c.pdf")
+        try makeTextPDF(source, pageText: ["x"], table: false)
+        let document = try #require(PDFDocument(url: source))
+        document.page(at: 0)?.rotation = rotation
+        #expect(document.write(to: turned))
+        let page = try #require(PDFDocument(url: turned)?.page(at: 0))
+        // A flat stroke: drawn sideways it would be tall and narrow
+        let ink = SignatureInk(strokes: [SignatureStroke(points: [CGPoint(x: 0.1, y: 0.4), CGPoint(x: 0.9, y: 0.6)], width: 0.02)])
+        try PDFSignEngine.sign(turned, destination: signed, placements: [
+            SignPlacement(kind: .signature, pageIndex: 0, rect: PDFGeometry.pageRect(CGRect(x: 200, y: 200, width: 160, height: 60), on: page)),
+        ], ink: ink)
+        let before = try #require(PDFRenderer.cgImage(of: page, dpi: 72))
+        let after = try #require(PDFDocument(url: signed)?.page(at: 0).flatMap { PDFRenderer.cgImage(of: $0, dpi: 72) })
+        let changed = try #require(changedPixelBounds(before, after, threshold: 35))
+        #expect(changed.width > 110 && changed.height < 40, "\(changed)")
+    }
+
+    @Test func pageNumbersShowInDarkMode() throws {
+        let area = try TempArea()
+        let source = area.file("a.pdf"), numbered = area.file("b.pdf")
+        try makeTextPDF(source, pageText: ["x"], table: false)
+        var failure: Error?
+        NSAppearance(named: .darkAqua)?.performAsCurrentDrawingAppearance {
+            do { try PDFEngine.addPageNumbers(source, destination: numbered) } catch { failure = error }
+        }
+        #expect(failure == nil)
+        let before = try #require(PDFDocument(url: source)?.page(at: 0).flatMap { PDFRenderer.cgImage(of: $0, dpi: 72) })
+        let after = try #require(PDFDocument(url: numbered)?.page(at: 0).flatMap { PDFRenderer.cgImage(of: $0, dpi: 72) })
+        #expect(changedPixelBounds(before, after, threshold: 35) != nil)
+    }
+
+    /// The window is never shown.
+    @MainActor @Test func placedItemsKeepTheirSpotWhenTheWindowOrPageChanges() throws {
+        let area = try TempArea()
+        let source = area.file("a.pdf")
+        try makeTextPDF(source, pageText: ["one", "two"], table: false)
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 600, height: 700), styleMask: [.titled], backing: .buffered, defer: true)
+        let editor = PDFPlacementEditorView(frame: CGRect(x: 0, y: 0, width: 600, height: 700))
+        window.contentView = editor
+        editor.document = PDFDocument(url: source)
+        editor.layoutSubtreeIfNeeded()
+        editor.addElement(kind: .signature, ink: PDFSnapshotFixture.sampleInk, text: "")
+        let placed = try #require(editor.placements().first)
+        let item = try #require(editor.subviews.compactMap { $0 as? PDFOverlayItemView }.first)
+        let frame = item.frame
+        #expect(abs(placed.rect.width - 170) < 1 && abs(placed.rect.height - 70) < 1)
+        editor.addElement(kind: .text, ink: PDFSnapshotFixture.sampleInk, text: "Signed by Ada Lovelace")
+        let signed = area.file("signed.pdf")
+        try PDFSignEngine.sign(source, destination: signed, placements: [try #require(editor.placements().last)], ink: PDFSnapshotFixture.sampleInk)
+        let lines = PDFTextExtraction.ocrLines(on: try #require(PDFDocument(url: signed)?.page(at: 0))).map(\.text)
+        #expect(lines.contains("Signed by Ada Lovelace"), "\(lines)")
+
+        editor.movePage(by: 1)
+        editor.setFrameSize(CGSize(width: 400, height: 450))
+        editor.layoutSubtreeIfNeeded()
+        #expect(editor.placements().first?.rect == placed.rect)
+        #expect(editor.placements().first?.pageIndex == 0)
+        editor.movePage(by: -1)
+        #expect(item.frame.width < frame.width)
+        editor.setFrameSize(CGSize(width: 600, height: 700))
+        editor.layoutSubtreeIfNeeded()
+        #expect(abs(item.frame.minX - frame.minX) < 1.5 && abs(item.frame.minY - frame.minY) < 1.5, "\(item.frame) \(frame)")
+    }
+
+    @Test func compressKeepsBookmarks() throws {
+        let area = try TempArea()
+        let source = area.file("a.pdf"), marked = area.file("b.pdf"), small = area.file("c.pdf")
+        try makeImagePDF(source, text: "picture", pixelsWide: 1600, pixelsHigh: 1200)
+        let document = try #require(PDFDocument(url: source)), root = PDFOutline(), chapter = PDFOutline()
+        chapter.label = "Chapter"
+        chapter.destination = PDFDestination(page: try #require(document.page(at: 0)), at: .zero)
+        root.insertChild(chapter, at: 0)
+        document.outlineRoot = root
+        #expect(document.write(to: marked))
+        try PDFEngine.compress(marked, destination: small, quality: .balanced)
+        #expect(PDFDocument(url: small)?.outlineRoot?.child(at: 0)?.label == "Chapter")
+    }
+
+    @Test func cancelledSplitLeavesNoFolder() async throws {
+        let area = try TempArea()
+        let source = area.file("a.pdf")
+        try makeTextPDF(source, pageText: ["one", "two", "three"], table: false)
+        let task = Task { try PDFEngine.split(source, mode: .everyPage) { _ in withUnsafeCurrentTask { $0?.cancel() } } }
+        await #expect(throws: CancellationError.self) { _ = try await task.value }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: area.root.path) == ["a.pdf"])
     }
 
     @Test func filledFormFieldsAreBurnedIntoSignedCopy() throws {

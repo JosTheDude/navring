@@ -194,6 +194,7 @@ enum PDFOfficeEngine {
             var scanImage: OfficeImage?
             var ocr: [OCRTextLine] = []
             if lines.isEmpty {
+                images = [] // the whole-page scan below already shows them
                 ocr = PDFTextExtraction.ocrLines(on: page)
                 if let rendered = PDFRenderer.image(of: page, dpi: 160), let data = rendered.jpegData(compression: 0.82) {
                     scanImage = OfficeImage(name: "scan\(index + 1).jpeg", data: data,
@@ -237,7 +238,7 @@ enum PDFOfficeEngine {
     private static func wordParagraph(runs: [PDFTextRun]) -> String {
         "<w:p>" + runs.map { run in
             let size = Int((run.fontSize * 2).rounded())
-            return "<w:r><w:rPr><w:rFonts w:ascii=\"\(run.fontName.xmlEscaped)\" w:hAnsi=\"\(run.fontName.xmlEscaped)\"/><w:sz w:val=\"\(size)\"/><w:color w:val=\"\(run.colorHex)\"/></w:rPr><w:t xml:space=\"preserve\">\(run.text.xmlEscaped)</w:t></w:r>"
+            return "<w:r><w:rPr><w:rFonts w:ascii=\"\(run.fontName.xmlEscaped)\" w:hAnsi=\"\(run.fontName.xmlEscaped)\"/><w:color w:val=\"\(run.colorHex)\"/><w:sz w:val=\"\(size)\"/></w:rPr><w:t xml:space=\"preserve\">\(run.text.xmlEscaped)</w:t></w:r>"
         }.joined() + "</w:p>"
     }
 
@@ -266,21 +267,32 @@ enum PDFOfficeEngine {
                 rows.append([word])
             }
         }
-        var columnCenters: [CGFloat] = []
-        for word in words.sorted(by: { $0.bounds.minX < $1.bounds.minX }) {
-            if let index = columnCenters.firstIndex(where: { abs($0 - word.bounds.minX) <= 10 }) {
-                columnCenters[index] = (columnCenters[index] + word.bounds.minX) / 2
-            } else {
-                columnCenters.append(word.bounds.minX)
-                columnCenters.sort()
+        // Words a normal space apart belong in one cell
+        let cells = rows.map { row in
+            row.sorted { $0.bounds.minX < $1.bounds.minX }.reduce(into: [PDFWord]()) { cells, word in
+                if let last = cells.last, word.bounds.minX - last.bounds.maxX < max(last.bounds.height, 6) * 0.6 {
+                    cells[cells.count - 1] = PDFWord(text: last.text + " " + word.text, bounds: last.bounds.union(word.bounds))
+                } else {
+                    cells.append(word)
+                }
             }
         }
+        let columns = cells.joined().map(\.bounds.minX).sorted().reduce(into: [CGFloat]()) { columns, x in
+            if columns.last.map({ x - $0 > 10 }) ?? true { columns.append(x) }
+        }
         var rowXML = ""
-        for (rowIndex, row) in rows.enumerated() {
+        for (rowIndex, row) in cells.enumerated() {
             rowXML += "<row r=\"\(rowIndex + 1)\">"
-            for word in row.sorted(by: { $0.bounds.minX < $1.bounds.minX }) {
-                let column = columnCenters.firstIndex(where: { abs($0 - word.bounds.minX) <= 10 }) ?? 0
-                rowXML += "<c r=\"\(columnName(column + 1))\(rowIndex + 1)\" t=\"inlineStr\"><is><t xml:space=\"preserve\">\(word.text.xmlEscaped)</t></is></c>"
+            var used = 0
+            for cell in row {
+                // Excel calls the file damaged if a row repeats a column or goes backwards
+                used = max(used + 1, columns.lastIndex { $0 <= cell.bounds.minX }.map { $0 + 1 } ?? 1)
+                let reference = "\(columnName(used))\(rowIndex + 1)"
+                if cell.text.range(of: #"^-?(0|[1-9][0-9]{0,14})(\.[0-9]{1,10})?$"#, options: .regularExpression) != nil {
+                    rowXML += "<c r=\"\(reference)\"><v>\(cell.text)</v></c>"
+                } else {
+                    rowXML += "<c r=\"\(reference)\" t=\"inlineStr\"><is><t xml:space=\"preserve\">\(cell.text.xmlEscaped)</t></is></c>"
+                }
             }
             rowXML += "</row>"
         }
@@ -311,8 +323,6 @@ enum PDFOfficeEngine {
             shapeID += 1
         }
 
-        for line in page.lines { addText(line.text, rect: line.bounds, run: line.runs.first) }
-        for line in page.ocrLines { addText(line.text, rect: line.bounds, run: nil) }
 
         func addPicture(_ image: OfficeImage) {
             let x = Int((image.frame.minX * CGFloat(emuPerPoint)).rounded())
@@ -325,8 +335,11 @@ enum PDFOfficeEngine {
             shapeID += 1
             imageID += 1
         }
-        if let scan = page.scanImage { addPicture(scan) }
+        // Later shapes sit on top: page text goes over its pictures, recognised text hides under the scan
         for image in page.images { addPicture(image) }
+        for line in page.lines { addText(line.text, rect: line.bounds, run: line.runs.first) }
+        for line in page.ocrLines { addText(line.text, rect: line.bounds, run: nil) }
+        if let scan = page.scanImage { addPicture(scan) }
 
         let xml = """
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -408,7 +421,7 @@ enum PDFOfficeEngine {
     private static func themeXML() -> String {
         """
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-        <a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Navring"><a:themeElements><a:clrScheme name="Navring"><a:dk1><a:srgbClr val="000000"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="1F1F1F"/></a:dk2><a:lt2><a:srgbClr val="F5F5F5"/></a:lt2><a:accent1><a:srgbClr val="4F81BD"/></a:accent1><a:accent2><a:srgbClr val="C0504D"/></a:accent2><a:accent3><a:srgbClr val="9BBB59"/></a:accent3><a:accent4><a:srgbClr val="8064A2"/></a:accent4><a:accent5><a:srgbClr val="4BACC6"/></a:accent5><a:accent6><a:srgbClr val="F79646"/></a:accent6><a:hlink><a:srgbClr val="0000FF"/></a:hlink><a:folHlink><a:srgbClr val="800080"/></a:folHlink></a:clrScheme><a:fontScheme name="Navring"><a:majorFont><a:latin typeface="Helvetica"/></a:majorFont><a:minorFont><a:latin typeface="Helvetica"/></a:minorFont></a:fontScheme><a:fmtScheme name="Navring"><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst><a:lnStyleLst><a:ln w="6350"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst><a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst><a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>
+        <a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Navring"><a:themeElements><a:clrScheme name="Navring"><a:dk1><a:srgbClr val="000000"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="1F1F1F"/></a:dk2><a:lt2><a:srgbClr val="F5F5F5"/></a:lt2><a:accent1><a:srgbClr val="4F81BD"/></a:accent1><a:accent2><a:srgbClr val="C0504D"/></a:accent2><a:accent3><a:srgbClr val="9BBB59"/></a:accent3><a:accent4><a:srgbClr val="8064A2"/></a:accent4><a:accent5><a:srgbClr val="4BACC6"/></a:accent5><a:accent6><a:srgbClr val="F79646"/></a:accent6><a:hlink><a:srgbClr val="0000FF"/></a:hlink><a:folHlink><a:srgbClr val="800080"/></a:folHlink></a:clrScheme><a:fontScheme name="Navring"><a:majorFont><a:latin typeface="Helvetica"/><a:ea typeface=""/><a:cs typeface=""/></a:majorFont><a:minorFont><a:latin typeface="Helvetica"/><a:ea typeface=""/><a:cs typeface=""/></a:minorFont></a:fontScheme><a:fmtScheme name="Navring"><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst><a:lnStyleLst><a:ln w="6350"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="6350"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="6350"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst><a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst><a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>
         """
     }
 

@@ -69,7 +69,7 @@ struct MergePDFView: View {
             }
             .scrollContentBackground(.hidden)
         } controls: {
-            Text("Drop files in the order they should appear. Select one and press Command-Up or Command-Down to reorder without dragging.")
+            Text("Pages follow this order. Drag to change it, or select one and press Command-Up or Command-Down.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         } actions: {
             Button("Cancel", role: .cancel) { close() }
@@ -120,7 +120,8 @@ struct OrganizePDFView: View {
         self.document = document
         _pages = State(initialValue: (0..<document.pageCount).map { index in
             PDFOrganizePageModel(sourceIndex: index, rotation: 0,
-                                 thumbnail: document.page(at: index)?.thumbnail(of: CGSize(width: 144, height: 188), for: .cropBox))
+                                 // The rest are drawn as they scroll into view, so a long PDF opens at once
+                                 thumbnail: index < 24 ? Self.thumbnail(document, index) : nil)
         })
     }
 
@@ -152,6 +153,11 @@ struct OrganizePDFView: View {
                         }
                         .contentShape(Rectangle())
                         .onTapGesture { selection = page.id }
+                        .onAppear {
+                            if page.thumbnail == nil, let index = pages.firstIndex(of: page) {
+                                pages[index].thumbnail = Self.thumbnail(document, page.sourceIndex)
+                            }
+                        }
                         .onDrag {
                             dragging = page
                             return NSItemProvider(object: page.id.uuidString as NSString)
@@ -181,6 +187,10 @@ struct OrganizePDFView: View {
             Button("Save copy") { save() }.keyboardShortcut(.defaultAction)
         }
         .onExitCommand { close() }
+    }
+
+    private static func thumbnail(_ document: PDFDocument, _ index: Int) -> NSImage? {
+        document.page(at: index)?.thumbnail(of: CGSize(width: 144, height: 188), for: .cropBox)
     }
 
     private func selectedIndex() -> Int? {
@@ -509,7 +519,10 @@ struct SignPDFView: View {
 
     private func save() {
         let placements = controller.placements()
-        guard !placements.isEmpty else {
+        let hasForm = (0..<document.pageCount).contains { index in
+            document.page(at: index)?.annotations.contains { $0.type == "Widget" } == true
+        }
+        guard !placements.isEmpty || hasForm else {
             problem = "Place a signature, text, date or tick first."
             return
         }

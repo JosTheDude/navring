@@ -22,7 +22,7 @@ enum PDFEngine {
             progress(Double(inputIndex + 1) / Double(inputs.count))
         }
         guard merged.pageCount > 0 else { throw ToolError("Those PDFs have no pages") }
-        try write(merged, to: destination)
+        try write(merged, to: destination, options: protection(password))
     }
 
     static func split(_ source: URL, mode: PDFSplitMode, password: String? = nil, progress: (Double) -> Void = { _ in }) throws -> [URL] {
@@ -32,54 +32,57 @@ enum PDFEngine {
 
         switch mode {
         case .everyPage:
-            let folder = try makeOutputFolder(for: source, suffix: "pages")
-            var urls: [URL] = []
-            for index in 0..<pageCount {
-                try throwIfCancelled()
-                let url = folder.appendingPathComponent("page \(index + 1).pdf")
-                try write(document, pages: [index], to: url)
-                urls.append(url)
-                progress(Double(index + 1) / Double(pageCount))
+            return try inOutputFolder(for: source, suffix: "pages") { folder in
+                var urls: [URL] = []
+                for index in 0..<pageCount {
+                    try throwIfCancelled()
+                    let url = folder.appendingPathComponent("page \(index + 1).pdf")
+                    try write(document, pages: [index], to: url, password: password)
+                    urls.append(url)
+                    progress(Double(index + 1) / Double(pageCount))
+                }
+                return urls
             }
-            return urls
 
         case .everyN(let n):
             guard n > 0 else { throw ToolError("Enter a page count of 1 or more") }
-            let folder = try makeOutputFolder(for: source, suffix: "parts")
-            var urls: [URL] = []
-            var start = 0
-            var part = 1
-            let total = Int(ceil(Double(pageCount) / Double(n)))
-            while start < pageCount {
-                try throwIfCancelled()
-                let end = min(pageCount, start + n)
-                let url = folder.appendingPathComponent("part \(part).pdf")
-                try write(document, pages: Array(start..<end), to: url)
-                urls.append(url)
-                part += 1
-                start = end
-                progress(Double(part - 1) / Double(total))
+            return try inOutputFolder(for: source, suffix: "parts") { folder in
+                var urls: [URL] = []
+                var start = 0
+                var part = 1
+                let total = Int(ceil(Double(pageCount) / Double(n)))
+                while start < pageCount {
+                    try throwIfCancelled()
+                    let end = min(pageCount, start + n)
+                    let url = folder.appendingPathComponent("part \(part).pdf")
+                    try write(document, pages: Array(start..<end), to: url, password: password)
+                    urls.append(url)
+                    part += 1
+                    start = end
+                    progress(Double(part - 1) / Double(total))
+                }
+                return urls
             }
-            return urls
 
         case .ranges(let text):
             let ranges = try parseRanges(text, pageCount: pageCount)
-            let folder = try makeOutputFolder(for: source, suffix: "ranges")
-            var urls: [URL] = []
-            for (offset, range) in ranges.enumerated() {
-                try throwIfCancelled()
-                let name = range.count == 1 ? "page \(range[0] + 1).pdf" : "pages \(range[0] + 1)-\(range.last! + 1).pdf"
-                let url = folder.appendingPathComponent(name)
-                try write(document, pages: range, to: url)
-                urls.append(url)
-                progress(Double(offset + 1) / Double(ranges.count))
+            return try inOutputFolder(for: source, suffix: "ranges") { folder in
+                var urls: [URL] = []
+                for (offset, range) in ranges.enumerated() {
+                    try throwIfCancelled()
+                    let name = range.count == 1 ? "page \(range[0] + 1).pdf" : "pages \(range[0] + 1)-\(range.last! + 1).pdf"
+                    let url = folder.appendingPathComponent(name)
+                    try write(document, pages: range, to: url, password: password)
+                    urls.append(url)
+                    progress(Double(offset + 1) / Double(ranges.count))
+                }
+                return urls
             }
-            return urls
 
         case .choose(let pages):
             let zeroBased = try validateChosenPages(pages, pageCount: pageCount)
             let destination = Output.sibling(of: source, suffix: "extracted")
-            try write(document, pages: zeroBased, to: destination)
+            try write(document, pages: zeroBased, to: destination, password: password)
             progress(1)
             return [destination]
         }
@@ -98,7 +101,7 @@ enum PDFEngine {
             page.rotation = PDFGeometry.normalizedRotation(page.rotation + edit.rotation)
             output.insert(page, at: output.pageCount)
         }
-        try write(output, to: destination)
+        try write(output, to: destination, options: protection(password))
     }
 
     static func copyText(from source: URL, password: String? = nil) throws -> String {
@@ -117,50 +120,37 @@ enum PDFEngine {
     static func convertToImages(_ source: URL, format: PDFImageFormat, dpi: CGFloat = 200, password: String? = nil, progress: (Double) -> Void = { _ in }) throws -> [URL] {
         let document = try PDFOpen.document(at: source, password: password)
         guard document.pageCount > 0 else { throw ToolError("That PDF has no pages") }
-        let several = document.pageCount > 1
-        let folder = several ? try makeOutputFolder(for: source, suffix: format.rawValue.uppercased()) : Output.folder(for: source)
-        var urls: [URL] = []
-        for index in 0..<document.pageCount {
+        func render(_ index: Int, to url: URL) throws -> URL {
             try throwIfCancelled()
             guard let page = document.page(at: index),
                   let data = PDFRenderer.bitmapData(of: page, format: format, dpi: dpi) else {
                 throw ToolError("Page \(index + 1) could not be rendered")
             }
-            let url: URL
-            if several {
-                url = folder.appendingPathComponent("page \(index + 1).\(format.fileExtension)")
-            } else {
-                url = Output.sibling(of: source, ext: format.fileExtension)
-            }
             try writeData(data, to: url)
-            urls.append(url)
             progress(Double(index + 1) / Double(document.pageCount))
+            return url
         }
-        return urls
+        guard document.pageCount > 1 else { return [try render(0, to: Output.sibling(of: source, ext: format.fileExtension))] }
+        return try inOutputFolder(for: source, suffix: format.rawValue.uppercased()) { folder in
+            try (0..<document.pageCount).map { try render($0, to: folder.appendingPathComponent("page \($0 + 1).\(format.fileExtension)")) }
+        }
     }
 
     static func compress(_ source: URL, destination: URL, quality: PDFCompressQuality, password: String? = nil, progress: (Double) -> Void = { _ in }) throws {
         let document = try PDFOpen.document(at: source, password: password)
-        let rebuilt = PDFDocument()
-        rebuilt.documentAttributes = document.documentAttributes
+        // Only scans are replaced; every other page stays put so bookmarks and form fields survive
         for index in 0..<document.pageCount {
             try throwIfCancelled()
-            guard let page = document.page(at: index) else { continue }
-            if quality == .smallest, isScanOnly(page), let image = PDFRenderer.image(of: page, dpi: 144) {
-                let size = PDFGeometry.displaySize(for: page)
-                let mediaBox = CGRect(origin: .zero, size: size)
+            if quality == .smallest, let page = document.page(at: index), isScanOnly(page), let image = PDFRenderer.image(of: page, dpi: 144) {
                 let options: [PDFPage.ImageInitializationOption: Any] = [
-                    .mediaBox: NSValue(rect: mediaBox),
+                    .mediaBox: NSValue(rect: CGRect(origin: .zero, size: PDFGeometry.displaySize(for: page))),
                     .upscaleIfSmaller: true,
                     .compressionQuality: 0.42,
                 ]
                 if let imagePage = PDFPage(image: image, options: options) {
-                    rebuilt.insert(imagePage, at: rebuilt.pageCount)
-                } else if let copy = page.copy() as? PDFPage {
-                    rebuilt.insert(copy, at: rebuilt.pageCount)
+                    document.removePage(at: index)
+                    document.insert(imagePage, at: index)
                 }
-            } else if let copy = page.copy() as? PDFPage {
-                rebuilt.insert(copy, at: rebuilt.pageCount)
             }
             progress(Double(index + 1) / Double(max(1, document.pageCount)) * 0.7)
         }
@@ -170,7 +160,7 @@ enum PDFEngine {
 
         let temp = Output.temporary(ext: destination.pathExtension)
         defer { try? FileManager.default.removeItem(at: temp) }
-        guard rebuilt.write(to: temp, withOptions: options) else { throw ToolError("The compressed PDF could not be written") }
+        guard document.write(to: temp, withOptions: options) else { throw ToolError("The compressed PDF could not be written") }
         progress(0.9)
         let before = (try? source.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         let after = (try? temp.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
@@ -200,7 +190,7 @@ enum PDFEngine {
         let ocrtemp = Output.temporary(ext: "pdf")
         defer { try? FileManager.default.removeItem(at: ocrtemp) }
         guard document.write(to: ocrtemp, withOptions: [.saveTextFromOCROption: true]),
-              let ocred = PDFDocument(url: ocrtemp) else {
+              let ocred = try? PDFOpen.document(at: ocrtemp, password: password) else {
             throw ToolError("The searchable PDF could not be written")
         }
         progress(0.75)
@@ -215,15 +205,21 @@ enum PDFEngine {
 
     static func lock(_ source: URL, destination: URL, password: String) throws {
         guard !password.isEmpty else { throw ToolError("Enter a password") }
-        guard password.canBeConverted(to: .ascii) else { throw ToolError("This Mac's PDF writer supports ASCII passwords only") }
         let document = try PDFOpen.document(at: source)
+        try write(document, to: destination, options: protection(password))
+    }
+
+    /// Pages copied out of a protected PDF lose its encryption, so a rebuilt copy gets the same password again.
+    private static func protection(_ password: String?) throws -> [PDFDocumentWriteOption: Any]? {
+        guard let password, !password.isEmpty else { return nil }
+        guard password.canBeConverted(to: .ascii) else { throw ToolError("This Mac's PDF writer supports ASCII passwords only") }
         var options: [PDFDocumentWriteOption: Any] = [
             .ownerPasswordOption: password,
             .userPasswordOption: password,
         ]
         // Quartz's public writer tops out at 128-bit AES on this platform; ask for it explicitly.
         options[PDFDocumentWriteOption(rawValue: "kCGPDFContextEncryptionKeyLength")] = 128
-        try write(document, to: destination, options: options)
+        return options
     }
 
     static func unlock(_ source: URL, destination: URL, password: String) throws {
@@ -260,7 +256,7 @@ enum PDFEngine {
             let annotation = PDFAnnotation(bounds: pageRect, forType: PDFAnnotationSubtype(rawValue: "/FreeText"), withProperties: [:])
             annotation.contents = "\(startAt + index)"
             annotation.font = NSFont.systemFont(ofSize: 10)
-            annotation.fontColor = NSColor.secondaryLabelColor
+            annotation.fontColor = NSColor(white: 0.4, alpha: 1) // fixed: a system colour turns white in Dark Mode
             annotation.color = NSColor.clear
             annotation.alignment = .center
             page.addAnnotation(annotation)
@@ -301,7 +297,7 @@ enum PDFEngine {
         return unique.map { $0 - 1 }
     }
 
-    private static func write(_ sourceDocument: PDFDocument, pages indexes: [Int], to destination: URL) throws {
+    private static func write(_ sourceDocument: PDFDocument, pages indexes: [Int], to destination: URL, password: String?) throws {
         let output = PDFDocument()
         output.documentAttributes = sourceDocument.documentAttributes
         for index in indexes {
@@ -311,14 +307,18 @@ enum PDFEngine {
             }
             output.insert(page, at: output.pageCount)
         }
-        try write(output, to: destination)
+        try write(output, to: destination, options: protection(password))
     }
 
-    private static func makeOutputFolder(for source: URL, suffix: String) throws -> URL {
+    /// Makes a new folder and takes it away again if the work fails or is cancelled.
+    private static func inOutputFolder(for source: URL, suffix: String, _ body: (URL) throws -> [URL]) throws -> [URL] {
         let base = source.deletingPathExtension().lastPathComponent + " " + suffix
         let folder = Output.free(in: Output.folder(for: source), base: base, ext: "")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        return folder
+        do { return try body(folder) } catch {
+            try? FileManager.default.removeItem(at: folder)
+            throw error
+        }
     }
 
     static func write(_ document: PDFDocument, to destination: URL, options: [PDFDocumentWriteOption: Any]? = nil) throws {

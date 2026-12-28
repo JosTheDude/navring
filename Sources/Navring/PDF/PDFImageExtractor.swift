@@ -81,7 +81,8 @@ private func decodePDFImageStream(_ stream: CGPDFStreamRef) -> NSImage? {
           CGPDFDictionaryGetInteger(dictionary, "Height", &heightValue) else { return nil }
     _ = CGPDFDictionaryGetInteger(dictionary, "BitsPerComponent", &bitsValue)
     let width = Int(widthValue), height = Int(heightValue), bits = Int(bitsValue)
-    guard width > 0, height > 0, bits == 8 else { return nil }
+    // Sizes come from the file: absurd ones would overflow the arithmetic below
+    guard (1...65_535).contains(width), (1...65_535).contains(height), bits == 8 else { return nil }
 
     var format = CGPDFDataFormat.raw
     guard let cfData = CGPDFStreamCopyData(stream, &format) else { return nil }
