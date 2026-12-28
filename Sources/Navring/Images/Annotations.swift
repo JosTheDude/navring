@@ -225,7 +225,8 @@ enum AnnotationRenderer {
             context.fill(rect(from: annotation.start, to: annotation.end, size: size))
         case .redact:
             context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
-            context.fill(rect(from: annotation.start, to: annotation.end, size: size))
+            // Whole pixels, so no half-covered row survives at the edge
+            context.fill(rect(from: annotation.start, to: annotation.end, size: size).integral)
         case .freehand:
             guard annotation.points.count > 1 else { break }
             context.beginPath()

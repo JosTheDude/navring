@@ -123,6 +123,58 @@ import UniformTypeIdentifiers
         #expect(max(preview.width, preview.height) <= 300)
     }
 
+    /// Editors draw on the preview and apply to the full image, so a box must mean the same place in both.
+    @Test(arguments: [1, 3, 6, 8]) func previewIsTurnedTheSameWayAsTheFullImage(orientation: Int) throws {
+        let folder = try Fixture.folder()
+        defer { Fixture.cleanup(folder) }
+        let url = folder.appendingPathComponent("a.jpg")
+        try Fixture.write(try Fixture.quadrants(), to: url, format: .jpg, metadata: [kCGImagePropertyOrientation as String: orientation])
+        let full = try ImageEngine.load(url), preview = try ImageEngine.preview(url, maxPixelSize: 100)
+        #expect((full.width > full.height) == (preview.width > preview.height))
+        for (x, y) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
+            let a = try Fixture.pixel(full, x: Int(Double(full.width) * x), y: Int(Double(full.height) * y))
+            let b = try Fixture.pixel(preview, x: Int(Double(preview.width) * x), y: Int(Double(preview.height) * y))
+            #expect(abs(a.red - b.red) < 40 && abs(a.green - b.green) < 40 && abs(a.blue - b.blue) < 40, "full \(a) preview \(b) at \(x),\(y)")
+        }
+    }
+
+    /// One-pixel stripes must be gone right up to the edge of the box, not only in its middle.
+    @Test(arguments: [RedactionStyle.blur, .pixelate, .solid]) func nothingShowsThroughAtTheEdges(style: RedactionStyle) throws {
+        let context = try Fixture.context(width: 200, height: 200)
+        context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 200, height: 200))
+        context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
+        for y in stride(from: 0, to: 200, by: 2) { context.fill(CGRect(x: 0, y: y, width: 200, height: 1)) }
+        let image = try #require(context.makeImage())
+        let region = RedactionRegion(rect: CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5), kind: .manual, text: "", style: style)
+        let output = try RedactionEngine.apply(image, regions: [region])
+        for x in [50, 51, 100, 148, 149] {
+            for y in 50..<149 {
+                let a = try Fixture.pixel(output, x: x, y: y), b = try Fixture.pixel(output, x: x, y: y + 1)
+                // Pixellate has hard steps between its own blocks, so only alternating rows count as a leak
+                let c = y + 2 < 150 ? try Fixture.pixel(output, x: x, y: y + 2) : b
+                #expect(!(abs(a.red - b.red) > 24 && abs(b.red - c.red) > 24), "\(style) at \(x),\(y)")
+            }
+        }
+    }
+
+    @Test func editsKeepWideColour() throws {
+        let p3 = try #require(CGColorSpace(name: CGColorSpace.displayP3))
+        let context = try Fixture.context(width: 40, height: 40, colorSpace: p3)
+        context.setFillColor(try #require(CGColor(colorSpace: p3, components: [1, 0, 0, 1])))
+        context.fill(CGRect(x: 0, y: 0, width: 40, height: 40))
+        let output = try ImageEngine.applyEXIFOrientation(try #require(context.makeImage()), 3)
+        #expect(output.colorSpace?.name == CGColorSpace.displayP3)
+        let red = try #require(NSBitmapImageRep(cgImage: output).colorAt(x: 20, y: 20))
+        #expect(red.redComponent > 0.98 && red.greenComponent < 0.02)
+    }
+
+    @Test func findsAccessKeysAndTokens() {
+        for key in ["ghp_" + String(repeating: "a1B2", count: 9), "AKIA" + "IOSFODNN7EXAMPLE", "sk-" + String(repeating: "x9", count: 12)] {
+            #expect(!PrivacyClassifier.matches(in: "token \(key)").isEmpty, "\(key.prefix(4))")
+        }
+    }
+
     @Test func jpegFlattensTransparencyOntoWhite() throws {
         let image = try Fixture.transparent()
         let data = try ImageEngine.encode(image, format: .jpg, quality: 0.9)

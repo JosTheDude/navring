@@ -66,7 +66,7 @@ enum PrivacyClassifier {
         }
 
         addRegex(#"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b"#, kind: .email, options: [.caseInsensitive])
-        addRegex(#"\b(?:sk|ghp|xox[baprs])-[A-Za-z0-9_-]{12,}\b"#, kind: .code)
+        addRegex(#"\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA)[A-Za-z0-9_-]{12,}"#, kind: .code)
         addRegex(#"\b[A-F0-9]{32,}\b"#, kind: .code, options: [.caseInsensitive])
         addRegex(#"\b[A-Z0-9]{4,8}(?:-[A-Z0-9]{4,8}){2,}\b"#, kind: .code)
         addRegex(#"\b\d{6,8}\b"#, kind: .code)
@@ -253,7 +253,7 @@ enum RedactionEngine {
                 ])
             case .blur:
                 let radius = max(14, min(rect.width, rect.height) / 5)
-                replacement = filtered(rect, in: output.clampedToExtent(), filter: "CIGaussianBlur", values: [kCIInputRadiusKey: radius])
+                replacement = filtered(rect, in: output, filter: "CIGaussianBlur", values: [kCIInputRadiusKey: radius])
             }
             output = replacement.composited(over: output)
         }
@@ -261,12 +261,14 @@ enum RedactionEngine {
     }
 
     private static func filtered(_ rect: CGRect, in image: CIImage, filter name: String, values: [String: Any]) -> CIImage {
-        let input = image.cropped(to: rect)
-        guard let filter = CIFilter(name: name) else { return input }
+        // Extend the edge pixels outward: otherwise the filter fades to transparent at the edges and the original shows through
+        let input = image.cropped(to: rect).clampedToExtent()
+        // Never fall back to the original pixels
+        let solid = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 1)).cropped(to: rect)
+        guard let filter = CIFilter(name: name) else { return solid }
         filter.setValue(input, forKey: kCIInputImageKey)
         for (key, value) in values { filter.setValue(value, forKey: key) }
-        let filtered = filter.outputImage ?? input
-        return filtered.cropped(to: rect)
+        return filter.outputImage?.cropped(to: rect) ?? solid
     }
 
     static func encodeStripped(_ image: CGImage, format: ImageFormat, quality: Double = 0.9) throws -> Data {
@@ -330,7 +332,7 @@ enum RedactionEngine {
         guard bytes.count > signature.count + 12, Array(bytes.prefix(signature.count)) == signature else { return data }
         var output = Data(signature)
         var index = signature.count
-        let critical: Set<String> = ["IHDR", "PLTE", "IDAT", "IEND"]
+        let critical: Set<String> = ["IHDR", "PLTE", "tRNS", "iCCP", "sRGB", "gAMA", "cHRM", "IDAT", "IEND"] // colour, not metadata
         while index + 12 <= bytes.count {
             let length = Int(bytes[index]) << 24 | Int(bytes[index + 1]) << 16 | Int(bytes[index + 2]) << 8 | Int(bytes[index + 3])
             let end = index + 12 + length

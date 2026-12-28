@@ -424,7 +424,7 @@ struct ShareSafelyToolView: View {
                     ProgressView().controlSize(.small)
                     Text("Looking for private details")
                 } else {
-                    Text(regions.isEmpty ? "No private details found" : "\(regions.count) possible details found")
+                    Text(regions.isEmpty ? "No private details found. The copy still leaves out location and camera info." : "\(regions.count) possible details found")
                         .foregroundStyle(.secondary)
                 }
                 Picker("New boxes", selection: $style) {
@@ -437,10 +437,10 @@ struct ShareSafelyToolView: View {
         } actions: {
             Button("Copy safe image") { copyOutput() }
                 .keyboardShortcut("c", modifiers: .command)
-                .disabled(activeRegions.isEmpty)
+                .disabled(image == nil || analyzing)
             Button("Save safe copy") { save() }
                 .keyboardShortcut("s", modifiers: .command)
-                .disabled(activeRegions.isEmpty)
+                .disabled(image == nil || analyzing)
         }
         .task { await analyze() }
         .onExitCommand { closeTool() }

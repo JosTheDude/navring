@@ -76,7 +76,8 @@ enum ImageEngine {
             decoded = CGImageSourceCreateImageAtIndex(source, 0, nil)
         }
         guard var image = decoded else { throw ToolError("This image could not be decoded.") }
-        if orientation > 1 { image = try applyEXIFOrientation(image, orientation) }
+        // The thumbnail option above has already turned the picture upright
+        if maxPixelSize == nil, orientation > 1 { image = try applyEXIFOrientation(image, orientation) }
         return image
     }
 
@@ -104,10 +105,10 @@ enum ImageEngine {
     static func render(_ ciImage: CIImage, colorSpace: CGColorSpace? = nil) throws -> CGImage {
         let extent = ciImage.extent.integral
         guard extent.width >= 1, extent.height >= 1 else { throw ToolError("The image is empty.") }
-        let options: [CIContextOption: Any]
-        if let colorSpace { options = [.workingColorSpace: colorSpace] } else { options = [:] }
-        let context = CIContext(options: options)
-        guard let output = context.createCGImage(ciImage, from: extent) else {
+        // Core Image falls back to sRGB unless told, which flattens wide-colour photos
+        let space = colorSpace.flatMap { $0.model == .rgb && $0.supportsOutput ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        let context = CIContext(options: [.workingColorSpace: space])
+        guard let output = context.createCGImage(ciImage, from: extent, format: .RGBA8, colorSpace: space) else {
             throw ToolError("The image could not be rendered.")
         }
         return output
