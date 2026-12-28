@@ -43,6 +43,13 @@ struct TransferOutcome: Sendable {
     var failures: [String] = []
     var notes: [String] = []
 
+    /// Cancelling keeps what is already done, so its Undo is still offered.
+    mutating func stopIfCancelled() -> Bool {
+        guard Task.isCancelled else { return false }
+        notes.append("Stopped early.")
+        return true
+    }
+
     var detail: String? {
         let parts = failures + notes
         return parts.isEmpty ? nil : parts.joined(separator: " ")
@@ -76,7 +83,7 @@ enum FileTransfer {
             throw ToolError("The destination folder does not exist.")
         }
         for source in urls {
-            try Task.checkCancellation()
+            if outcome.stopIfCancelled() { break }
             if kind == .move && FileSystem.sameLocation(source.deletingLastPathComponent(), folder) {
                 outcome.notes.append("\(source.lastPathComponent) is already in that folder.")
                 continue
@@ -105,7 +112,7 @@ enum FileTransfer {
         guard !urls.isEmpty else { throw ToolError("Choose a file first.") }
         var outcome = TransferOutcome()
         for source in urls {
-            try Task.checkCancellation()
+            if outcome.stopIfCancelled() { break }
             do {
                 let result = try trasher(source)
                 outcome.outputs.append(result)
@@ -119,6 +126,7 @@ enum FileTransfer {
 
     static func checked(_ outcome: TransferOutcome, nothing message: String) throws -> TransferOutcome {
         if outcome.outputs.isEmpty {
+            try Task.checkCancellation()
             throw ToolError(outcome.failures.first ?? outcome.notes.first ?? message)
         }
         return outcome
@@ -200,6 +208,7 @@ enum RenameEngine {
         for (index, source) in urls.enumerated() {
             var rendered = trimmed
                 .replacingOccurrences(of: "{name}", with: source.deletingPathExtension().lastPathComponent)
+                .replacingOccurrences(of: source.pathExtension.isEmpty ? ".{ext}" : "{ext}", with: source.pathExtension)
                 .replacingOccurrences(of: "{ext}", with: source.pathExtension)
                 .replacingOccurrences(of: "{n}", with: String(index + 1))
             if !trimmed.contains("{ext}") {
@@ -249,7 +258,7 @@ enum RenameEngine {
         var outcome = TransferOutcome()
         var plannedNames = Set<String>()
         for plan in plans {
-            try Task.checkCancellation()
+            if outcome.stopIfCancelled() { break }
             var target = plan.target
             if FileManager.default.fileExists(atPath: target.path), !isCaseOnlyRename(from: plan.source, to: target) {
                 target = freeTarget(target, plannedNames: &plannedNames)
@@ -273,7 +282,7 @@ enum DuplicateEngine {
         guard !urls.isEmpty else { throw ToolError("Choose a file first.") }
         var outcome = TransferOutcome()
         for source in urls {
-            try Task.checkCancellation()
+            if outcome.stopIfCancelled() { break }
             let destination = Output.sibling(of: source, suffix: "copy")
             do {
                 try FileManager.default.copyItem(at: source, to: destination)

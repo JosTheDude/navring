@@ -42,31 +42,38 @@ enum DocumentConverter {
         let destination = Output.sibling(of: source, ext: target.fileExtension)
         switch target {
         case .pdf:
-            let html = try htmlForPDF(source)
-            let data = try await WebPDFRenderer().render(html: html, baseURL: source.deletingLastPathComponent())
+            // Reading HTML starts WebKit, which crashes unless that happens on the main thread
+            let html = try await MainActor.run { try htmlForPDF(source) }
+            let page = ["html", "htm"].contains(source.pathExtension.lowercased()) ? source : nil
+            let data = try await WebPDFRenderer().render(html: html, page: page)
             try await Output.write(to: destination) { temp in try data.write(to: temp, options: [.atomic]) }
         case .word, .rtf, .html, .text:
-            let attributed = try loadAttributedString(source)
-            let data: Data
-            switch target {
-            case .word:
-                data = try attributed.data(from: NSRange(location: 0, length: attributed.length),
-                                           documentAttributes: [.documentType: NSAttributedString.DocumentType.officeOpenXML])
-            case .rtf:
-                data = try attributed.data(from: NSRange(location: 0, length: attributed.length),
-                                           documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf])
-            case .html:
-                data = try attributed.data(from: NSRange(location: 0, length: attributed.length),
-                                           documentAttributes: [.documentType: NSAttributedString.DocumentType.html])
-            case .text:
-                guard let textData = attributed.string.data(using: .utf8) else { throw ToolError("The text could not be written.") }
-                data = textData
-            case .pdf:
-                throw ToolError("PDF conversion is handled separately.")
-            }
+            let data = try await officeData(source, target: target)
             try await Output.write(to: destination) { temp in try data.write(to: temp, options: [.atomic]) }
         }
         return destination
+    }
+
+    @MainActor private static func officeData(_ source: URL, target: DocumentTarget) throws -> Data {
+        let attributed = try loadAttributedString(source)
+        let data: Data
+        switch target {
+        case .word:
+            data = try attributed.data(from: NSRange(location: 0, length: attributed.length),
+                                       documentAttributes: [.documentType: NSAttributedString.DocumentType.officeOpenXML])
+        case .rtf:
+            data = try attributed.data(from: NSRange(location: 0, length: attributed.length),
+                                       documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf])
+        case .html:
+            data = try attributed.data(from: NSRange(location: 0, length: attributed.length),
+                                       documentAttributes: [.documentType: NSAttributedString.DocumentType.html])
+        case .text:
+            guard let textData = attributed.string.data(using: .utf8) else { throw ToolError("The text could not be written.") }
+            data = textData
+        case .pdf:
+            throw ToolError("PDF conversion is handled separately.")
+        }
+        return data
     }
 
     static func loadAttributedString(_ source: URL) throws -> NSAttributedString {
@@ -294,7 +301,8 @@ final class HTMLResourceLoadBlocker: NSObject {
     private var timeoutTask: Task<Void, Never>?
     private var scratch: URL?
 
-    func render(html: String, baseURL: URL?) async throws -> Data {
+    /// `page` is the file itself when it is already HTML, so pictures beside it load.
+    func render(html: String, page: URL?) async throws -> Data {
         let paperSize = NSPrintInfo().paperSize
         let configuration = WKWebViewConfiguration()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
@@ -327,7 +335,7 @@ final class HTMLResourceLoadBlocker: NSObject {
             loadContinuation = nil
         }
         return try await withTaskCancellationHandler {
-            try await load(html: html, baseURL: baseURL, in: view)
+            try await load(html: html, page: page, in: view)
             try Task.checkCancellation()
             let data = try await printPDF(in: view, paperSize: paperSize)
             try Task.checkCancellation()
@@ -339,10 +347,11 @@ final class HTMLResourceLoadBlocker: NSObject {
         }
     }
 
-    private func load(html: String, baseURL: URL?, in view: WKWebView) async throws {
+    private func load(html: String, page: URL?, in view: WKWebView) async throws {
         try await withCheckedThrowingContinuation { continuation in
             self.loadContinuation = continuation
-            view.loadHTMLString(html, baseURL: baseURL)
+            if let page { view.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent()) }
+            else { view.loadHTMLString(html, baseURL: nil) }
         }
     }
 

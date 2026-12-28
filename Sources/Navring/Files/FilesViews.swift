@@ -316,7 +316,8 @@ struct OrganizeView: View {
             let result = try await Task.detached {
                 try UninstallEngine.inspect(appAt: app,
                                             home: home,
-                                            runningBundleIDs: runningIDs)
+                                            runningBundleIDs: runningIDs,
+                                            installedBundleIDs: Set(LeftoversEngine.installedIdentities(applicationsRoots: LeftoversEngine.applicationsRoots(home: home)).map(\.bundleID)))
             }.value
             scan = result
             candidates = result.candidates
@@ -379,7 +380,7 @@ struct UninstallView: View {
         } controls: {
             VStack(alignment: .leading, spacing: 4) {
                 Text(model.scan?.identity.name ?? model.appURL.deletingPathExtension().lastPathComponent).font(.headline)
-                Text("Exact-name matches start unticked. Ticked items move to the Trash, never away for good.")
+                Text("Anything that might belong to another app starts unticked. Ticked items move to the Trash, never away for good.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 if let error = model.error { Text(error).font(.caption).foregroundStyle(.orange) }
@@ -480,12 +481,7 @@ struct LeftoversView: View {
     private func load() async {
         guard preview == nil else { return }
         let home = FileManager.default.homeDirectoryForCurrentUser
-        let roots = [
-            URL(fileURLWithPath: "/Applications", isDirectory: true),
-            URL(fileURLWithPath: "/System/Applications", isDirectory: true),
-            URL(fileURLWithPath: "/System/Library/CoreServices", isDirectory: true),
-            home.appendingPathComponent("Applications", isDirectory: true),
-        ]
+        let roots = LeftoversEngine.applicationsRoots(home: home)
         do {
             candidates = try await Task.detached { try LeftoversEngine.scan(home: home, applicationsRoots: roots) }.value
             error = nil

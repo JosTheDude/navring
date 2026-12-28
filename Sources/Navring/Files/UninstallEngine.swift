@@ -47,6 +47,7 @@ enum UninstallEngine {
     static func inspect(appAt app: URL,
                         home: URL,
                         runningBundleIDs: Set<String>,
+                        installedBundleIDs: Set<String> = [],
                         groupIDs explicitGroupIDs: Set<String>? = nil) throws -> UninstallScan {
         let identity = try AppIdentityReader.identity(for: app)
         if let refusal = refusal(for: app, identity: identity) { throw ToolError(refusal) }
@@ -54,6 +55,10 @@ enum UninstallEngine {
             throw ToolError("Quit \(identity.name) before uninstalling it.")
         }
         let groupIDs = explicitGroupIDs ?? entitlementGroupIDs(for: app)
+        // "com.maker.App.beta" may be an app of its own, with its own data
+        let otherApps = installedBundleIDs.filter { $0.hasPrefix(identity.bundleID + ".") }
+        // "com.maker" would claim everything that maker ships
+        let isSpecific = identity.bundleID.split(separator: ".").count >= 3
         var candidates = [SupportCandidate(url: app,
                                            reason: "Application",
                                            size: diskSize(at: app),
@@ -66,6 +71,7 @@ enum UninstallEngine {
             guard let children = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { continue }
             for child in children.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
                 let fileName = child.lastPathComponent
+                if otherApps.contains(where: { matchesBundleID(fileName, bundleID: $0) }) { continue }
                 let bundleMatch = matchesBundleID(fileName, bundleID: identity.bundleID)
                 let groupMatch = folderName == "Group Containers" && groupIDs.contains(fileName)
                 let nameMatch = allowsNameMatching(identity.name) && matchesExactName(fileName, appName: identity.name)
@@ -74,14 +80,14 @@ enum UninstallEngine {
                 let reason: String
                 switch kind {
                 case .bundleID: reason = "Bundle id in \(folderName)"
-                case .groupContainer: reason = "Group container from entitlements"
+                case .groupContainer: reason = "May be shared with other apps by this maker — check before deleting"
                 case .exactName: reason = "Exact name in \(folderName) — check before deleting"
                 case .app, .leftover: reason = folderName
                 }
                 candidates.append(SupportCandidate(url: child,
                                                    reason: reason,
                                                    size: diskSize(at: child),
-                                                   included: bundleMatch || groupMatch,
+                                                   included: bundleMatch && (isSpecific || fileName == identity.bundleID),
                                                    kind: kind))
             }
         }
@@ -94,11 +100,11 @@ enum UninstallEngine {
                       runningBundleIDs: Set<String> = [],
                       trasher: Trasher = FileTransfer.systemTrasher) throws -> TransferOutcome {
         if runningBundleIDs.contains(scan.identity.bundleID) { throw ToolError("Quit \(scan.identity.name) before uninstalling it.") }
-        let selected = candidates.filter(\.included)
+        let selected = candidates.filter { $0.included && $0.kind == .app } + candidates.filter { $0.included && $0.kind != .app }
         guard !selected.isEmpty else { throw ToolError("Tick at least one item first.") }
         var outcome = TransferOutcome()
         for candidate in selected {
-            try Task.checkCancellation()
+            if outcome.stopIfCancelled() { break }
             do {
                 if candidate.kind == .app {
                     try validateApplicationStillSafe(candidate.url, expected: scan.identity)
@@ -109,6 +115,8 @@ enum UninstallEngine {
                 outcome.outputs.append(result)
                 outcome.undoEntries.append(UndoEntry(original: candidate.url, result: result, kind: .trash))
             } catch {
+                // Keep the data of an app that would not go
+                if candidate.kind == .app { throw error }
                 outcome.failures.append("\(candidate.url.lastPathComponent): \(error.localizedDescription)")
             }
         }
@@ -227,7 +235,7 @@ enum LeftoversEngine {
 
     static func scan(home: URL, applicationsRoots: [URL]) throws -> [SupportCandidate] {
         let installed = installedIdentities(applicationsRoots: applicationsRoots)
-        let bundleIDs = Set(installed.map(\.bundleID))
+        let bundleIDs = Set(installed.map { $0.bundleID.lowercased() })
         let names = Set(installed.map(\.name))
         var candidates: [SupportCandidate] = []
         let library = home.appendingPathComponent("Library", isDirectory: true)
@@ -240,7 +248,7 @@ enum LeftoversEngine {
                 if folder.lastPathComponent == "Preferences" && fileName == "ByHost" { continue }
                 if isReverseDomainNamed(fileName) {
                     if fileName.lowercased().hasPrefix("com.apple.") { continue }
-                    if bundleIDs.contains(where: { UninstallEngine.matchesBundleID(fileName, bundleID: $0) }) { continue }
+                    if bundleIDs.contains(where: { UninstallEngine.matchesBundleID(fileName.lowercased(), bundleID: $0) }) { continue }
                 } else {
                     let baseName = (fileName as NSString).deletingPathExtension
                     let matchesInstalledName = names.contains { installed in
@@ -263,7 +271,7 @@ enum LeftoversEngine {
         guard !selected.isEmpty else { throw ToolError("Tick at least one item first.") }
         var outcome = TransferOutcome()
         for candidate in selected {
-            try Task.checkCancellation()
+            if outcome.stopIfCancelled() { break }
             do {
                 try UninstallEngine.validateSupportPath(candidate.url, home: home)
                 let result = try trasher(candidate.url)
@@ -276,7 +284,12 @@ enum LeftoversEngine {
         return try FileTransfer.checked(outcome, nothing: "Nothing was moved to the Trash.")
     }
 
-    private static func installedIdentities(applicationsRoots: [URL]) -> [AppIdentity] {
+    static func applicationsRoots(home: URL) -> [URL] {
+        ["/Applications", "/System/Applications", "/System/Library/CoreServices"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+            + [home.appendingPathComponent("Applications", isDirectory: true)]
+    }
+
+    static func installedIdentities(applicationsRoots: [URL]) -> [AppIdentity] {
         var identities: [AppIdentity] = []
         for root in applicationsRoots {
             collectApplications(in: root, depth: 2, into: &identities)

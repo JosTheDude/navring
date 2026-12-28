@@ -31,7 +31,10 @@ enum OrganizeEngine {
         var used = existingNames
         var moves: [OrganizeMove] = []
         for item in items where !item.isHidden {
-            let isApp = item.url.pathExtension.lowercased() == "app"
+            let ext = item.url.pathExtension.lowercased()
+            let isApp = ext == "app"
+            // A browser is still writing these
+            guard !["crdownload", "part", "partial", "download", "opdownload"].contains(ext) else { continue }
             guard !item.isDirectory || isApp else { continue }
             guard item.url.deletingLastPathComponent().standardizedFileURL == folder.standardizedFileURL else { continue }
             let category = self.category(for: item.url)
@@ -53,7 +56,8 @@ enum OrganizeEngine {
         var listing: [OrganizeListingItem] = []
         var existing: [String: Set<String>] = [:]
         for child in children.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
-            let values = try child.resourceValues(forKeys: [.isDirectoryKey, .isHiddenKey])
+            let values = try child.resourceValues(forKeys: [.isDirectoryKey, .isHiddenKey, .isSymbolicLinkKey])
+            if values.isSymbolicLink == true { continue } // a relative link breaks when it moves
             listing.append(OrganizeListingItem(url: child,
                                                isDirectory: values.isDirectory == true,
                                                isHidden: values.isHidden == true))
@@ -75,9 +79,11 @@ enum OrganizeEngine {
         for path in paths {
             if path == "/" { throw ToolError("The whole disk cannot be organized.") }
             if homePaths.contains(path) { throw ToolError("Your home folder cannot be organized.") }
-            let forbidden = ["/system", "/library"] + homePaths.map { $0 + "/library" }
+            if path == "/users" { throw ToolError("The Users folder cannot be organized.") }
+            let forbidden = ["/system", "/library", "/applications", "/usr", "/bin", "/sbin", "/etc", "/private/etc", "/opt"]
+                + homePaths.flatMap { [$0 + "/library", $0 + "/applications"] }
             for root in forbidden where path == root || path.hasPrefix(root + "/") {
-                throw ToolError("System and Library folders cannot be organized.")
+                throw ToolError("System, Library and Applications folders cannot be organized.")
             }
         }
     }
@@ -99,7 +105,7 @@ enum OrganizeEngine {
         var outcome = TransferOutcome()
         let manager = FileManager.default
         for move in moves {
-            try Task.checkCancellation()
+            if outcome.stopIfCancelled() { break }
             do {
                 guard move.source.deletingLastPathComponent().standardizedFileURL == folder.standardizedFileURL else {
                     throw ToolError("The file is no longer loose in the folder.")

@@ -129,9 +129,13 @@ struct ShelfCell: View {
 
 @MainActor enum ShelfOpener {
     private static var window: NSWindow?
+    private static weak var model: ShelfModel?
+
+    static func refresh() { model?.load() }
 
     static func open() {
         if let window {
+            refresh()
             window.makeKeyAndOrderFront(nil)
             return
         }
@@ -139,6 +143,7 @@ struct ShelfCell: View {
             let store = try ShelfStore.production(home: FileManager.default.homeDirectoryForCurrentUser)
             let model = ShelfModel(store: store)
             model.load()
+            self.model = model
             window = ToolWindow.show("Shelf", size: CGSize(width: 500, height: 440), onClose: { window = nil }) {
                 ShelfView(model: model)
             }

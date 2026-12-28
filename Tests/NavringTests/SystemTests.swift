@@ -401,7 +401,7 @@ private func testPNGData() throws -> Data {
         #expect(posted)
         #expect(pasteboard.string(forType: .string) == "first")
 
-        try await Task.sleep(for: .milliseconds(350))
+        for _ in 0..<60 where pasteboard.string(forType: .string) != "second" { try await Task.sleep(for: .milliseconds(50)) }
         #expect(pasteboard.string(forType: .string) == "second")
 
         let copied = store.pasteNext(accessibilityTrusted: false) { false }

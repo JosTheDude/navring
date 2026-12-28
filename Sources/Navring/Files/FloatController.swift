@@ -91,7 +91,10 @@ import UniformTypeIdentifiers
         guard let panel, let screen = NSScreen.main ?? NSScreen.screens.first else { return }
         let visible = screen.visibleFrame
         let size = expanded ? CGSize(width: 360, height: expandedHeight(itemCount: model.urls.count)) : CGSize(width: 118, height: 72)
-        let origin = CGPoint(x: visible.maxX - size.width - 28, y: visible.minY + 28)
+        // Stay where it was dragged; at first sit above the corner the result cards use
+        let corner = panel.frame.isEmpty ? CGPoint(x: visible.maxX - 28, y: visible.midY) : CGPoint(x: panel.frame.maxX, y: panel.frame.minY)
+        let area = (panel.frame.isEmpty ? nil : panel.screen?.visibleFrame) ?? visible
+        let origin = CGPoint(x: max(area.minX, min(corner.x, area.maxX) - size.width), y: max(area.minY, min(corner.y, area.maxY - size.height)))
         panel.setFrame(NSRect(origin: origin, size: size), display: true, animate: animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
     }
 }
@@ -251,6 +254,7 @@ final class QuickLookController: NSObject, QLPreviewPanelDataSource, QLPreviewPa
         panel.delegate = self
         panel.reloadData()
         panel.currentPreviewItemIndex = initialIndex
+        NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
     }
 

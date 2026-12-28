@@ -323,7 +323,8 @@ enum FilesModule: Module {
                     let folder = Output.free(in: archive.deletingLastPathComponent(),
                                              base: archive.deletingPathExtension().lastPathComponent,
                                              ext: "")
-                    outputs.append(contentsOf: try ZipArchive.unzip(archive, to: folder))
+                    _ = try ZipArchive.unzip(archive, to: folder)
+                    outputs.append(folder)
                 } catch {
                     failures.append("\(archive.lastPathComponent): \(error.localizedDescription)")
                 }
@@ -342,6 +343,7 @@ enum FilesModule: Module {
             let store = try ShelfStore.production(home: home)
             let entries = try store.add(urls)
             progress(1)
+            await ShelfOpener.refresh()
             return JobResult(message: entries.count == 1 ? "1 item on the shelf" : "\(entries.count) items on the shelf")
         }
     }

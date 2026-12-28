@@ -45,11 +45,21 @@ enum ZipArchive {
             }
         }
         try validateExtractionSpace(for: records, in: folder)
+        let isNew = !FileManager.default.fileExists(atPath: folder.path)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        do { return try extract(records, from: archive, to: folder) } catch {
+            if isNew { try? FileManager.default.removeItem(at: folder) }
+            throw error
+        }
+    }
+
+    private static func extract(_ records: [ZipEntryRecord], from archive: URL, to folder: URL) throws -> [URL] {
+        // A download's mark goes onto everything inside it, or macOS would skip its safety check on an unzipped app
+        let quarantine = quarantineMark(of: archive)
         let input = try FileHandle(forReadingFrom: archive)
         defer { try? input.close() }
         var outputs: [URL] = []
-        for record in records {
+        for record in records where !record.name.hasPrefix("__MACOSX/") {
             try Task.checkCancellation()
             let target = try safeTarget(for: record.name, in: folder)
             if record.isDirectory {
@@ -75,7 +85,27 @@ enum ZipArchive {
                 outputs.append(target)
             }
         }
+        if let quarantine {
+            for output in outputs + [folder] {
+                let marked = quarantine.withUnsafeBytes { setxattr(output.path, "com.apple.quarantine", $0.baseAddress, $0.count, 0, XATTR_NOFOLLOW) }
+                let isLink = (try? output.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true
+                guard marked == 0 || isLink else { throw ToolError("\(output.lastPathComponent) could not be marked as downloaded.") }
+            }
+        }
+        // Last, because a read-only file cannot be marked
+        for (record, output) in Swift.zip(records.filter { !$0.name.hasPrefix("__MACOSX/") }, outputs) where !record.isDirectory && !record.isSymbolicLink {
+            let permissions = Int((record.externalAttributes >> 16) & 0o777)
+            if permissions != 0 { try? FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: output.path) }
+        }
         return outputs
+    }
+
+    private static func quarantineMark(of url: URL) -> Data? {
+        let size = getxattr(url.path, "com.apple.quarantine", nil, 0, 0, 0)
+        guard size > 0 else { return nil }
+        var data = Data(count: size)
+        let read = data.withUnsafeMutableBytes { getxattr(url.path, "com.apple.quarantine", $0.baseAddress, size, 0, 0) }
+        return read == size ? data : nil
     }
 
     static func centralDirectory(of archive: URL) throws -> [ZipEntryRecord] {
@@ -119,7 +149,8 @@ enum ZipArchive {
             let localOffset = try reader.uint32(at: offset + 42)
             let nameRange = (offset + 46)..<(offset + 46 + nameLength)
             guard nameRange.upperBound <= centralData.count,
-                  let name = String(data: centralData.subdata(in: nameRange), encoding: .utf8) else {
+                  let name = String(data: centralData.subdata(in: nameRange), encoding: .utf8)
+                    ?? String(data: centralData.subdata(in: nameRange), encoding: .windowsCP1252) else {
                 throw ToolError("The archive is damaged.")
             }
             try validateZipName(name)
@@ -297,14 +328,10 @@ enum ZipArchive {
         do {
             let stats: ZipStats
             if record.method == 0 { stats = try copyStored(input: input, output: output, count: UInt64(record.compressedSize)) }
-            else { stats = try Deflate.decompress(input: input, output: output, compressedCount: UInt64(record.compressedSize)) }
+            else { stats = try Deflate.decompress(input: input, output: output, compressedCount: UInt64(record.compressedSize), limit: UInt64(record.uncompressedSize)) }
             try output.close()
             guard stats.crc32 == record.crc32, stats.uncompressed == UInt64(record.uncompressedSize) else {
                 throw ToolError("\(record.name) is damaged.")
-            }
-            let permissions = Int((record.externalAttributes >> 16) & 0o777)
-            if permissions != 0 {
-                try? FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: target.path)
             }
         } catch {
             try? output.close()
@@ -375,7 +402,7 @@ private struct CRC32 {
 }
 
 private enum Deflate {
-    static func decompress(input: FileHandle, output: FileHandle, compressedCount: UInt64) throws -> ZipStats {
+    static func decompress(input: FileHandle, output: FileHandle, compressedCount: UInt64, limit: UInt64) throws -> ZipStats {
         let capacity = 64 * 1024
         let source = UnsafeMutablePointer<UInt8>.allocate(capacity: capacity)
         let destination = UnsafeMutablePointer<UInt8>.allocate(capacity: capacity)
@@ -406,6 +433,8 @@ private enum Deflate {
                 let status = compression_stream_process(&stream, Int32(flags))
                 let wrote = capacity - stream.dst_size
                 if wrote > 0 {
+                    // A file that lies about its size could otherwise fill the disk
+                    guard uncompressed + UInt64(wrote) <= limit else { throw ToolError("The archive is damaged.") }
                     let bytes = Data(bytes: destination, count: wrote)
                     crc.update(bytes)
                     try output.write(contentsOf: bytes)

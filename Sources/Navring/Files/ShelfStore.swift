@@ -39,12 +39,12 @@ struct ShelfStore: Sendable {
                                      options: [.withSecurityScope],
                                      relativeTo: nil,
                                      bookmarkDataIsStale: &stale),
-                  !stale,
                   FileManager.default.fileExists(atPath: url.path) else {
                 dropped = true
                 continue
             }
-            entries.append(ShelfEntry(id: item.id, url: url, added: item.added, bookmark: item.bookmark))
+            entries.append(ShelfEntry(id: item.id, url: url, added: item.added, bookmark: stale ? (try? makeBookmark(for: url)) ?? item.bookmark : item.bookmark))
+            if stale { dropped = true } // it moved: save the fresh bookmark
         }
         if dropped { try? save(entries) }
         return entries.sorted { $0.added < $1.added }

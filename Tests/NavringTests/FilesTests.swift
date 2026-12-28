@@ -416,6 +416,85 @@ private func write(_ text: String, to url: URL) throws {
         }
     }
 
+    @Test func uninstallLeavesOtherAppsAlone() throws {
+        try inTemp { root in
+            let apps = root.appendingPathComponent("Applications", isDirectory: true)
+            try FileManager.default.createDirectory(at: apps, withIntermediateDirectories: true)
+            let home = try makeFakeHome(root)
+            let app = try makeFakeApp(in: apps, name: "Browser", bundleID: "com.foo.Browser")
+            _ = try makeFakeApp(in: apps, name: "Browser Beta", bundleID: "com.foo.Browser.beta")
+            for name in ["com.foo.Browser", "com.foo.Browser.beta", "com.foo.Browser.beta.helper", "com.foo.Browser.helper"] {
+                try write("x", to: home.appendingPathComponent("Library/Caches/\(name)"))
+            }
+            try write("x", to: home.appendingPathComponent("Library/Group Containers/TEAM.Office"))
+            let installed = Set(LeftoversEngine.installedIdentities(applicationsRoots: [apps]).map(\.bundleID))
+            let scan = try UninstallEngine.inspect(appAt: app, home: home, runningBundleIDs: [], installedBundleIDs: installed, groupIDs: ["TEAM.Office"])
+            #expect(Set(scan.candidates.filter(\.included).map(\.url.lastPathComponent)) == ["Browser.app", "com.foo.Browser", "com.foo.Browser.helper"])
+            #expect(scan.candidates.first { $0.kind == .groupContainer }?.included == false)
+
+            // If the app itself will not go, its data stays
+            expectThrows("app that cannot be trashed") {
+                _ = try UninstallEngine.trash(scan, candidates: scan.candidates.reversed(), home: home) { _ in throw ToolError("no permission") }
+            }
+            #expect(FileManager.default.fileExists(atPath: home.appendingPathComponent("Library/Caches/com.foo.Browser").path))
+        }
+    }
+
+    @Test func cancelledMoveStillOffersUndo() async throws {
+        try await inTempAsync { root in
+            let from = root.appendingPathComponent("from", isDirectory: true), to = root.appendingPathComponent("to", isDirectory: true)
+            try FileManager.default.createDirectory(at: to, withIntermediateDirectories: true)
+            let files = (1...3).map { from.appendingPathComponent("\($0).txt") }
+            for file in files { try write("x", to: file) }
+            let outcome = try await Task {
+                try FileTransfer.trash(files) { url in
+                    withUnsafeCurrentTask { $0?.cancel() }
+                    let target = to.appendingPathComponent(url.lastPathComponent)
+                    try FileManager.default.moveItem(at: url, to: target)
+                    return target
+                }
+            }.value
+            #expect(outcome.outputs.count == 1 && outcome.undoEntries.count == 1)
+            #expect(try Undoer.perform(outcome.undoEntries).failures.isEmpty)
+            #expect(files.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
+        }
+    }
+
+    @Test func unzipKeepsTheDownloadMarkAndCleansUpAfterDamage() throws {
+        try inTemp { root in
+            let archive = root.appendingPathComponent("a.zip"), out = root.appendingPathComponent("a", isDirectory: true)
+            try makeStoredZip(at: archive, entries: [
+                TestZipEntry(name: "Tool.app/Contents/MacOS/tool", data: Data("run".utf8)),
+                TestZipEntry(name: "__MACOSX/junk", data: Data("x".utf8)),
+            ])
+            let mark = Data("0083;00000000;Test;".utf8)
+            #expect(mark.withUnsafeBytes { setxattr(archive.path, "com.apple.quarantine", $0.baseAddress, $0.count, 0, 0) } == 0)
+            let files = try ZipArchive.unzip(archive, to: out)
+            #expect(files.count == 1)
+            #expect(files.allSatisfy { getxattr($0.path, "com.apple.quarantine", nil, 0, 0, 0) > 0 })
+
+            var bytes = try Data(contentsOf: archive)
+            let spot = try #require(bytes.range(of: Data("run".utf8))).lowerBound
+            bytes[spot] = 0x7a
+            let bad = root.appendingPathComponent("bad.zip"), badOut = root.appendingPathComponent("bad", isDirectory: true)
+            try bytes.write(to: bad)
+            expectThrows("damaged") { _ = try ZipArchive.unzip(bad, to: badOut) }
+            #expect(!FileManager.default.fileExists(atPath: badOut.path))
+        }
+    }
+
+    @Test func organizeSkipsAppsFolderLinksAndUnfinishedDownloads() throws {
+        try inTemp { root in
+            for path in ["/Applications", "/Users", "/usr/local", "/opt/homebrew"] {
+                expectThrows(path) { try OrganizeEngine.validateFolder(URL(fileURLWithPath: path), home: root) }
+            }
+            let folder = root.appendingPathComponent("Downloads", isDirectory: true)
+            for name in ["a.txt", "movie.mp4.crdownload", "b.part"] { try write("x", to: folder.appendingPathComponent(name)) }
+            try FileManager.default.createSymbolicLink(atPath: folder.appendingPathComponent("link.txt").path, withDestinationPath: "a.txt")
+            #expect(try OrganizeEngine.scan(folder: folder, home: root).map(\.source.lastPathComponent) == ["a.txt"])
+        }
+    }
+
     @Test func uninstallRefusesSystemAppleNavringAndRunningApps() throws {
         try inTemp { root in
             let apps = root.appendingPathComponent("Applications", isDirectory: true)
@@ -613,6 +692,20 @@ private func write(_ text: String, to url: URL) throws {
             let info = try await FileInfoEngine.info(for: pdf)
             #expect(info.dimensions?.width ?? 0 > 0)
             #expect(info.dimensions?.height ?? 0 > 0)
+
+            let picture = root.appendingPathComponent("dot.png")
+            let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 40, pixelsHigh: 40, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            for i in 0..<(bitmap.bytesPerRow * 40) { bitmap.bitmapData?[i] = i % 4 == 0 || i % 4 == 3 ? 255 : 0 }
+            try #require(bitmap.representation(using: .png, properties: [:])).write(to: picture)
+            let illustrated = root.appendingPathComponent("picture.html")
+            try write("<html><body><p>Hi</p><img src=\"dot.png\" width=\"300\" height=\"300\"></body></html>", to: illustrated)
+            let illustratedPDF = try await DocumentConverter.convert(illustrated, to: .pdf)
+            let page = try #require(PDFDocument(url: illustratedPDF)?.page(at: 0)?.thumbnail(of: CGSize(width: 200, height: 260), for: .cropBox).tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)))
+            let hasRed = (0..<page.pixelsWide).contains { x in (0..<page.pixelsHigh).contains { y in
+                guard let c = page.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return false }
+                return c.redComponent > 0.8 && c.greenComponent < 0.3 && c.blueComponent < 0.3 && c.alphaComponent > 0.9
+            } }
+            #expect(hasRed, "The picture beside the page did not load")
 
             let longSource = root.appendingPathComponent("long.html")
             let paragraphs = (1...160).map { "<p>Page filling paragraph \($0)</p>" }.joined()
