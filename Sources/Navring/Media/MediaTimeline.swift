@@ -1,0 +1,431 @@
+import AVFoundation
+import AVKit
+import AppKit
+import SwiftUI
+
+private struct TimelineSendableBox<T>: @unchecked Sendable {
+    let value: T
+    init(_ value: T) { self.value = value }
+}
+
+enum TimelineKind {
+    case filmstrip, waveform
+}
+
+@MainActor final class MediaTimelineModel: ObservableObject {
+    @Published var duration: Double
+    @Published var start: Double
+    @Published var end: Double
+    @Published var cuts: [Double]
+    @Published var playhead: Double
+    @Published var thumbnails: [NSImage]
+    @Published var waveform: [CGFloat]
+    @Published var displaySize: CGSize
+    @Published var isPlaying = false
+
+    let url: URL?
+    let kind: TimelineKind
+    private var player: AVPlayer?
+    var previewPlayer: AVPlayer? { player }
+    private var timeObserver: Any?
+
+    init(url: URL?, kind: TimelineKind, duration: Double = 8, thumbnails: [NSImage] = [], waveform: [CGFloat] = [], displaySize: CGSize = CGSize(width: 640, height: 360)) {
+        self.url = url
+        self.kind = kind
+        self.duration = duration
+        let initialStart = min(0.8, duration * 0.15)
+        self.start = initialStart
+        self.end = max(initialStart + 0.2, duration * 0.82)
+        self.cuts = [duration * 0.42, duration * 0.66].filter { $0 < duration }
+        self.playhead = initialStart
+        self.thumbnails = thumbnails
+        self.waveform = waveform
+        self.displaySize = displaySize
+    }
+
+    static func demo(kind: TimelineKind) -> MediaTimelineModel {
+        let images: [NSImage] = stride(from: 0.0, through: 1.0, by: 0.125).map { fraction in
+            let image = NSImage(size: CGSize(width: 128, height: 72))
+            image.lockFocus()
+            NSColor(hue: 0.56 + fraction * 0.16, saturation: 0.58, brightness: 0.5 + fraction * 0.3, alpha: 1).setFill()
+            NSRect(x: 0, y: 0, width: 128, height: 72).fill()
+            NSColor.white.withAlphaComponent(0.9).setFill()
+            NSRect(x: 18 + fraction * 64, y: 18, width: 18, height: 36).fill()
+            image.unlockFocus()
+            return image
+        }
+        var wave: [CGFloat] = []
+        for index in 0..<180 {
+            let first = abs(sin(Double(index) * 0.13)) * 0.5
+            let second = abs(sin(Double(index) * 0.031)) * 0.22
+            wave.append(CGFloat(0.22 + first + second))
+        }
+        return MediaTimelineModel(url: nil, kind: kind, duration: 8, thumbnails: images, waveform: wave)
+    }
+
+    func load() {
+        guard let url else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let probe = try await MediaProbe.load(url)
+                duration = max(0.1, probe.duration)
+                start = 0
+                end = duration
+                cuts = []
+                playhead = 0
+                displaySize = probe.displaySize
+                preparePlayer()
+                if kind == .filmstrip {
+                    let boxed = await Task.detached(priority: .userInitiated) {
+                        TimelineSendableBox(Self.makeThumbnails(url: url, duration: probe.duration))
+                    }.value
+                    thumbnails = boxed.value
+                } else {
+                    let boxed = await Task.detached(priority: .userInitiated) {
+                        TimelineSendableBox(Self.makeWaveform(url: url))
+                    }.value
+                    waveform = boxed.value
+                }
+            } catch {
+                duration = 1
+                end = 1
+            }
+        }
+    }
+
+    private func preparePlayer() {
+        guard player == nil, let url else { return }
+        let player = AVPlayer(url: url)
+        self.player = player
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.05, preferredTimescale: 600), queue: .main) { [weak self] time in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                playhead = min(max(0, time.seconds), duration)
+                if playhead >= end { pausePlayback() }
+            }
+        }
+    }
+
+    func togglePlayback() {
+        if isPlaying {
+            player?.pause()
+            isPlaying = false
+            return
+        }
+        guard url != nil else { return }
+        preparePlayer()
+        if playhead < start || playhead >= end { seek(to: start) }
+        player?.play()
+        isPlaying = true
+    }
+
+    func pausePlayback() {
+        player?.pause()
+        isPlaying = false
+    }
+
+    func seek(to seconds: Double) {
+        playhead = min(max(0, seconds), duration)
+        player?.seek(to: CMTime(seconds: playhead, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+
+    func clampRange() {
+        start = min(max(0, start), duration)
+        end = min(max(0, end), duration)
+        if end < start + 0.1 { end = min(duration, start + 0.1) }
+        if end <= start { start = max(0, end - 0.1) }
+        cuts = cuts.map { min(max(0.05, $0), max(0.05, duration - 0.05)) }.sorted()
+    }
+
+    func nudgeStart(_ delta: Double) {
+        start = min(max(0, start + delta), max(0, end - 0.1))
+        playhead = start
+    }
+
+    func nudgeEnd(_ delta: Double) {
+        end = max(min(duration, end + delta), start + 0.1)
+        playhead = end
+    }
+
+    func addCut() {
+        let cut = min(max(0.05, playhead), max(0.05, duration - 0.05))
+        guard !cuts.contains(where: { abs($0 - cut) < 0.05 }) else { return }
+        cuts.append(cut)
+        cuts.sort()
+    }
+
+    func removeNearestCut() {
+        guard let nearest = cuts.enumerated().min(by: { abs($0.element - playhead) < abs($1.element - playhead) })?.offset else { return }
+        cuts.remove(at: nearest)
+    }
+
+    private nonisolated static func makeThumbnails(url: URL, duration: Double) -> [NSImage] {
+        let asset = AVURLAsset(url: url)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 160, height: 100)
+        generator.requestedTimeToleranceBefore = CMTime(seconds: 0.08, preferredTimescale: 600)
+        generator.requestedTimeToleranceAfter = CMTime(seconds: 0.08, preferredTimescale: 600)
+        let count = 10
+        var images: [NSImage] = []
+        for index in 0..<count {
+            let seconds = duration * Double(index) / Double(max(1, count - 1))
+            guard let cgImage = try? generator.copyCGImage(at: CMTime(seconds: seconds, preferredTimescale: 600), actualTime: nil) else { continue }
+            images.append(NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height)))
+        }
+        return images
+    }
+
+    private nonisolated static func makeWaveform(url: URL) -> [CGFloat] {
+        guard let file = try? AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32, interleaved: false) else { return [] }
+        let buckets = 240
+        var values = [Float](repeating: 0, count: buckets)
+        let capacity: AVAudioFrameCount = 16_384
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: capacity) else { return [] }
+        var framePosition: AVAudioFramePosition = 0
+        while file.framePosition < file.length {
+            do { try file.read(into: buffer, frameCount: capacity) } catch { break }
+            if buffer.frameLength == 0 { break }
+            let frames = Int(buffer.frameLength)
+            for channelIndex in 0..<Int(buffer.format.channelCount) {
+                if let data = buffer.floatChannelData?[channelIndex] {
+                    for index in 0..<frames {
+                        let bucket = min(buckets - 1, Int(Double(framePosition + AVAudioFramePosition(index)) / max(1, Double(file.length)) * Double(buckets)))
+                        values[bucket] = max(values[bucket], abs(data[index]))
+                    }
+                }
+            }
+            framePosition = file.framePosition
+        }
+        let peak = max(0.001, values.max() ?? 1)
+        return values.map { CGFloat(max(0.035, $0 / peak)) }
+    }
+}
+
+struct MediaPlayerPreview: NSViewRepresentable {
+    let player: AVPlayer
+
+    func makeNSView(context: Context) -> AVPlayerView {
+        let view = AVPlayerView()
+        view.controlsStyle = .none
+        view.videoGravity = .resizeAspect
+        view.player = player
+        return view
+    }
+
+    func updateNSView(_ nsView: AVPlayerView, context: Context) {
+        nsView.player = player
+    }
+}
+
+struct MediaTimelineView: View {
+    @ObservedObject var model: MediaTimelineModel
+    var showCuts = false
+    @State private var handleDragStart: Double?
+    @State private var cutDragStart: Double?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(spacing: 8) {
+            if model.kind == .filmstrip { preview }
+            GeometryReader { geometry in
+                let width = max(1, geometry.size.width)
+                ZStack(alignment: .leading) {
+                    track(width: width)
+                    dimmed(start: 0, end: x(for: model.start, width: width))
+                    dimmed(start: x(for: model.end, width: width), end: width)
+                    if showCuts {
+                        ForEach(Array(model.cuts.enumerated()), id: \.offset) { index, cut in
+                            cutHandle(at: x(for: cut, width: width), width: width, height: geometry.size.height, index: index)
+                        }
+                    }
+                    playhead(width: width)
+                    handle(isStart: true, width: width)
+                    handle(isStart: false, width: width)
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { point in
+                    model.seek(to: Double(point.x / width) * model.duration)
+                }
+                .accessibilityElement(children: .contain)
+            }
+            .frame(minHeight: model.kind == .waveform ? 120 : 88, idealHeight: model.kind == .waveform ? 180 : 88, maxHeight: model.kind == .waveform ? nil : 88)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+            HStack(spacing: 8) {
+                Button(model.isPlaying ? "Pause" : "Play range") { model.togglePlayback() }
+                    .keyboardShortcut(.space, modifiers: [])
+                    .accessibilityLabel(model.isPlaying ? "Pause playback" : "Play selected range")
+                Text("\(MediaFormatters.time(model.start)) – \(MediaFormatters.time(model.end))")
+                    .font(.callout.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if showCuts {
+                    Button("Add cut") { model.addCut() }
+                    Button("Remove cut") { model.removeNearestCut() }
+                        .disabled(model.cuts.isEmpty)
+                }
+            }
+            .controlSize(.small)
+
+            HStack(spacing: 12) {
+                exactTimeField("Start", value: $model.start)
+                exactTimeField("End", value: $model.end)
+                Spacer()
+                Text("Drag handles, Option-arrow nudges 0.1 s")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .onAppear { model.clampRange() }
+        .background(nudgeButtons)
+    }
+
+    private var nudgeButtons: some View {
+        Group {
+            Button("Nudge start earlier") { model.nudgeStart(-0.1) }.keyboardShortcut(.leftArrow, modifiers: .option)
+            Button("Nudge start later") { model.nudgeStart(0.1) }.keyboardShortcut(.rightArrow, modifiers: .option)
+            Button("Nudge end earlier") { model.nudgeEnd(-0.1) }.keyboardShortcut(.leftArrow, modifiers: [.option, .shift])
+            Button("Nudge end later") { model.nudgeEnd(0.1) }.keyboardShortcut(.rightArrow, modifiers: [.option, .shift])
+        }
+        .frame(width: 0, height: 0)
+        .opacity(0)
+        .accessibilityHidden(true)
+    }
+
+    private func exactTimeField(_ label: String, value: Binding<Double>) -> some View {
+        LabeledContent(label) {
+            TextField(label, value: value, format: .number.precision(.fractionLength(3)), prompt: Text("seconds"))
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 92)
+                .multilineTextAlignment(.trailing)
+                .font(.callout.monospacedDigit())
+                .onSubmit { model.clampRange() }
+                .accessibilityLabel("\(label) time in seconds")
+        }
+    }
+
+    private var preview: some View {
+        let index = model.thumbnails.isEmpty ? 0 : min(model.thumbnails.count - 1, max(0, Int((model.playhead / max(0.001, model.duration)) * Double(model.thumbnails.count - 1))))
+        return ZStack {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color(white: 0.1))
+            if let player = model.previewPlayer {
+                MediaPlayerPreview(player: player)
+                    .padding(1)
+            } else if model.thumbnails.indices.contains(index) {
+                Image(nsImage: model.thumbnails[index])
+                    .resizable()
+                    .scaledToFit()
+                    .padding(8)
+            } else {
+                Image(systemName: "film")
+                    .font(.system(size: 34))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(minHeight: 150, maxHeight: .infinity)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func x(for seconds: Double, width: CGFloat) -> CGFloat {
+        CGFloat(seconds / max(0.001, model.duration)) * width
+    }
+
+    private func track(width: CGFloat) -> some View {
+        ZStack(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color(white: 0.12))
+            if model.kind == .filmstrip {
+                HStack(spacing: 0) {
+                    ForEach(Array(model.thumbnails.enumerated()), id: \.offset) { _, image in
+                        Image(nsImage: image)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .clipped()
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            } else {
+                Canvas { context, size in
+                    let count = max(1, model.waveform.count)
+                    let step = size.width / CGFloat(count)
+                    for (index, value) in model.waveform.enumerated() {
+                        let height = max(2, size.height * 0.82 * value)
+                        let rect = CGRect(x: CGFloat(index) * step, y: (size.height - height) / 2, width: max(1, step * 0.72), height: height)
+                        context.fill(Path(roundedRect: rect, cornerRadius: 1.5), with: .color(Color(red: 0.43, green: 0.75, blue: 1.0)))
+                    }
+                }
+                .padding(.horizontal, 4)
+            }
+        }
+    }
+
+    private func dimmed(start: CGFloat, end: CGFloat) -> some View {
+        Rectangle()
+            .fill(Color.black.opacity(0.58))
+            .frame(width: max(0, end - start))
+            .offset(x: start)
+            .allowsHitTesting(false)
+    }
+
+    private func playhead(width: CGFloat) -> some View {
+        Rectangle()
+            .fill(Color.white)
+            .frame(width: 1.5)
+            .offset(x: x(for: model.playhead, width: width) - 0.75)
+            .shadow(color: .black.opacity(0.5), radius: 1, x: 0, y: 0)
+            .allowsHitTesting(false)
+    }
+
+    private func handle(isStart: Bool, width: CGFloat) -> some View {
+        let seconds = isStart ? model.start : model.end
+        return RoundedRectangle(cornerRadius: 4, style: .continuous)
+            .fill(Color.accentColor)
+            .overlay(RoundedRectangle(cornerRadius: 4).stroke(.white.opacity(0.8), lineWidth: 1))
+            .frame(width: 12, height: 76)
+            .offset(x: x(for: seconds, width: width) - 6, y: 0)
+            .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                let initial = handleDragStart ?? seconds
+                handleDragStart = initial
+                let initialX = x(for: initial, width: width)
+                let seconds = min(max(0, Double((initialX + value.translation.width) / width) * model.duration), model.duration)
+                if isStart { model.start = min(seconds, model.end - 0.1) } else { model.end = max(seconds, model.start + 0.1) }
+                model.playhead = isStart ? model.start : model.end
+            }.onEnded { _ in
+                handleDragStart = nil
+            })
+            .accessibilityElement()
+            .accessibilityLabel(isStart ? "Start handle" : "End handle")
+            .accessibilityValue(MediaFormatters.time(seconds))
+            .accessibilityAdjustableAction { direction in
+                let delta = direction == .increment ? 0.1 : -0.1
+                if isStart { model.nudgeStart(delta) } else { model.nudgeEnd(delta) }
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: seconds)
+    }
+
+    private func cutHandle(at position: CGFloat, width: CGFloat, height: CGFloat, index: Int) -> some View {
+        Circle()
+            .fill(Color.orange)
+            .overlay(Circle().stroke(.white.opacity(0.85), lineWidth: 1))
+            .frame(width: 14, height: 14)
+            .offset(x: position - 7, y: height / 2 - 7)
+            .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                let initial = cutDragStart ?? model.cuts[index]
+                cutDragStart = initial
+                let initialX = x(for: initial, width: width)
+                let seconds = min(max(0.05, Double((initialX + value.translation.width) / width) * model.duration), max(0.05, model.duration - 0.05))
+                model.cuts[index] = seconds
+                model.playhead = seconds
+            }.onEnded { _ in
+                model.cuts.sort()
+                cutDragStart = nil
+            })
+            .accessibilityElement()
+            .accessibilityLabel("Cut \(index + 1)")
+            .accessibilityValue(MediaFormatters.time(model.cuts[index]))
+    }
+}
