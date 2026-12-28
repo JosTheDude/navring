@@ -48,7 +48,8 @@ struct Screenshotter: Sendable {
         let captureTemp = Output.temporary(ext: "png")
         defer { try? FileManager.default.removeItem(at: captureTemp) }
         let result = try await runner.run("/usr/sbin/screencapture", kind.arguments + [captureTemp.path])
-        guard result.status == 0 else {
+        // Pressing Escape can also give a non-zero status, but then there is nothing on stderr
+        guard result.status == 0 || result.stderr.isEmpty else {
             throw ToolError(SystemCommandError.message(result, fallback: "screencapture did not finish."))
         }
         guard FileManager.default.fileExists(atPath: captureTemp.path),
@@ -90,7 +91,7 @@ struct Screenshotter: Sendable {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         panel.contentView = NSHostingView(rootView: ScreenshotResultCard(url: url) { [weak panel] in panel?.close() })
         if let frame = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame {
-            panel.setFrameOrigin(NSPoint(x: frame.maxX - 376, y: frame.minY + 16))
+            panel.setFrameOrigin(NSPoint(x: frame.maxX - 376, y: frame.minY + 104))
         }
         panel.orderFrontRegardless()
         panel.makeKey()

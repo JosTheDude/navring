@@ -409,43 +409,34 @@ private func testPNGData() throws -> Data {
         #expect(store.queuedIDs.isEmpty)
     }
 
-    @Test func sudoersTextIsValidatedExactAndFixed() {
-        #expect(AwakeSudoers.validUserName("barnav") == "barnav")
-        #expect(AwakeSudoers.validUserName("_user-1") == "_user-1")
-        #expect(AwakeSudoers.validUserName("1user") == nil)
-        #expect(AwakeSudoers.validUserName("User") == "User")
-        #expect(AwakeSudoers.validUserName("user;rm") == nil)
-        #expect(AwakeSudoers.validUserName("user name") == nil)
+    @Test func sudoersRuleIsExactAndRootRunsNothingFromDisk() async throws {
+        let line = AwakeSudoers.line(uid: 501)
+        #expect(line == "#501 ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 0, /usr/bin/pmset -a disablesleep 1")
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("navring-rule-\(UUID().uuidString)")
+        try Data((line + "\n").utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        #expect(try await ProcessCommandRunner().run("/usr/sbin/visudo", ["-cf", file.path]).status == 0)
 
-        let line = AwakeSudoers.line(forUserName: "barnav")
-        #expect(line == "barnav ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 0, /usr/bin/pmset -a disablesleep 1\n")
-        #expect(AwakeSudoers.installAppleScript.contains(AwakeSudoers.installPrompt))
-        #expect(AwakeSudoers.removeAppleScript.contains(AwakeSudoers.removePrompt))
-        #expect(!AwakeSudoers.installAppleScript.contains(NSUserName()))
-        #expect(AwakeSudoers.installScript.contains("/usr/sbin/visudo -cf"))
-        #expect(AwakeSudoers.installScript.contains("/etc/sudoers.d/navring"))
+        let command = AwakeSudoers.installCommand(uid: 501)
+        #expect(try await ProcessCommandRunner().run("/bin/sh", ["-n", "-c", command]).status == 0)
+        #expect(!command.contains("\"") && !command.contains("\\")) // would break out of the AppleScript string
+        for script in [AwakeSudoers.installAppleScript(uid: 501), AwakeSudoers.removeAppleScript] {
+            #expect(!script.contains("HOME") && !script.contains("/Users") && !script.contains("Application Support"))
+        }
     }
 
-    @MainActor @Test func awakeInstallRunsVisudoBeforeSingleAdministratorPrompt() async throws {
+    @MainActor @Test func awakeInstallUsesOneAdministratorPrompt() async throws {
         let folder = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let runner = RecordingCommandRunner()
-        let assertions = FakePowerAssertions()
-        let controller = successfulController(runner: runner, assertions: assertions, folder: folder, installed: false)
+        let controller = successfulController(runner: runner, assertions: FakePowerAssertions(), folder: folder, installed: false)
 
         await controller.installLidMode()
         #expect(controller.lidModeInstallation == .installed)
         let calls = await runner.calls()
-        #expect(calls.count == 2)
-        #expect(calls[0].executable == "/usr/sbin/visudo")
-        #expect(calls[0].arguments.first == "-cf")
-        #expect(calls[0].arguments.last?.contains("navring-sudoers-") == true)
-        #expect(calls[1].executable == "/usr/bin/osascript")
-        #expect(calls[1].arguments == ["-e", AwakeSudoers.installAppleScript])
-
-        let candidate = folder.appendingPathComponent("awake-sudoers/navring")
-        let mode = try #require(FileManager.default.attributesOfItem(atPath: candidate.path)[.posixPermissions] as? NSNumber).intValue & 0o777
-        #expect(mode == 0o600)
+        #expect(calls.count == 1)
+        #expect(calls.first?.executable == "/usr/bin/osascript")
+        #expect(calls.first?.arguments == ["-e", AwakeSudoers.installAppleScript(uid: getuid())])
     }
 
     @MainActor @Test func awakeLidModeWritesMarkerUsesExactPmsetCommandsAndResets() async throws {

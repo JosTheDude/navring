@@ -49,12 +49,12 @@ struct SettingsPane: Identifiable {
     let id: String
     let title: String
     let symbol: String
-    let view: () -> AnyView
+    let view: @MainActor () -> AnyView
 }
 
 /// A view rendered to PNG by `Navring --snapshot <dir>`, so UI can be reviewed without driving the real app.
 struct Snapshot {
     let name: String
     let size: CGSize
-    let view: () -> AnyView
+    let view: @MainActor () -> AnyView
 }

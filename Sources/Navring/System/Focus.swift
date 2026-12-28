@@ -107,8 +107,9 @@ enum FocusWindowPlanner {
     private func onScreenWindows() -> [FocusWindowInfo] {
         let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
         guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return [] }
+        let own = Set(overlays.map(\.windowNumber))
         return list.compactMap { info in
-            guard let number = info[kCGWindowNumber as String] as? Int,
+            guard let number = info[kCGWindowNumber as String] as? Int, !own.contains(number),
                   let pid = info[kCGWindowOwnerPID as String] as? Int32,
                   let layer = info[kCGWindowLayer as String] as? Int,
                   let boundsDictionary = info[kCGWindowBounds as String] as? [String: Any],

@@ -79,35 +79,24 @@ enum AwakeSudoers {
     static let installPrompt = "Navring needs permission to keep your Mac awake with the lid closed."
     static let removePrompt = "Navring needs permission to remove lid-closed awake mode."
 
-    // The administrator commands deliberately contain no user or path interpolation. HOME is expanded by the shell.
-    static let installAppleScript = #"do shell script "/usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME=\"$HOME\" /bin/sh \"$HOME/Library/Application Support/Navring/awake-sudoers/install.sh\"" with administrator privileges with prompt "Navring needs permission to keep your Mac awake with the lid closed.""#
-    static let removeAppleScript = #"do shell script "/usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME=\"$HOME\" /bin/sh \"$HOME/Library/Application Support/Navring/awake-sudoers/uninstall.sh\"" with administrator privileges with prompt "Navring needs permission to remove lid-closed awake mode.""#
-
-    static let installScript = #"""
-    #!/bin/sh
-    set -eu
-    DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-    /usr/sbin/visudo -cf "$DIR/navring" >/dev/null
-    /usr/bin/install -o root -g wheel -m 0440 "$DIR/navring" /etc/sudoers.d/navring
-    """# + "\n"
-
-    static let uninstallScript = #"""
-    #!/bin/sh
-    set -eu
-    /bin/rm -f /etc/sudoers.d/navring
-    """# + "\n"
-
-    static func validUserName(_ name: String) -> String? {
-        guard name.count <= 32, let first = name.first, first.isASCII else { return nil }
-        guard (first >= "a" && first <= "z") || (first >= "A" && first <= "Z") || first == "_" else { return nil }
-        guard name.allSatisfy({ character in
-            (character >= "a" && character <= "z") || (character >= "A" && character <= "Z") || (character >= "0" && character <= "9") || character == "_" || character == "-"
-        }) else { return nil }
-        return name
+    /// Named by numeric user id, so nothing needs quoting or validating.
+    static func line(uid: uid_t) -> String {
+        "#\(uid) ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 0, /usr/bin/pmset -a disablesleep 1"
     }
 
-    static func line(forUserName userName: String) -> String {
-        "\(userName) ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 0, /usr/bin/pmset -a disablesleep 1\n"
+    /// Everything root runs is in this one string. A script or rule file on disk could be swapped by any process of
+    /// this user while the password prompt is open. sudo ignores names with a dot, so the unchecked file is inert.
+    static func installCommand(uid: uid_t) -> String {
+        "set -eu; umask 077; t=$(/usr/bin/mktemp /etc/sudoers.d/.navring.XXXXXX); trap '/bin/rm -f $t' EXIT; "
+            + "/bin/echo '\(line(uid: uid))' > $t; /usr/sbin/visudo -cf $t >/dev/null; "
+            + "/usr/sbin/chown root:wheel $t; /bin/chmod 0440 $t; /bin/mv -f $t \(sudoersPath)"
+    }
+
+    static func installAppleScript(uid: uid_t) -> String { appleScript(installCommand(uid: uid), prompt: installPrompt) }
+    static let removeAppleScript = appleScript("/bin/rm -f \(sudoersPath)", prompt: removePrompt)
+
+    private static func appleScript(_ command: String, prompt: String) -> String {
+        "do shell script \"\(command)\" with prompt \"\(prompt)\" with administrator privileges"
     }
 }
 
@@ -165,7 +154,6 @@ enum AwakeSudoers {
     }
 
     var isActive: Bool { activeDuration != nil }
-    var installationFolder: URL { supportFolder.appendingPathComponent("awake-sudoers", isDirectory: true) }
     var markerFile: URL { supportFolder.appendingPathComponent("lid-closed-active") }
 
     func select(_ duration: AwakeDuration) {
@@ -222,6 +210,7 @@ enum AwakeSudoers {
                 lidSleepIsActive = false
             } catch {
                 statusDetail = "Lid-closed sleep is still disabled: \(error.localizedDescription)"
+                notify("Your Mac may stay awake with the lid closed", error.localizedDescription)
             }
         }
         activeDuration = nil
@@ -317,19 +306,7 @@ enum AwakeSudoers {
         lidModeInstallation = .installing
         statusDetail = nil
         do {
-            guard let user = AwakeSudoers.validUserName(NSUserName()) else {
-                throw ToolError("This user name cannot be written safely to sudoers.")
-            }
-            let temporaryCandidate = FileManager.default.temporaryDirectory
-                .appendingPathComponent("navring-sudoers-\(UUID().uuidString)")
-            try writeSecure(Data(AwakeSudoers.line(forUserName: user).utf8), to: temporaryCandidate, permissions: 0o600)
-            defer { try? FileManager.default.removeItem(at: temporaryCandidate) }
-            let check = try await runner.run("/usr/sbin/visudo", ["-cf", temporaryCandidate.path])
-            guard check.status == 0 else {
-                throw ToolError(SystemCommandError.message(check, fallback: "visudo rejected the sudoers rule."))
-            }
-            try writeInstallFiles(userName: user)
-            let install = try await runner.run("/usr/bin/osascript", ["-e", AwakeSudoers.installAppleScript])
+            let install = try await runner.run("/usr/bin/osascript", ["-e", AwakeSudoers.installAppleScript(uid: getuid())])
             guard install.status == 0 else {
                 throw ToolError(SystemCommandError.message(install, fallback: "The administrator install did not finish."))
             }
@@ -343,6 +320,8 @@ enum AwakeSudoers {
     func removeLidMode() async {
         guard !lidModeInstallation.isBusy else { return }
         lidModeInstallation = .removing
+        // While the rule still exists: turning the mode off needs it
+        if lidClosedEnabled { await setLidClosed(false) }
         do {
             if lidSleepIsActive || FileManager.default.fileExists(atPath: markerFile.path) {
                 try await setDisableSleep(false)
@@ -353,20 +332,10 @@ enum AwakeSudoers {
                 throw ToolError(SystemCommandError.message(remove, fallback: "The administrator removal did not finish."))
             }
             lidModeInstallation = .notInstalled
-            if lidClosedEnabled { await setLidClosed(false) }
         } catch {
             lidModeInstallation = .failed(error.localizedDescription)
             statusDetail = error.localizedDescription
         }
-    }
-
-    private func writeInstallFiles(userName: String) throws {
-        let manager = FileManager.default
-        try manager.createDirectory(at: installationFolder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: installationFolder.path)
-        try writeSecure(Data(AwakeSudoers.line(forUserName: userName).utf8), to: installationFolder.appendingPathComponent("navring"), permissions: 0o600)
-        try writeSecure(Data(AwakeSudoers.installScript.utf8), to: installationFolder.appendingPathComponent("install.sh"), permissions: 0o700)
-        try writeSecure(Data(AwakeSudoers.uninstallScript.utf8), to: installationFolder.appendingPathComponent("uninstall.sh"), permissions: 0o700)
     }
 
     private func writeSecure(_ data: Data, to url: URL, permissions: Int) throws {
