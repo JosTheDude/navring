@@ -15,22 +15,21 @@ struct KeyboardDrawing: View {
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 HStack(spacing: 5) {
                     ForEach(Array(row.enumerated()), id: \.offset) { _, key in
-                        Keycap(label: key, width: keyWidth(key))
+                        Keycap(label: key, width: keyWidth(key), dimmed: dimmed)
                     }
                 }
             }
             HStack(spacing: 5) {
-                Keycap(label: "control", width: 56)
-                Keycap(label: "option", width: 50)
+                Keycap(label: "control", width: 56, dimmed: dimmed)
+                Keycap(label: "option", width: 50, dimmed: dimmed)
                 Keycap(label: "command", width: 64, highlighted: true)
-                Keycap(label: "space", width: 148)
+                Keycap(label: "space", width: 148, dimmed: dimmed)
                 Keycap(label: "command", width: 64, highlighted: true)
-                Keycap(label: "option", width: 50)
+                Keycap(label: "option", width: 50, dimmed: dimmed)
             }
         }
         .padding(12)
         .background(.black.opacity(0.16), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .opacity(dimmed ? 0.43 : 0.92)
         .accessibilityLabel("Locked keyboard")
     }
 
@@ -48,6 +47,7 @@ private struct Keycap: View {
     let label: String
     let width: CGFloat
     var highlighted = false
+    var dimmed = false
 
     var body: some View {
         Text(label)
@@ -59,6 +59,7 @@ private struct Keycap: View {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .strokeBorder(highlighted ? Color.accentColor.opacity(0.6) : Color.white.opacity(0.11))
             )
+            .opacity(dimmed ? 0.43 : 1)
     }
 }
 
@@ -152,19 +153,26 @@ struct KeyboardPermissionView: View {
 }
 
 struct KeyboardSettingsView: View {
-    @AppStorage("keyboard.duration") private var duration = 60.0
+    @AppStorage("keyboard.duration") private var duration = CleanKeyboardConfiguration.default.duration
+    @AppStorage("keyboard.pointerDuration") private var pointerDuration = 60.0
     @AppStorage("keyboard.lockPointer") private var lockPointer = true
 
     var body: some View {
         Form {
             Section("Clean keyboard") {
-                Picker("Lock for", selection: $duration) {
-                    Text("30 seconds").tag(30.0)
+                Picker("Lock keyboard for", selection: $duration) {
                     Text("1 minute").tag(60.0)
-                    Text("90 seconds").tag(90.0)
-                    Text("2 minutes").tag(120.0)
+                    Text("5 minutes").tag(300.0)
+                    Text("10 minutes").tag(600.0)
+                    Text("15 minutes").tag(900.0)
                 }
                 Toggle("Also pause mouse and trackpad", isOn: $lockPointer)
+                Picker("Pause them for", selection: $pointerDuration) {
+                    Text("30 seconds").tag(30.0)
+                    Text("1 minute").tag(60.0)
+                    Text("2 minutes").tag(120.0)
+                }
+                .disabled(!lockPointer)
                 Text("Hold both Command keys for one second to unlock. The lock ends after the chosen time and never later than 15 minutes.")
                     .font(.caption)
                     .foregroundStyle(.secondary)

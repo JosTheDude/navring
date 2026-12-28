@@ -67,6 +67,10 @@ final class CleanKeyboardTapEngine: @unchecked Sendable {
         return machine.remaining(at: now)
     }
 
+    func pointerLocked(at now: TimeInterval) -> Bool {
+        withLockedMachine { $0.pointerLocked(at: now) }
+    }
+
     func decision(for type: CGEventType, event: CGEvent, at now: TimeInterval) -> CleanKeyboardDecision {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             stop(reason: .tapDisabled)

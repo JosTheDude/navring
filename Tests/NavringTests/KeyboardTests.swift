@@ -45,6 +45,14 @@ import Testing
         #expect(passingPointer.handle(.keyDown, at: 1) == .swallow)
     }
 
+    @Test func pointerComesBackBeforeTheKeys() {
+        var machine = CleanKeyboardMachine()
+        machine.start(configuration: CleanKeyboardConfiguration(duration: 300, lockPointer: true, pointerDuration: 30), at: 0)
+        #expect(machine.handle(.pointer, at: 29.9) == .swallow)
+        #expect(machine.handle(.pointer, at: 30) == .pass)
+        #expect(machine.handle(.keyDown, at: 30) == .swallow)
+    }
+
     @Test func holdingBothCommandKeysForOneSecondUnlocks() {
         var machine = startedMachine()
         #expect(machine.handle(.flagsChanged, commands: CommandKeyState(left: true, right: false), at: 0.1) == .swallow)

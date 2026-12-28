@@ -284,8 +284,8 @@ struct MusicTabView: View {
         }
         .foregroundStyle(.primary)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.regularMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(.white.opacity(0.14)))
+        .background(.regularMaterial, in: Capsule(style: .circular))
+        .overlay(Capsule(style: .circular).strokeBorder(.white.opacity(0.14)))
         .accessibilityLabel("Music player")
     }
 }
@@ -337,8 +337,8 @@ struct SongPillView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .frame(width: 280, alignment: .leading)
-        .background(.regularMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(.white.opacity(0.14)))
+        .background(.regularMaterial, in: Capsule(style: .circular))
+        .overlay(Capsule(style: .circular).strokeBorder(.white.opacity(0.14)))
         .accessibilityElement(children: .combine)
     }
 }

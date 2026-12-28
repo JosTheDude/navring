@@ -29,8 +29,10 @@ struct CleanKeyboardConfiguration: Equatable, Sendable {
 
     var duration: TimeInterval
     var lockPointer: Bool
+    /// The mouse and trackpad come back sooner than the keys, so there is always a second way out.
+    var pointerDuration: TimeInterval = 60
 
-    static let `default` = CleanKeyboardConfiguration(duration: 60, lockPointer: true)
+    static let `default` = CleanKeyboardConfiguration(duration: 5 * 60, lockPointer: true)
 }
 
 /// Pure swallow/pass/unlock logic. Time is always supplied by the caller, so tests control the clock
@@ -38,16 +40,16 @@ struct CleanKeyboardConfiguration: Equatable, Sendable {
 struct CleanKeyboardMachine: Equatable, Sendable {
     private(set) var isLocked = false
     private(set) var endAt: TimeInterval = 0
+    private var pointerEndAt: TimeInterval = 0
     private var leftCommand = false
     private var rightCommand = false
     private var bothCommandsSince: TimeInterval?
     private var commandGestureCanArm = false
-    private var configuration = CleanKeyboardConfiguration.default
 
     mutating func start(configuration: CleanKeyboardConfiguration, at now: TimeInterval, initialCommands: CommandKeyState = .none) {
-        self.configuration = configuration
         isLocked = true
         endAt = now + min(configuration.duration, CleanKeyboardConfiguration.hardLimit)
+        pointerEndAt = configuration.lockPointer ? now + configuration.pointerDuration : now
         leftCommand = initialCommands.left
         rightCommand = initialCommands.right
         bothCommandsSince = nil
@@ -74,7 +76,7 @@ struct CleanKeyboardMachine: Equatable, Sendable {
         case .keyDown, .keyUp, .flagsChanged, .systemDefined:
             return .swallow
         case .pointer:
-            return configuration.lockPointer ? .swallow : .pass
+            return pointerLocked(at: now) ? .swallow : .pass
         case .other:
             return .pass
         }
@@ -94,6 +96,10 @@ struct CleanKeyboardMachine: Equatable, Sendable {
 
     func expires(at now: TimeInterval) -> Bool {
         isLocked && now >= endAt
+    }
+
+    func pointerLocked(at now: TimeInterval) -> Bool {
+        isLocked && now < pointerEndAt
     }
 
     func remaining(at now: TimeInterval) -> TimeInterval {

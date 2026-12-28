@@ -36,11 +36,16 @@ final class CleanKeyboardTapBridge: @unchecked Sendable {
 
     var configuredDuration: TimeInterval {
         let stored = UserDefaults.standard.double(forKey: "keyboard.duration")
-        return stored == 0 ? 60 : stored
+        return stored == 0 ? CleanKeyboardConfiguration.default.duration : stored
     }
 
     var configuredPointerLock: Bool {
         UserDefaults.standard.object(forKey: "keyboard.lockPointer") as? Bool ?? true
+    }
+
+    var configuredPointerDuration: TimeInterval {
+        let stored = UserDefaults.standard.double(forKey: "keyboard.pointerDuration")
+        return stored == 0 ? 60 : min(stored, 120)
     }
 
     var accessibilityTrusted: Bool {
@@ -60,7 +65,8 @@ final class CleanKeyboardTapBridge: @unchecked Sendable {
 
         let configuration = CleanKeyboardConfiguration(
             duration: duration ?? configuredDuration,
-            lockPointer: configuredPointerLock
+            lockPointer: configuredPointerLock,
+            pointerDuration: configuredPointerDuration
         )
         secureInputActive = IsSecureEventInputEnabled()
         let bridge = CleanKeyboardTapBridge()
@@ -160,7 +166,7 @@ final class CleanKeyboardTapBridge: @unchecked Sendable {
         _ = bridge.engine.unlockIfCommandHoldComplete(at: now)
         _ = bridge.engine.expireIfNeeded(at: now)
         remaining = bridge.engine.remaining(at: now)
-        CleanKeyboardOverlayController.shared.update(remaining: remaining)
+        CleanKeyboardOverlayController.shared.update(remaining: remaining, lockPointer: bridge.engine.pointerLocked(at: now))
     }
 
     private func observeSystemEndEvents() {
