@@ -1,0 +1,133 @@
+import AppKit
+import SwiftUI
+
+final class RingPassthroughHostingView: NSHostingView<RingOverlayView> {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+final class RingContainerView: NSView {
+    var onMove: @MainActor (CGPoint) -> Void = { _ in }
+    var onDown: @MainActor (CGPoint) -> Void = { _ in }
+    var onUp: @MainActor (CGPoint) -> Void = { _ in }
+    var onKey: @MainActor (NSEvent) -> Bool = { _ in false }
+    var onDragMove: @MainActor (CGPoint, NSDraggingInfo) -> NSDragOperation = { _, _ in [] }
+    var onDrop: @MainActor (NSDraggingInfo) -> Bool = { _ in false }
+    var onDragEnd: @MainActor () -> Void = {}
+
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        var types: [NSPasteboard.PasteboardType] = [.fileURL, .URL, .string]
+        types.append(contentsOf: DropResolution.imagePasteboardTypes.map(\.type))
+        types.append(contentsOf: NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) })
+        registerForDraggedTypes(types)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas { removeTrackingArea(area) }
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
+    }
+
+    private func point(for event: NSEvent) -> CGPoint {
+        convert(event.locationInWindow, from: nil)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        onMove(point(for: event))
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        onMove(point(for: event))
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        onDown(point(for: event))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        onUp(point(for: event))
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if !onKey(event) { super.keyDown(with: event) }
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        onDragMove(convert(sender.draggingLocation, from: nil), sender)
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        onDragMove(convert(sender.draggingLocation, from: nil), sender)
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        onMove(CGPoint(x: -1000, y: -1000))
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { true }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        sender.animatesToDestination = false
+        return onDrop(sender)
+    }
+
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        onDragEnd()
+    }
+
+    override func wantsPeriodicDraggingUpdates() -> Bool { true }
+}
+
+final class RingPanel: NSPanel {
+    let container: RingContainerView
+    private let hosting: RingPassthroughHostingView
+
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+
+    init(initialView: RingOverlayView) {
+        let frame = NSRect(x: 0, y: 0, width: RingOverlayView.diameter, height: RingOverlayView.diameter)
+        container = RingContainerView(frame: frame)
+        hosting = RingPassthroughHostingView(rootView: initialView)
+        hosting.frame = frame
+        hosting.autoresizingMask = [.width, .height]
+        container.addSubview(hosting)
+        super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        contentView = container
+        level = .statusBar
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        hidesOnDeactivate = false
+        acceptsMouseMovedEvents = true
+        ignoresMouseEvents = false
+        worksWhenModal = true
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        initialFirstResponder = container
+    }
+
+    func update(view: RingOverlayView) {
+        hosting.rootView = view
+    }
+
+    func show(centredAt centre: CGPoint) {
+        let origin = CGPoint(x: centre.x - frame.width / 2, y: centre.y - frame.height / 2)
+        setFrameOrigin(origin)
+        orderFrontRegardless()
+        makeKey()
+        makeFirstResponder(container)
+    }
+
+    func dismiss(animated: Bool, completion: @escaping () -> Void) {
+        let delay = !animated || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0.0 : 0.30
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            self.orderOut(nil)
+            completion()
+        }
+    }
+}

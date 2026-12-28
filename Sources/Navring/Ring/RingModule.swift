@@ -1,5 +1,116 @@
 import SwiftUI
 
 enum RingModule: Module {
-    static var items: [RingItem] { [] }
+    static var items: [RingItem] {
+        [
+            RingItem(
+                id: "ring.settings",
+                title: "Settings",
+                symbol: "gear",
+                rings: [.starter],
+                run: { _ in SettingsWindowController.open() }
+            ),
+            RingItem(
+                id: "ring.pause",
+                title: "Pause rings",
+                symbol: "pause.circle",
+                rings: [.starter],
+                isOn: { RingSettings.shared.isPaused },
+                run: { _ in
+                    if RingSettings.shared.isPaused {
+                        RingSettings.shared.resume()
+                    } else {
+                        RingSettings.shared.pauseForOneHour()
+                    }
+                }
+            ),
+        ] + CustomSliceFactory.items()
+    }
+
+    static var settings: [SettingsPane] {
+        [
+            SettingsPane(id: "ring.general", title: "General", symbol: "gear") { AnyView(GeneralSettingsView()) },
+            SettingsPane(id: "ring.look", title: "Look", symbol: "circle.hexagonpath") { AnyView(LookSettingsView()) },
+            SettingsPane(id: "ring.rings", title: "Rings", symbol: "circle.grid.3x3") { AnyView(RingsSettingsView()) },
+        ]
+    }
+
+    static var snapshots: [Snapshot] {
+        var result: [Snapshot] = []
+        for style in RingStyle.allCases {
+            for material in RingMaterial.allCases {
+                result.append(Snapshot(name: "ring-\(style.rawValue)-\(material.rawValue)", size: CGSize(width: 680, height: 680)) {
+                    AnyView(
+                        RingOverlayView(
+                            state: RingSampleData.state(),
+                            style: style,
+                            material: material,
+                            accent: Color(hex: "#FFB340") ?? .orange,
+                            showsLabels: true,
+                            presented: true
+                        )
+                        .scaleEffect(1.42)
+                        .frame(width: 680, height: 680)
+                    )
+                })
+            }
+        }
+        result.append(Snapshot(name: "ring-second-level", size: CGSize(width: 680, height: 680)) {
+            AnyView(
+                RingOverlayView(
+                    state: RingSampleData.secondLevelState(),
+                    style: .ring,
+                    material: .frosted,
+                    accent: Color(hex: "#A9DDF7") ?? .blue,
+                    showsLabels: true,
+                    presented: true
+                )
+                .scaleEffect(1.42)
+                .frame(width: 680, height: 680)
+            )
+        })
+        result.append(Snapshot(name: "ring-paged", size: CGSize(width: 680, height: 680)) {
+            AnyView(
+                RingOverlayView(
+                    state: RingSampleData.pagedState(),
+                    style: .glass,
+                    material: .clear,
+                    accent: Color(hex: "#E9D3A8") ?? .yellow,
+                    showsLabels: true,
+                    presented: true
+                )
+                .scaleEffect(1.42)
+                .frame(width: 680, height: 680)
+            )
+        })
+        result.append(Snapshot(name: "settings-window", size: CGSize(width: 900, height: 600)) {
+            AnyView(SettingsRootView().frame(width: 900, height: 600))
+        })
+        result.append(Snapshot(name: "settings-general", size: CGSize(width: 760, height: 520)) {
+            AnyView(GeneralSettingsView().frame(width: 760, height: 520))
+        })
+        result.append(Snapshot(name: "settings-look", size: CGSize(width: 760, height: 520)) {
+            AnyView(LookSettingsView().frame(width: 760, height: 520))
+        })
+        result.append(Snapshot(name: "settings-rings", size: CGSize(width: 760, height: 520)) {
+            AnyView(RingsSettingsView().frame(width: 760, height: 520))
+        })
+        result.append(Snapshot(name: "settings-custom-slice-editor", size: CGSize(width: 560, height: 430)) {
+            AnyView(CustomSliceEditor(slice: nil) { _ in }.frame(width: 560, height: 430))
+        })
+        result.append(Snapshot(name: "first-run", size: CGSize(width: 720, height: 520)) {
+            AnyView(FirstRunView(finish: {}).frame(width: 720, height: 520))
+        })
+        return result
+    }
+
+    static func start() {
+        RingController.shared.start()
+        MenuBarController.shared.start()
+        FirstRunController.showIfNeeded()
+    }
+
+    static func stop() {
+        RingController.shared.stop()
+    }
 }
