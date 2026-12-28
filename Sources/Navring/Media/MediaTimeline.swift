@@ -20,6 +20,8 @@ enum TimelineKind {
     @Published var playhead: Double
     @Published var thumbnails: [NSImage]
     @Published var waveform: [CGFloat]
+    /// One frame sharp enough to crop on.
+    @Published var poster: NSImage?
     @Published var displaySize: CGSize
     @Published var isPlaying = false
 
@@ -63,7 +65,8 @@ enum TimelineKind {
         return MediaTimelineModel(url: nil, kind: kind, duration: 8, thumbnails: images, waveform: wave)
     }
 
-    func load() {
+    /// `longest` limits the starting selection, for outputs that get huge fast.
+    func load(longest: Double = .infinity) {
         guard let url else { return }
         Task { [weak self] in
             guard let self else { return }
@@ -71,12 +74,14 @@ enum TimelineKind {
                 let probe = try await MediaProbe.load(url)
                 duration = max(0.1, probe.duration)
                 start = 0
-                end = duration
+                end = min(duration, longest)
                 cuts = []
                 playhead = 0
                 displaySize = probe.displaySize
                 preparePlayer()
                 if kind == .filmstrip {
+                    let picture = await Task.detached(priority: .userInitiated) { TimelineSendableBox(Self.makePoster(url: url, duration: probe.duration)) }.value
+                    poster = picture.value
                     let boxed = await Task.detached(priority: .userInitiated) {
                         TimelineSendableBox(Self.makeThumbnails(url: url, duration: probe.duration))
                     }.value
@@ -160,6 +165,15 @@ enum TimelineKind {
         cuts.remove(at: nearest)
     }
 
+    private nonisolated static func makePoster(url: URL, duration: Double) -> NSImage? {
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 1600, height: 1600)
+        // Not the first frame: that one is often black.
+        guard let image = try? generator.copyCGImage(at: CMTime(seconds: duration * 0.1, preferredTimescale: 600), actualTime: nil) else { return nil }
+        return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+    }
+
     private nonisolated static func makeThumbnails(url: URL, duration: Double) -> [NSImage] {
         let asset = AVURLAsset(url: url)
         let generator = AVAssetImageGenerator(asset: asset)
@@ -233,16 +247,19 @@ struct MediaTimelineView: View {
                 let width = max(1, geometry.size.width)
                 ZStack(alignment: .leading) {
                     track(width: width)
-                    dimmed(start: 0, end: x(for: model.start, width: width))
-                    dimmed(start: x(for: model.end, width: width), end: width)
                     if showCuts {
                         ForEach(Array(model.cuts.enumerated()), id: \.offset) { index, cut in
-                            cutHandle(at: x(for: cut, width: width), width: width, height: geometry.size.height, index: index)
+                            cutHandle(at: x(for: cut, width: width), width: width, index: index)
                         }
+                    } else {
+                        dimmed(start: 0, end: x(for: model.start, width: width))
+                        dimmed(start: x(for: model.end, width: width), end: width)
                     }
                     playhead(width: width)
-                    handle(isStart: true, width: width)
-                    handle(isStart: false, width: width)
+                    if !showCuts {
+                        handle(isStart: true, width: width)
+                        handle(isStart: false, width: width)
+                    }
                 }
                 .contentShape(Rectangle())
                 .onTapGesture { point in
@@ -254,10 +271,10 @@ struct MediaTimelineView: View {
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
             HStack(spacing: 8) {
-                Button(model.isPlaying ? "Pause" : "Play range") { model.togglePlayback() }
+                Button(model.isPlaying ? "Pause" : showCuts ? "Play" : "Play range") { model.togglePlayback() }
                     .keyboardShortcut(.space, modifiers: [])
-                    .accessibilityLabel(model.isPlaying ? "Pause playback" : "Play selected range")
-                Text("\(MediaFormatters.time(model.start)) – \(MediaFormatters.time(model.end))")
+                    .accessibilityLabel(model.isPlaying ? "Pause playback" : showCuts ? "Play" : "Play selected range")
+                Text(showCuts ? "\(MediaFormatters.time(model.playhead)) of \(MediaFormatters.time(model.duration))" : "\(MediaFormatters.time(model.start)) – \(MediaFormatters.time(model.end))")
                     .font(.callout.monospacedDigit())
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -269,17 +286,20 @@ struct MediaTimelineView: View {
             }
             .controlSize(.small)
 
-            HStack(spacing: 12) {
-                exactTimeField("Start", value: $model.start)
-                exactTimeField("End", value: $model.end)
-                Spacer()
-                Text("Drag handles, Option-arrow nudges 0.1 s")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            if !showCuts {
+                HStack(spacing: 12) {
+                    exactTimeField("Start", value: $model.start)
+                    exactTimeField("End", value: $model.end)
+                    Spacer()
+                    Text("Drag handles, Option-arrow nudges 0.1 s")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .background(nudgeButtons)
             }
         }
         .onAppear { model.clampRange() }
-        .background(nudgeButtons)
+        .onDisappear { model.pausePlayback() }
     }
 
     private var nudgeButtons: some View {
@@ -407,12 +427,12 @@ struct MediaTimelineView: View {
             .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: seconds)
     }
 
-    private func cutHandle(at position: CGFloat, width: CGFloat, height: CGFloat, index: Int) -> some View {
+    private func cutHandle(at position: CGFloat, width: CGFloat, index: Int) -> some View {
         Circle()
             .fill(Color.orange)
             .overlay(Circle().stroke(.white.opacity(0.85), lineWidth: 1))
             .frame(width: 14, height: 14)
-            .offset(x: position - 7, y: height / 2 - 7)
+            .offset(x: position - 7)
             .gesture(DragGesture(minimumDistance: 0).onChanged { value in
                 let initial = cutDragStart ?? model.cuts[index]
                 cutDragStart = initial

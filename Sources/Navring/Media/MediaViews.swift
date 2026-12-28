@@ -208,7 +208,7 @@ struct MediaGIFView: View {
             .buttonStyle(.borderedProminent)
             .keyboardShortcut(.defaultAction)
         }
-        .task { model.load() }
+        .task { model.load(longest: 10) }
         .onExitCommand { close() }
     }
 }
@@ -257,15 +257,9 @@ struct MediaSpeedView: View {
         } actions: {
             Button("Cancel", role: .cancel) { close() }.keyboardShortcut(.cancelAction)
             Button("Save copy") {
-                Jobs.run("Changing speed") { progress in
-                    var outputs: [URL] = []
-                    for (index, source) in sources.enumerated() {
-                        let output = isAudio
-                            ? try await MediaOperations.speedAudio(source, speed: speed) { value in progress((Double(index) + value) / Double(sources.count)) }
-                            : try await MediaOperations.speedVideo(source, speed: speed) { value in progress((Double(index) + value) / Double(sources.count)) }
-                        outputs.append(output)
-                    }
-                    return JobResult(message: outputs.count == 1 ? "Saved speed copy" : "Saved \(outputs.count) speed copies", urls: outputs)
+                let isAudio = isAudio, speed = speed
+                MediaModule.batch(sources, title: "Changing speed", noun: "speed copy", plural: "speed copies") { source, progress in
+                    isAudio ? try await MediaOperations.speedAudio(source, speed: speed, progress: progress) : try await MediaOperations.speedVideo(source, speed: speed, progress: progress)
                 }
                 close()
             }
@@ -377,8 +371,6 @@ struct MediaCompressView: View {
                 .disabled(!canRun)
         }
         .task { await loadProbe() }
-        .onChange(of: videoPreset) { _, _ in updateTargetDefault() }
-        .onChange(of: audioPreset) { _, _ in updateTargetDefault() }
         .onExitCommand { close() }
     }
 
@@ -407,7 +399,7 @@ struct MediaCompressView: View {
     private var estimateLine: String {
         guard let probe else { return "Reading media…" }
         if isAudio {
-            let bitrate = audioPreset == .fit ? Int(Double(audioOptions.targetBytes) * 8 / max(0.1, probe.duration) * 0.9) : MediaOperations.audioBitrate(for: audioPreset)
+            let bitrate = MediaOperations.audioCompressBitrate(for: probe, options: audioOptions)
             let bytes = Int(Double(bitrate) * probe.duration / 8 * 1.08)
             return "Estimated \(MediaFormatters.bytes(bytes)) at \(max(1, bitrate / 1000)) kbps."
         }
@@ -418,8 +410,8 @@ struct MediaCompressView: View {
     private var warningLine: String {
         guard let probe, !isAudio else {
             if isAudio, let probe, audioPreset == .fit {
-                let bitrate = Int(Double(audioOptions.targetBytes) * 8 / max(0.1, probe.duration) * 0.9)
-                if bitrate < 48_000 { return "That size needs under 48 kbps and would not be listenable." }
+                let bitrate = MediaOperations.audioCompressBitrate(for: probe, options: audioOptions)
+                if bitrate < min(48_000, MediaOperations.soundBitrateLimit(probe)) { return "That size needs under 48 kbps and would not be listenable." }
             }
             return ""
         }
@@ -435,25 +427,13 @@ struct MediaCompressView: View {
     private func loadProbe() async {
         guard demoProbe == nil, let first = sources.first else { return }
         probe = try? await MediaProbe.load(first)
-        updateTargetDefault()
-    }
-
-    private func updateTargetDefault() {
-        if let probe, targetMB == 8 {
-            targetMB = max(1, Double(probe.byteCount) / 2_000_000)
-        }
+        if let probe { targetMB = max(0.1, Double(probe.byteCount) / 2_000_000) }
     }
 
     private func run() {
-        Jobs.run("Compressing media") { progress in
-            var outputs: [URL] = []
-            for (index, source) in sources.enumerated() {
-                let output = isAudio
-                    ? try await MediaOperations.compressAudio(source, options: audioOptions) { value in progress((Double(index) + value) / Double(sources.count)) }
-                    : try await MediaOperations.compressVideo(source, options: videoOptions) { value in progress((Double(index) + value) / Double(sources.count)) }
-                outputs.append(output)
-            }
-            return JobResult(message: outputs.count == 1 ? "Saved compressed copy" : "Saved \(outputs.count) compressed copies", urls: outputs)
+        let isAudio = isAudio, audioOptions = audioOptions, videoOptions = videoOptions
+        MediaModule.batch(sources, title: "Compressing", noun: "compressed copy", plural: "compressed copies") { source, progress in
+            isAudio ? try await MediaOperations.compressAudio(source, options: audioOptions, progress: progress) : try await MediaOperations.compressVideo(source, options: videoOptions, progress: progress)
         }
         close()
     }
@@ -590,7 +570,7 @@ struct MediaCropView: View {
             ZStack(alignment: .topLeading) {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(Color(white: 0.1))
-                if let image = model.thumbnails.first {
+                if let image = model.poster ?? model.thumbnails.first {
                     Image(nsImage: image)
                         .resizable()
                         .scaledToFit()

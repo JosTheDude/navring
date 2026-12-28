@@ -26,6 +26,14 @@ enum VideoCompositionBuilder {
             let scaled = CMTimeMultiplyByFloat64(range.duration, multiplier: 1 / speed)
             copiedVideo?.scaleTimeRange(CMTimeRange(start: .zero, duration: range.duration), toDuration: scaled)
             copiedAudio?.scaleTimeRange(CMTimeRange(start: .zero, duration: range.duration), toDuration: scaled)
+            // The time stretcher drops the last tenth of a second it reads. More sound after the end gives it something else
+            // to drop, so callers must stop at the real length: `range.duration / speed`.
+            if let copiedAudio, let sourceAudio = tracks.first(where: { $0.mediaType == .audio }) {
+                let scrap = CMTimeRange(start: range.start, duration: CMTimeMinimum(range.duration, CMTime(seconds: 0.5, preferredTimescale: 600)))
+                let gapEnd = scaled + CMTime(seconds: 0.3, preferredTimescale: 600)
+                try copiedAudio.insertTimeRange(scrap, of: sourceAudio, at: gapEnd)
+                copiedAudio.scaleTimeRange(CMTimeRange(start: gapEnd, duration: scrap.duration), toDuration: CMTimeMultiplyByFloat64(scrap.duration, multiplier: 1 / speed))
+            }
         }
         return composition
     }
@@ -64,7 +72,7 @@ enum VideoCompositionBuilder {
         videoComposition.instructions = [instruction]
         videoComposition.renderSize = evenSize(renderSize)
         let fps = max(1, frameRate > 0 ? frameRate : 30)
-        videoComposition.frameDuration = CMTime(seconds: 1 / fps, preferredTimescale: 600)
+        videoComposition.frameDuration = CMTime(seconds: 1 / fps, preferredTimescale: 60_000)
         videoComposition.renderScale = 1
         return videoComposition
     }
@@ -84,7 +92,7 @@ enum VideoCompositionBuilder {
         videoComposition.instructions = [instruction]
         videoComposition.renderSize = evenSize(naturalSize)
         let fps = max(1, frameRate > 0 ? frameRate : 30)
-        videoComposition.frameDuration = CMTime(seconds: 1 / fps, preferredTimescale: 600)
+        videoComposition.frameDuration = CMTime(seconds: 1 / fps, preferredTimescale: 60_000)
         videoComposition.renderScale = 1
         return videoComposition
     }
@@ -146,10 +154,12 @@ enum VideoCompositionBuilder {
             cursor = cursor + part.duration
         }
 
+        if let joinedAudio, joinedAudio.segments.isEmpty { composition.removeTrack(joinedAudio) }
+
         let videoComposition = AVMutableVideoComposition()
         videoComposition.instructions = instructions
         videoComposition.renderSize = canvas
-        videoComposition.frameDuration = CMTime(seconds: 1 / maxFrameRate, preferredTimescale: 600)
+        videoComposition.frameDuration = CMTime(seconds: 1 / maxFrameRate, preferredTimescale: 60_000)
         videoComposition.renderScale = 1
         return (composition, videoComposition, canvas)
     }

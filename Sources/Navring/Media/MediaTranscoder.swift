@@ -19,6 +19,8 @@ struct VideoTranscodeOptions {
     var renderSize: CGSize? = nil
     var outputTransform: CGAffineTransform? = nil
     var fillFrameRate: Double? = nil
+    /// Where to stop, when the asset runs on past the part to save.
+    var duration: CMTime? = nil
 }
 
 enum MediaExporter {
@@ -73,7 +75,9 @@ enum MediaExporter {
         let video = probe.videoCodec.lowercased().trimmingCharacters(in: .whitespaces)
         let audio = probe.audioCodec.lowercased().trimmingCharacters(in: .whitespaces)
         let videoOK: Bool
-        let audioOK = !probe.hasAudio || ["mp4a", "aac", "alac", "lpcm", "sowt", "twos", "ac-3"].contains(audio)
+        let audioOK = !probe.hasAudio || (["mp4a", "aac", "alac", "ac-3"].contains(audio)
+            // Players outside QuickTime cannot open uncompressed sound in an MP4.
+            || (format == .mov && ["lpcm", "sowt", "twos", "in24"].contains(audio)))
         if !probe.hasVideo { return format.isAudio || format.isVideoContainer }
         switch format {
         case .mov:
@@ -88,71 +92,80 @@ enum MediaExporter {
 }
 
 enum VideoTranscoder {
+    private static let bt709 = [
+        AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+        AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+        AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
+    ]
+
     static func transcode(asset: AVAsset,
                           to output: URL,
                           fileType: AVFileType,
                           options: VideoTranscodeOptions,
                           progress: @escaping @Sendable (Double) -> Void) async throws {
-        let tracks = try await asset.load(.tracks)
-        guard let videoTrack = tracks.first(where: { $0.mediaType == .video }) else { throw MediaError.noVideoTrack }
-        let audioTrack = options.includeAudio ? tracks.first(where: { $0.mediaType == .audio }) : nil
-        let duration = try await asset.load(.duration)
+        guard let videoTrack = try await asset.loadTracks(withMediaType: .video).first else { throw MediaError.noVideoTrack }
+        var audioTrack = options.includeAudio ? try await asset.loadTracks(withMediaType: .audio).first : nil
+        // A sound track with nothing in it would leave the writer waiting for sound forever.
+        if let track = audioTrack, try await track.load(.timeRange).duration.seconds <= 0 { audioTrack = nil }
+        let assetDuration = try await asset.load(.duration)
+        let duration = options.duration ?? assetDuration
         guard duration.seconds > 0 else { throw MediaError.invalidTimeRange }
 
-        let natural = (try? await videoTrack.load(.naturalSize)) ?? .zero
-        let preferred = (try? await videoTrack.load(.preferredTransform)) ?? .identity
-        let sourceFPS = Double((try? await videoTrack.load(.nominalFrameRate)) ?? 0)
+        let natural = try await videoTrack.load(.naturalSize)
+        let preferred = try await videoTrack.load(.preferredTransform)
+        let sourceFPS = Double(try await videoTrack.load(.nominalFrameRate))
         let fps = max(1, sourceFPS > 0 ? sourceFPS : 30)
-        let descriptions = (try? await videoTrack.load(.formatDescriptions)) ?? []
-        let composited = options.videoComposition != nil
-        var targetSize = composited ? (options.renderSize ?? natural) : natural
-        if !composited, let longSide = options.maxLongSide {
-            let longest = max(targetSize.width, targetSize.height)
-            if longest > longSide, longest > 0 {
-                let scale = longSide / longest
-                targetSize = CGSize(width: targetSize.width * scale, height: targetSize.height * scale)
-            }
+        let source = colorProperties(from: try await videoTrack.load(.formatDescriptions).first)
+        // Frames are 8-bit, too coarse for HDR, so HDR is converted to standard range and labelled as such.
+        let isHDR = [AVVideoTransferFunction_ITU_R_2100_HLG, AVVideoTransferFunction_SMPTE_ST_2084_PQ].contains(source[AVVideoTransferFunctionKey])
+        let color = isHDR ? bt709 : source
+        let composition = options.videoComposition?.mutableCopy() as? AVMutableVideoComposition
+        if isHDR, let composition {
+            composition.colorPrimaries = color[AVVideoColorPrimariesKey]
+            composition.colorTransferFunction = color[AVVideoTransferFunctionKey]
+            composition.colorYCbCrMatrix = color[AVVideoYCbCrMatrixKey]
+        }
+
+        var targetSize = composition == nil ? natural : (options.renderSize ?? natural)
+        if composition == nil, let longSide = options.maxLongSide {
+            let scale = min(1, longSide / max(1, targetSize.width, targetSize.height))
+            targetSize = CGSize(width: targetSize.width * scale, height: targetSize.height * scale)
         }
         targetSize = evenSize(targetSize)
 
-        let compression: [String: Any] = [
-            AVVideoAverageBitRateKey: max(100_000, options.videoBitrate),
-            AVVideoMaxKeyFrameIntervalKey: max(1, Int((fps * 2).rounded())),
-            AVVideoExpectedSourceFrameRateKey: max(1, Int(fps.rounded())),
-        ]
-        var videoSettings: [String: Any] = [
+        let videoSettings: [String: Any] = [
             AVVideoCodecKey: options.codec.rawValue,
             AVVideoWidthKey: Int(targetSize.width),
             AVVideoHeightKey: Int(targetSize.height),
-            AVVideoCompressionPropertiesKey: compression,
+            AVVideoColorPropertiesKey: color,
+            AVVideoCompressionPropertiesKey: [
+                AVVideoAverageBitRateKey: max(100_000, options.videoBitrate),
+                AVVideoMaxKeyFrameIntervalKey: max(1, Int((fps * 2).rounded())),
+                AVVideoExpectedSourceFrameRateKey: max(1, Int(fps.rounded())),
+            ],
         ]
-        if let color = colorProperties(from: descriptions.first) { videoSettings[AVVideoColorPropertiesKey] = color }
 
-        try? FileManager.default.removeItem(at: output)
         let writer = try AVAssetWriter(outputURL: output, fileType: fileType)
         writer.shouldOptimizeForNetworkUse = true
+        guard writer.canApply(outputSettings: videoSettings, forMediaType: .video) else {
+            throw MediaError.unsupported("The video settings are not supported for this output.")
+        }
         let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
         videoInput.expectsMediaDataInRealTime = false
-        if let outputTransform = options.outputTransform {
-            videoInput.transform = outputTransform
-        } else if !composited {
-            videoInput.transform = preferred
-        }
-        guard writer.canAdd(videoInput) else { throw MediaError.unsupported("The video settings are not supported for this output.") }
+        videoInput.transform = options.outputTransform ?? (composition == nil ? preferred : .identity)
         writer.add(videoInput)
 
-        var audioInput: AVAssetWriterInput?
-        if audioTrack != nil {
-            let audioSettings = try await audioOutputSettings(for: audioTrack!, bitrate: options.audioBitrate)
-            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
+        var audio: (track: AVAssetTrack, input: AVAssetWriterInput, format: SoundFormat)?
+        if let audioTrack {
+            let format = try await SoundFormat.load(audioTrack).forAAC
+            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: format.aacSettings(bitrate: options.audioBitrate))
             input.expectsMediaDataInRealTime = false
-            if writer.canAdd(input) {
-                writer.add(input)
-                audioInput = input
-            }
+            guard writer.canAdd(input) else { throw MediaError.unsupported("The sound settings are not supported for this output.") }
+            writer.add(input)
+            audio = (audioTrack, input, format)
         }
 
-        let videoAdaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: videoInput, sourcePixelBufferAttributes: [
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: videoInput, sourcePixelBufferAttributes: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
             kCVPixelBufferWidthKey as String: Int(targetSize.width),
             kCVPixelBufferHeightKey as String: Int(targetSize.height),
@@ -161,236 +174,143 @@ enum VideoTranscoder {
         writer.startSession(atSourceTime: .zero)
 
         do {
-            let videoWeight = audioInput == nil ? 1.0 : 0.82
-            if let audioTrack, let audioInput {
-                try await withThrowingTaskGroup(of: Void.self) { group in
-                    group.addTask {
-                        try await writeVideo(asset: asset,
-                                             track: videoTrack,
-                                             outputWidth: targetSize.width,
-                                             outputHeight: targetSize.height,
-                                             input: videoInput,
-                                             adaptor: videoAdaptor,
-                                             composition: options.videoComposition,
-                                             duration: duration.seconds,
-                                             fillFrameRate: options.fillFrameRate,
-                                             progressScale: videoWeight,
-                                             progress: progress)
-                    }
-                    group.addTask {
-                        try await writeAudio(asset: asset,
-                                             track: audioTrack,
-                                             input: audioInput,
-                                             duration: duration.seconds,
-                                             progressOffset: videoWeight,
-                                             progressScale: 1 - videoWeight,
-                                             progress: progress)
-                    }
-                    try await group.waitForAll()
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                group.addTask {
+                    try await writeVideo(asset: asset,
+                                         track: videoTrack,
+                                         writer: writer,
+                                         input: videoInput,
+                                         adaptor: adaptor,
+                                         size: targetSize,
+                                         composition: composition,
+                                         convertTo: isHDR ? color : nil,
+                                         duration: duration.seconds,
+                                         fillFrameRate: options.fillFrameRate,
+                                         progress: progress)
                 }
-            } else {
-                try await writeVideo(asset: asset,
-                                     track: videoTrack,
-                                     outputWidth: targetSize.width,
-                                     outputHeight: targetSize.height,
-                                     input: videoInput,
-                                     adaptor: videoAdaptor,
-                                     composition: options.videoComposition,
-                                     duration: duration.seconds,
-                                     fillFrameRate: options.fillFrameRate,
-                                     progressScale: videoWeight,
-                                     progress: progress)
+                if let audio {
+                    group.addTask {
+                        try await writeAudio(asset: asset, track: audio.track, writer: writer, input: audio.input, format: audio.format, until: duration)
+                    }
+                }
+                try await group.waitForAll()
             }
-            try await finish(writer)
+            writer.endSession(atSourceTime: duration)
+            await writer.finishWriting()
+            guard writer.status == .completed else { throw writer.error ?? MediaError.unsupported("Could not finish the video file.") }
             progress(1)
         } catch {
             writer.cancelWriting()
-            try? FileManager.default.removeItem(at: output)
             throw error
         }
     }
 
     private static func writeVideo(asset: AVAsset,
                                    track: AVAssetTrack,
-                                   outputWidth: CGFloat,
-                                   outputHeight: CGFloat,
+                                   writer: AVAssetWriter,
                                    input: AVAssetWriterInput,
                                    adaptor: AVAssetWriterInputPixelBufferAdaptor,
+                                   size: CGSize,
                                    composition: AVVideoComposition?,
+                                   convertTo color: [String: String]?,
                                    duration: Double,
                                    fillFrameRate: Double?,
-                                   progressScale: Double,
                                    progress: @escaping @Sendable (Double) -> Void) async throws {
         let reader = try AVAssetReader(asset: asset)
-        let settings: [String: Any] = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+        var settings: [String: Any] = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
         let output: AVAssetReaderOutput
         if let composition {
             let compositionOutput = AVAssetReaderVideoCompositionOutput(videoTracks: [track], videoSettings: settings)
             compositionOutput.videoComposition = composition
             output = compositionOutput
         } else {
+            if let color { settings[AVVideoColorPropertiesKey] = color }
             output = AVAssetReaderTrackOutput(track: track, outputSettings: settings)
         }
         output.alwaysCopiesSampleData = false
         guard reader.canAdd(output) else { throw MediaError.unsupported("Could not decode the video track.") }
         reader.add(output)
         guard reader.startReading() else { throw reader.error ?? MediaError.unsupported("Could not read the video track.") }
-
-        let ciContext = CIContext()
-        var firstPTS: CMTime?
-        let fillInterval = fillFrameRate.map { 1 / max(1, $0) }
-        var heldFrame: CVPixelBuffer?
-        var heldPTS = CMTime.zero
         defer { reader.cancelReading() }
-        while true {
-            try checkedCancellation()
-            guard let sample = output.copyNextSampleBuffer() else { break }
-            guard let pixelBuffer = CMSampleBufferGetImageBuffer(sample) else { continue }
-            let pts = CMSampleBufferGetPresentationTimeStamp(sample)
-            if firstPTS == nil { firstPTS = pts }
-            var localPTS = CMTimeSubtract(pts, firstPTS ?? .zero)
-            if localPTS < .zero { localPTS = .zero }
-            while !input.isReadyForMoreMediaData {
-                if Task.isCancelled { throw CancellationError() }
-                try? await Task.sleep(nanoseconds: 2_000_000)
+
+        func append(_ frame: CVPixelBuffer, at time: CMTime) async throws {
+            try await input.waitUntilReady(writer)
+            guard adaptor.append(frame, withPresentationTime: time) else {
+                throw writer.error ?? MediaError.unsupported("Could not encode the video track.")
             }
-            let frame = try scaledPixelBuffer(pixelBuffer, width: Int(outputWidth), height: Int(outputHeight), adaptor: adaptor, context: ciContext)
-            if let fillInterval, let heldFrame {
-                var fillTime = CMTimeAdd(heldPTS, CMTime(seconds: fillInterval, preferredTimescale: 600))
-                while fillTime.seconds < localPTS.seconds - fillInterval * 0.25 {
-                    while !input.isReadyForMoreMediaData {
-                        if Task.isCancelled { throw CancellationError() }
-                        try? await Task.sleep(nanoseconds: 2_000_000)
-                    }
-                    if !adaptor.append(heldFrame, withPresentationTime: fillTime) {
-                        throw MediaError.unsupported("Could not encode the video track.")
-                    }
-                    fillTime = CMTimeAdd(fillTime, CMTime(seconds: fillInterval, preferredTimescale: 600))
-                }
-            }
-            while !input.isReadyForMoreMediaData {
-                if Task.isCancelled { throw CancellationError() }
-                try? await Task.sleep(nanoseconds: 2_000_000)
-            }
-            if !adaptor.append(frame, withPresentationTime: localPTS) {
-                throw MediaError.unsupported("Could not encode the video track.")
-            }
-            if fillInterval != nil {
-                heldFrame = frame
-                heldPTS = localPTS
-            }
-            progress(min(0.999, localPTS.seconds / max(0.001, duration)) * progressScale)
         }
-        if let fillInterval, let heldFrame {
-            var fillTime = CMTimeAdd(heldPTS, CMTime(seconds: fillInterval, preferredTimescale: 600))
-            while fillTime.seconds < duration - fillInterval * 0.25 {
-                while !input.isReadyForMoreMediaData {
-                    if Task.isCancelled { throw CancellationError() }
-                    try? await Task.sleep(nanoseconds: 2_000_000)
-                }
-                if !adaptor.append(heldFrame, withPresentationTime: fillTime) {
-                    throw MediaError.unsupported("Could not encode the video track.")
-                }
-                fillTime = CMTimeAdd(fillTime, CMTime(seconds: fillInterval, preferredTimescale: 600))
+
+        // Frames pass through untouched, so scaling must not colour-convert either.
+        let context = CIContext(options: [.workingColorSpace: NSNull()])
+        let interval = fillFrameRate.map { 1 / max(1, $0) }
+        var held: (frame: CVPixelBuffer, time: CMTime)?
+        /// Repeats the last frame so slowed-down video keeps its frame rate.
+        func fill(until end: Double) async throws {
+            guard let interval, let last = held else { return }
+            let step = CMTime(seconds: interval, preferredTimescale: 60_000)
+            var time = last.time + step
+            while time.seconds < end - interval * 0.25 {
+                try await append(last.frame, at: time)
+                time = time + step
             }
+        }
+
+        while let sample = output.copyNextSampleBuffer() {
+            var time = CMSampleBufferGetPresentationTimeStamp(sample)
+            if time.seconds >= duration { break }
+            guard let pixelBuffer = CMSampleBufferGetImageBuffer(sample) else { continue }
+            // A picture that starts later than the sound must stay late. Only a stray fraction of a frame is snapped to the start.
+            if held == nil, time.seconds < 0.1 { time = .zero }
+            if let held, time <= held.time { continue }
+            let frame = try scaled(pixelBuffer, to: size, adaptor: adaptor, context: context)
+            try await fill(until: time.seconds)
+            try await append(frame, at: time)
+            held = (frame, time)
+            progress(min(0.999, time.seconds / duration))
         }
         if reader.status == .failed { throw reader.error ?? MediaError.unsupported("Could not decode the video track.") }
+        try await fill(until: duration)
         input.markAsFinished()
     }
 
-    private static func scaledPixelBuffer(_ source: CVPixelBuffer,
-                                          width: Int,
-                                          height: Int,
-                                          adaptor: AVAssetWriterInputPixelBufferAdaptor,
-                                          context: CIContext) throws -> CVPixelBuffer {
-        if CVPixelBufferGetWidth(source) == width && CVPixelBufferGetHeight(source) == height { return source }
-        guard let pool = adaptor.pixelBufferPool else { throw MediaError.unsupported("Could not resize the video frames.") }
-        var optionalOutput: CVPixelBuffer?
-        let status = CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &optionalOutput)
-        guard status == kCVReturnSuccess, let output = optionalOutput else {
-            throw MediaError.unsupported("Could not resize the video frames.")
-        }
-        let image = CIImage(cvPixelBuffer: source)
-        let scale = CGAffineTransform(scaleX: CGFloat(width) / max(1, image.extent.width), y: CGFloat(height) / max(1, image.extent.height))
-        let resized = image.transformed(by: scale)
-        context.render(resized, to: output, bounds: CGRect(x: 0, y: 0, width: width, height: height), colorSpace: CGColorSpaceCreateDeviceRGB())
+    private static func scaled(_ source: CVPixelBuffer, to size: CGSize, adaptor: AVAssetWriterInputPixelBufferAdaptor, context: CIContext) throws -> CVPixelBuffer {
+        let width = CGFloat(CVPixelBufferGetWidth(source)), height = CGFloat(CVPixelBufferGetHeight(source))
+        if width == size.width, height == size.height { return source }
+        var created: CVPixelBuffer?
+        if let pool = adaptor.pixelBufferPool { CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &created) }
+        guard let output = created else { throw MediaError.unsupported("Could not resize the video frames.") }
+        let image = CIImage(cvPixelBuffer: source, options: [.colorSpace: NSNull()])
+            .clampedToExtent()
+            .transformed(by: CGAffineTransform(scaleX: size.width / width, y: size.height / height))
+        context.render(image, to: output, bounds: CGRect(origin: .zero, size: size), colorSpace: nil)
+        CVBufferPropagateAttachments(source, output)
         return output
     }
 
-    private static func writeAudio(asset: AVAsset,
-                                   track: AVAssetTrack,
-                                   input: AVAssetWriterInput,
-                                   duration: Double,
-                                   progressOffset: Double,
-                                   progressScale: Double,
-                                   progress: @escaping @Sendable (Double) -> Void) async throws {
+    private static func writeAudio(asset: AVAsset, track: AVAssetTrack, writer: AVAssetWriter, input: AVAssetWriterInput, format: SoundFormat, until end: CMTime) async throws {
         let reader = try AVAssetReader(asset: asset)
-        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [AVFormatIDKey: kAudioFormatLinearPCM])
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: format.readerSettings)
         output.alwaysCopiesSampleData = false
         output.audioTimePitchAlgorithm = .spectral
         guard reader.canAdd(output) else { throw MediaError.unsupported("Could not decode the sound track.") }
         reader.add(output)
         guard reader.startReading() else { throw reader.error ?? MediaError.unsupported("Could not read the sound track.") }
         defer { reader.cancelReading() }
-        while true {
-            try checkedCancellation()
-            guard let sample = output.copyNextSampleBuffer() else { break }
-            while !input.isReadyForMoreMediaData {
-                if Task.isCancelled { throw CancellationError() }
-                try? await Task.sleep(nanoseconds: 2_000_000)
-            }
-            if !input.append(sample) { throw MediaError.unsupported("Could not encode the sound track.") }
-            let end = CMSampleBufferGetPresentationTimeStamp(sample) + CMSampleBufferGetDuration(sample)
-            progress(progressOffset + min(0.999, end.seconds / max(0.001, duration)) * progressScale)
+        while let sample = try output.copyNextSampleBuffer()?.cut(at: end) {
+            try await input.waitUntilReady(writer)
+            guard input.append(sample) else { throw writer.error ?? MediaError.unsupported("Could not encode the sound track.") }
         }
         if reader.status == .failed { throw reader.error ?? MediaError.unsupported("Could not decode the sound track.") }
         input.markAsFinished()
     }
 
-    private static func audioOutputSettings(for track: AVAssetTrack, bitrate: Int) async throws -> [String: Any] {
-        let descriptions = (try? await track.load(.formatDescriptions)) ?? []
-        var sampleRate = 44100.0
-        var channels = 2
-        if let first = descriptions.first, let stream = CMAudioFormatDescriptionGetStreamBasicDescription(first)?.pointee {
-            sampleRate = stream.mSampleRate > 0 ? stream.mSampleRate : sampleRate
-            channels = stream.mChannelsPerFrame > 0 ? Int(stream.mChannelsPerFrame) : channels
-        }
+    private static func colorProperties(from description: CMFormatDescription?) -> [String: String] {
+        let extensions = description.flatMap { CMFormatDescriptionGetExtensions($0) as? [String: Any] } ?? [:]
+        func value(_ key: CFString, _ fallback: String) -> String { extensions[key as String] as? String ?? bt709[fallback]! }
         return [
-            AVFormatIDKey: kAudioFormatMPEG4AAC,
-            AVSampleRateKey: sampleRate,
-            AVNumberOfChannelsKey: channels,
-            AVEncoderBitRateKey: max(48_000, bitrate),
+            AVVideoColorPrimariesKey: value(kCMFormatDescriptionExtension_ColorPrimaries, AVVideoColorPrimariesKey),
+            AVVideoTransferFunctionKey: value(kCMFormatDescriptionExtension_TransferFunction, AVVideoTransferFunctionKey),
+            AVVideoYCbCrMatrixKey: value(kCMFormatDescriptionExtension_YCbCrMatrix, AVVideoYCbCrMatrixKey),
         ]
-    }
-
-    private static func colorProperties(from description: CMFormatDescription?) -> [String: String]? {
-        guard let description else { return nil }
-        guard let extensions = CMFormatDescriptionGetExtensions(description) as? [String: Any] else { return nil }
-        let primaries = extensions[kCMFormatDescriptionExtension_ColorPrimaries as String] as? String
-        let transfer = extensions[kCMFormatDescriptionExtension_TransferFunction as String] as? String
-        let matrix = extensions[kCMFormatDescriptionExtension_YCbCrMatrix as String] as? String
-        let resolvedPrimaries = primaries ?? AVVideoColorPrimaries_ITU_R_709_2
-        let resolvedTransfer = transfer ?? AVVideoTransferFunction_ITU_R_709_2
-        let resolvedMatrix = matrix ?? AVVideoYCbCrMatrix_ITU_R_709_2
-        return [
-            AVVideoColorPrimariesKey: resolvedPrimaries,
-            AVVideoTransferFunctionKey: resolvedTransfer,
-            AVVideoYCbCrMatrixKey: resolvedMatrix,
-        ]
-    }
-
-    private static func finish(_ writer: AVAssetWriter) async throws {
-        let boxedWriter = SendableBox(writer)
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            boxedWriter.value.finishWriting {
-                if boxedWriter.value.status == .completed {
-                    continuation.resume()
-                } else if boxedWriter.value.status == .cancelled {
-                    continuation.resume(throwing: CancellationError())
-                } else {
-                    continuation.resume(throwing: boxedWriter.value.error ?? MediaError.unsupported("Could not finish the video file."))
-                }
-            }
-        }
     }
 }

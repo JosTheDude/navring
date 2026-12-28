@@ -151,15 +151,15 @@ private struct WriterBox<T>: @unchecked Sendable {
         defer { try? FileManager.default.removeItem(at: folder) }
         let source = folder.appendingPathComponent("silent-rotated.mov")
         try await MediaFixture.video(at: source, size: CGSize(width: 320, height: 240), duration: 1, fps: 24, rotated: true, sound: false, quadrants: true)
-        let output = try await MediaOperations.compressVideo(source, options: VideoCompressOptions(preset: .balanced, maxLongSide: 320), progress: { _ in })
+        let output = try await MediaOperations.compressVideo(source, options: VideoCompressOptions(preset: .balanced, maxLongSide: 160), progress: { _ in })
         defer { try? FileManager.default.removeItem(at: output) }
         let probe = try await MediaProbe.load(output)
         #expect(probe.hasVideo)
         #expect(!probe.hasAudio)
-        #expect(abs(probe.displaySize.width - 240) <= 4)
-        #expect(abs(probe.displaySize.height - 320) <= 4)
+        #expect(abs(probe.displaySize.width - 120) <= 4)
+        #expect(abs(probe.displaySize.height - 160) <= 4)
         let orientedFrame = try frameImage(at: 0.1, in: output)
-        #expect(isMostlyRed(pixelColor(orientedFrame, x: 215, y: 25)))
+        #expect(isMostlyRed(pixelColor(orientedFrame, x: 107, y: 12)))
         #expect(abs(probe.frameRate - 24) < 1.5)
     }
 
@@ -399,6 +399,146 @@ private struct WriterBox<T>: @unchecked Sendable {
         #expect(!names.contains { $0.contains("compressed") })
     }
 
+    @Test(.timeLimit(.minutes(1)), arguments: [(8000, 1), (22_050, 1), (96_000, 2), (48_000, 6)])
+    func everySoundFormatCanBecomeM4A(rate: Int, channels: Int) async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("tone.wav")
+        try MediaFixture.sineWave(at: source, duration: 2, sampleRate: rate, channels: channels)
+        let outputs = [
+            try await MediaOperations.convertAudio(source, format: .m4a, progress: { _ in }),
+            try await MediaOperations.compressAudio(source, options: AudioCompressOptions(preset: .high), progress: { _ in }),
+            // A target far above what the encoder can spend.
+            try await MediaOperations.compressAudio(source, options: AudioCompressOptions(preset: .fit, targetBytes: 50_000_000), progress: { _ in }),
+            try await MediaOperations.speedAudio(source, speed: 1, progress: { _ in }),
+        ]
+        for output in outputs {
+            let probe = try await MediaProbe.load(output)
+            #expect(probe.audioChannels == min(2, channels))
+            #expect(probe.audioSampleRate == min(48_000, Double(rate)))
+            #expect(abs(probe.duration - 2) < 0.05)
+        }
+        let trimmed = try await MediaProbe.load(try await MediaOperations.trimAudio(source, range: 0.5...1.5, progress: { _ in }))
+        #expect(trimmed.audioChannels == channels)
+        #expect(trimmed.audioSampleRate == Double(rate))
+        #expect(abs(trimmed.duration - 1) < 0.001)
+    }
+
+    @Test func soundQualityIsKept() async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let memo = folder.appendingPathComponent("memo.wav"), music = folder.appendingPathComponent("music.wav")
+        try MediaFixture.sineWave(at: memo, duration: 1, sampleRate: 8000)
+        try MediaFixture.sineWave(at: music, duration: 1, sampleRate: 48_000, channels: 2, bitDepth: 24)
+        let trimmed = try await MediaOperations.trimAudio(music, range: 0.2...0.8, progress: { _ in })
+        #expect(try AVAudioFile(forReading: trimmed).fileFormat.settings[AVLinearPCMBitDepthKey] as? Int == 24)
+        // A voice memo first must not pull the music down to 8 kHz mono.
+        let joined = try await MediaProbe.load(try await MediaOperations.joinAudio([memo, music], progress: { _ in }))
+        #expect(joined.audioSampleRate == 48_000)
+        #expect(joined.audioChannels == 2)
+        #expect(abs(joined.duration - 2) < 0.05)
+    }
+
+    @Test(arguments: [0.5, 0.8, 2.0]) func speedKeepsTheEndOfTheSound(speed: Double) async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("tone.wav")
+        try MediaFixture.sineWave(at: source, duration: 2)
+        let output = try await MediaOperations.speedAudio(source, speed: speed, progress: { _ in })
+        let wav = folder.appendingPathComponent("check.wav")
+        try await AudioExtractor.extract(asset: AVURLAsset(url: output), output: wav, format: .wav, progress: { _ in })
+        let file = try AVAudioFile(forReading: wav)
+        #expect(abs(Double(file.length) / 44_100 - 2 / speed) < 0.03)
+        let tail = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 2205))
+        file.framePosition = file.length - 3500
+        try file.read(into: tail, frameCount: 2205)
+        let peak = (0..<Int(tail.frameLength)).map { abs(tail.floatChannelData![0][$0]) }.max() ?? 0
+        #expect(peak > 0.2)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func surroundAndUncompressedSoundInVideo() async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("surround.mov")
+        try await MediaFixture.muxed(at: source, in: folder, channels: 6)
+        #expect(try await MediaProbe.load(source).audioChannels == 6)
+        for output in [
+            try await MediaOperations.convertVideo(source, format: .mp4, progress: { _ in }),
+            try await MediaOperations.speedVideo(source, speed: 1.5, progress: { _ in }),
+        ] {
+            let probe = try await MediaProbe.load(output)
+            #expect(probe.audioCodec.trimmingCharacters(in: .whitespaces) == "aac" || probe.audioCodec == "mp4a")
+            #expect(probe.audioChannels == 2)
+        }
+        let sound = try await MediaOperations.convertVideo(source, format: .wav, progress: { _ in })
+        #expect(try await MediaProbe.load(sound).audioChannels == 6)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func joiningSilentVideosFinishes() async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let first = folder.appendingPathComponent("a.mov"), second = folder.appendingPathComponent("b.mov")
+        try await MediaFixture.video(at: first, size: CGSize(width: 320, height: 180), duration: 1, sound: false)
+        try await MediaFixture.video(at: second, size: CGSize(width: 180, height: 320), duration: 1, sound: false)
+        let probe = try await MediaProbe.load(try await MediaOperations.joinVideos([first, second], progress: { _ in }))
+        #expect(!probe.hasAudio)
+        #expect(abs(probe.duration - 2) < 0.1)
+    }
+
+    @Test func pictureThatStartsLateStaysInSync() async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("late.mov")
+        try await MediaFixture.muxed(at: source, in: folder, pictureStart: 1, noise: true)
+        let cropped = try await MediaOperations.cropVideo(source, crop: CGRect(x: 0, y: 0, width: 201, height: 101), progress: { _ in })
+        #expect(try await MediaProbe.load(cropped).displaySize == CGSize(width: 200, height: 100))
+        let expected = pixelColor(try frameImage(at: 1.5, in: source), x: 10, y: 10)
+        let actual = pixelColor(try frameImage(at: 1.5, in: cropped), x: 10, y: 10)
+        #expect(abs(expected.red - actual.red) + abs(expected.green - actual.green) + abs(expected.blue - actual.blue) < 40)
+        // The picture is absent for the first and last part of this file, so stills must come from the picture itself.
+        #expect(try await MediaOperations.extractFrames(source, count: 4, format: .png, progress: { _ in }).count == 4)
+    }
+
+    @Test func stillsKeepFullSize() async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("wide.mov")
+        try await MediaFixture.video(at: source, size: CGSize(width: 2560, height: 720), duration: 0.2, sound: false)
+        let still = try #require(try await MediaOperations.extractFrames(source, count: 1, format: .png, progress: { _ in }).first)
+        let image = try #require(CGImageSourceCreateWithURL(still as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) })
+        #expect(image.width == 2560)
+    }
+
+    @Test func hdrBecomesStandardRange() async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("hdr.mov")
+        try await MediaFixture.video(at: source, size: CGSize(width: 640, height: 360), duration: 1, sound: false, noise: true, hdr: true)
+        for output in [
+            try await MediaOperations.compressVideo(source, options: VideoCompressOptions(preset: .smallest, maxLongSide: 320), progress: { _ in }),
+            try await MediaOperations.cropVideo(source, crop: CGRect(x: 0, y: 0, width: 300, height: 300), progress: { _ in }),
+        ] {
+            let track = try #require(try await AVURLAsset(url: output).loadTracks(withMediaType: .video).first)
+            let description = try #require(try await track.load(.formatDescriptions).first)
+            #expect(CMFormatDescriptionGetExtension(description, extensionKey: kCMFormatDescriptionExtension_TransferFunction) as? String == AVVideoTransferFunction_ITU_R_709_2)
+        }
+    }
+
+    @Test func compressNeverSavesABiggerFile() async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("tiny.m4a")
+        let tone = folder.appendingPathComponent("tone.wav")
+        try MediaFixture.sineWave(at: tone, duration: 2)
+        try await AudioConverter.convert(input: tone, output: source, format: .m4a, bitrate: 32_000, progress: { _ in })
+        let before = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+        if let output = try? await MediaOperations.compressAudio(source, options: AudioCompressOptions(preset: .high), progress: { _ in }) {
+            #expect(try await MediaProbe.load(output).byteCount < MediaProbe.load(source).byteCount)
+        } else {
+            #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() == before)
+        }
+    }
+
     private func zeroCrossingFrequency(_ url: URL) throws -> Double {
         let file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32, interleaved: false)
         guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)) else { return 0 }
@@ -495,14 +635,22 @@ private enum MediaFixture {
                       rotated: Bool = false,
                       sound: Bool = true,
                       noise: Bool = false,
-                      quadrants: Bool = false) async throws {
+                      quadrants: Bool = false,
+                      hdr: Bool = false) async throws {
         try? FileManager.default.removeItem(at: url)
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
-        let videoSettings: [String: Any] = [
-            AVVideoCodecKey: AVVideoCodecType.h264.rawValue,
+        var videoSettings: [String: Any] = [
+            AVVideoCodecKey: (hdr ? AVVideoCodecType.hevc : .h264).rawValue,
             AVVideoWidthKey: Int(size.width),
             AVVideoHeightKey: Int(size.height),
         ]
+        if hdr {
+            videoSettings[AVVideoColorPropertiesKey] = [
+                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_2020,
+                AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_2100_HLG,
+                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_2020,
+            ]
+        }
         let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
         videoInput.expectsMediaDataInRealTime = false
         if rotated { videoInput.transform = CGAffineTransform(rotationAngle: .pi / 2) }
@@ -554,28 +702,45 @@ private enum MediaFixture {
         try await finish(writer)
     }
 
-    static func sineWave(at url: URL, duration: Double, sampleRate: Int = 44100) throws {
-        try? FileManager.default.removeItem(at: url)
-        let settings: [String: Any] = [
+    /// Uncompressed sound next to a one-second picture that may start late, as screen recorders write it.
+    static func muxed(at url: URL, in folder: URL, channels: Int = 1, pictureStart: Double = 0, noise: Bool = false) async throws {
+        let picture = folder.appendingPathComponent("fixture-picture.mov"), sound = folder.appendingPathComponent("fixture-sound.wav")
+        try await video(at: picture, size: CGSize(width: 320, height: 240), duration: 1, sound: false, noise: noise)
+        try sineWave(at: sound, duration: pictureStart + 1.5, sampleRate: 48_000, channels: channels)
+        let composition = AVMutableComposition()
+        for (file, type, start) in [(picture, AVMediaType.video, pictureStart), (sound, .audio, 0)] {
+            let asset = AVURLAsset(url: file)
+            let track = try await asset.loadTracks(withMediaType: type)[0]
+            let range = CMTimeRange(start: .zero, duration: try await asset.load(.duration))
+            try composition.addMutableTrack(withMediaType: type, preferredTrackID: kCMPersistentTrackID_Invalid)?
+                .insertTimeRange(range, of: track, at: CMTime(seconds: start, preferredTimescale: 600))
+        }
+        try await MediaExporter.export(asset: composition, to: url, fileType: .mov, progress: { _ in })
+    }
+
+    static func sineWave(at url: URL, duration: Double, sampleRate: Int = 44100, channels: Int = 1, bitDepth: Int = 16) throws {
+        var settings: [String: Any] = [
             AVFormatIDKey: kAudioFormatLinearPCM,
             AVSampleRateKey: sampleRate,
-            AVNumberOfChannelsKey: 1,
-            AVLinearPCMBitDepthKey: 16,
+            AVNumberOfChannelsKey: channels,
+            AVLinearPCMBitDepthKey: bitDepth,
             AVLinearPCMIsFloatKey: false,
             AVLinearPCMIsBigEndianKey: false,
             AVLinearPCMIsNonInterleaved: false,
         ]
+        if channels == 6 {
+            var layout = AudioChannelLayout()
+            layout.mChannelLayoutTag = kAudioChannelLayoutTag_MPEG_5_1_A
+            settings[AVChannelLayoutKey] = Data(bytes: &layout, count: MemoryLayout<AudioChannelLayout>.size)
+        }
         let file = try AVAudioFile(forWriting: url, settings: settings)
         guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(duration * Double(sampleRate))) else {
             throw MediaError.unsupported("Could not allocate fixture sound.")
         }
         buffer.frameLength = buffer.frameCapacity
-        for index in 0..<Int(buffer.frameLength) {
-            let phase = Double(index) / Double(sampleRate) * 440 * 2 * .pi
-            if let channel = buffer.int16ChannelData?[0] {
-                channel[index] = Int16(sin(phase) * 12_000)
-            } else if let channel = buffer.floatChannelData?[0] {
-                channel[index] = Float(sin(phase) * 0.37)
+        for channel in 0..<channels {
+            for index in 0..<Int(buffer.frameLength) {
+                buffer.floatChannelData![channel][index] = Float(sin(Double(index) / Double(sampleRate) * 440 * 2 * .pi) * 0.37)
             }
         }
         try file.write(from: buffer)

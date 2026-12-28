@@ -156,41 +156,41 @@ enum MediaModule: Module {
             }
             return
         }
-        Jobs.run("Converting video") { progress in
-            var outputs: [URL] = []
-            for (index, source) in urls.enumerated() {
-                let output = try await MediaOperations.convertVideo(source, format: format) { value in
-                    progress((Double(index) + value) / Double(urls.count))
-                }
-                outputs.append(output)
-            }
-            return JobResult(message: outputs.count == 1 ? "Saved converted video" : "Saved \(outputs.count) converted videos", urls: outputs)
+        batch(urls, title: "Converting video", noun: "converted video", plural: "converted videos") {
+            try await MediaOperations.convertVideo($0, format: format, progress: $1)
         }
     }
 
     @MainActor private static func convertAudioFiles(_ urls: [URL], format: MediaFormat) {
-        Jobs.run("Converting sound") { progress in
-            var outputs: [URL] = []
-            for (index, source) in urls.enumerated() {
-                let output = try await MediaOperations.convertAudio(source, format: format) { value in
-                    progress((Double(index) + value) / Double(urls.count))
-                }
-                outputs.append(output)
-            }
-            return JobResult(message: outputs.count == 1 ? "Saved converted sound" : "Saved \(outputs.count) converted sounds", urls: outputs)
+        batch(urls, title: "Converting sound", noun: "converted sound", plural: "converted sounds") {
+            try await MediaOperations.convertAudio($0, format: format, progress: $1)
         }
     }
 
     @MainActor private static func muteVideos(_ urls: [URL]) {
-        Jobs.run("Muting video") { progress in
+        batch(urls, title: "Muting video", noun: "muted video", plural: "muted videos") {
+            try await MediaOperations.muteVideo($0, progress: $1)
+        }
+    }
+
+    /// One bad file must not hide the results of the others.
+    @MainActor static func batch(_ sources: [URL], title: String, noun: String, plural: String,
+                                 _ work: @escaping @Sendable (URL, @escaping @Sendable (Double) -> Void) async throws -> URL) {
+        Jobs.run(title) { progress in
             var outputs: [URL] = []
-            for (index, source) in urls.enumerated() {
-                let output = try await MediaOperations.muteVideo(source) { value in
-                    progress((Double(index) + value) / Double(urls.count))
+            var failures: [String] = []
+            for (index, source) in sources.enumerated() {
+                do {
+                    outputs.append(try await work(source) { progress((Double(index) + $0) / Double(sources.count)) })
+                } catch {
+                    if error is CancellationError || Task.isCancelled { throw CancellationError() }
+                    failures.append(sources.count == 1 ? error.localizedDescription : "\(source.lastPathComponent): \(error.localizedDescription)")
                 }
-                outputs.append(output)
             }
-            return JobResult(message: outputs.count == 1 ? "Saved muted video" : "Saved \(outputs.count) muted videos", urls: outputs)
+            if outputs.isEmpty { throw ToolError(failures.joined(separator: " ")) }
+            return JobResult(message: outputs.count == 1 ? "Saved \(noun)" : "Saved \(outputs.count) \(plural)",
+                             detail: failures.isEmpty ? nil : failures.joined(separator: " "),
+                             urls: outputs)
         }
     }
 }

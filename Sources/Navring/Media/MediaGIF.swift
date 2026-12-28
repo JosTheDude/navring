@@ -102,9 +102,10 @@ enum StillFrames {
         let asset = AVURLAsset(url: input)
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
-        generator.requestedTimeToleranceBefore = .zero
         generator.requestedTimeToleranceAfter = .zero
-        generator.maximumSize = CGSize(width: 1920, height: 1920)
+        // Sound can run longer than the picture, or start before it, so frames come from the picture's own range.
+        guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw MediaError.noVideoTrack }
+        guard let range = try await track.load(.segments).first(where: { !$0.isEmpty })?.timeMapping.target else { throw MediaError.noVideoTrack }
 
         var urls: [URL] = []
         let utType: UTType = format == .png ? .png : .jpeg
@@ -113,8 +114,16 @@ enum StillFrames {
             for index in 0..<count {
                 try checkedCancellation()
                 let fraction = count == 1 ? 0.5 : Double(index) / Double(count - 1)
-                let seconds = min(max(0.01, probe.duration * fraction), max(0.01, probe.duration - 0.01))
-                let image = try generator.copyCGImage(at: CMTime(seconds: seconds, preferredTimescale: 600), actualTime: nil)
+                let seconds = range.start.seconds + min(max(0.01, range.duration.seconds * fraction), max(0, range.duration.seconds - 0.01))
+                let time = CMTime(seconds: seconds, preferredTimescale: 60_000)
+                generator.requestedTimeToleranceBefore = .zero
+                let image: CGImage
+                if let exact = try? generator.copyCGImage(at: time, actualTime: nil) {
+                    image = exact
+                } else {
+                    generator.requestedTimeToleranceBefore = .positiveInfinity
+                    image = try generator.copyCGImage(at: time, actualTime: nil)
+                }
                 let url = folder.appendingPathComponent(String(format: "frame %02d.%@", index + 1, ext))
                 guard let destination = CGImageDestinationCreateWithURL(url as CFURL, utType.identifier as CFString, 1, nil) else {
                     throw MediaError.unsupported("Could not write a frame.")

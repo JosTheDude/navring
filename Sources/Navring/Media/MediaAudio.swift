@@ -1,227 +1,162 @@
 import AVFoundation
 import Foundation
 
-struct AudioConvertOptions {
-    var format: MediaFormat
-    var bitrate: Int = 128_000
-    var timeRange: ClosedRange<Double>? = nil
+/// The sound format a track is decoded to and written from. Every audio path uses this, so the limits live in one place.
+struct SoundFormat {
+    var sampleRate = 44_100.0
+    var channels = 2
+    var layout: Data?
+    var bitDepth = 16
+
+    /// Joined tracks carry one description per part. Taking the best of them stops a voice memo from downgrading the rest.
+    static func load(_ track: AVAssetTrack) async throws -> SoundFormat {
+        var best = SoundFormat(sampleRate: 0, channels: 0)
+        for description in try await track.load(.formatDescriptions) {
+            guard let stream = CMAudioFormatDescriptionGetStreamBasicDescription(description)?.pointee else { continue }
+            best.sampleRate = max(best.sampleRate, stream.mSampleRate)
+            best.bitDepth = max(best.bitDepth, sourceBitDepth(stream) > 16 ? 24 : 16)
+            if Int(stream.mChannelsPerFrame) > best.channels {
+                best.channels = Int(stream.mChannelsPerFrame)
+                var size = 0
+                best.layout = CMAudioFormatDescriptionGetChannelLayout(description, sizeOut: &size).map { Data(bytes: $0, count: size) }
+            }
+        }
+        if best.sampleRate <= 0 { best.sampleRate = 44_100 }
+        if best.channels <= 0 { best.channels = 2 }
+        // AVFoundation throws an uncatchable exception for more than two channels without a layout.
+        if best.channels <= 2 || best.layout == nil { best = best.stereo }
+        return best
+    }
+
+    private static func sourceBitDepth(_ stream: AudioStreamBasicDescription) -> Int {
+        switch stream.mFormatID {
+        case kAudioFormatLinearPCM: return Int(stream.mBitsPerChannel)
+        case kAudioFormatAppleLossless, kAudioFormatFLAC:
+            return stream.mFormatFlags == kAppleLosslessFormatFlag_16BitSourceData ? 16 : 24
+        default: return 16
+        }
+    }
+
+    private var stereo: SoundFormat {
+        SoundFormat(sampleRate: sampleRate, channels: min(2, channels), layout: nil, bitDepth: bitDepth)
+    }
+
+    /// AAC goes up to 48 kHz and is written as mono or stereo.
+    var forAAC: SoundFormat {
+        var format = stereo
+        let rates: [Double] = [8000, 11_025, 12_000, 16_000, 22_050, 24_000, 32_000, 44_100, 48_000]
+        format.sampleRate = rates.first { $0 >= sampleRate } ?? 48_000
+        return format
+    }
+
+    var readerSettings: [String: Any] {
+        withLayout([
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: sampleRate,
+            AVNumberOfChannelsKey: channels,
+            AVLinearPCMBitDepthKey: 32,
+            AVLinearPCMIsFloatKey: true,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false,
+        ])
+    }
+
+    func pcmSettings(bigEndian: Bool) -> [String: Any] {
+        withLayout([
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: sampleRate,
+            AVNumberOfChannelsKey: channels,
+            AVLinearPCMBitDepthKey: bitDepth,
+            AVLinearPCMIsFloatKey: false,
+            AVLinearPCMIsBigEndianKey: bigEndian,
+            AVLinearPCMIsNonInterleaved: false,
+        ])
+    }
+
+    /// Call on a `forAAC` format.
+    func aacSettings(bitrate: Int) -> [String: Any] {
+        [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: sampleRate,
+            AVNumberOfChannelsKey: channels,
+            AVEncoderBitRateKey: allowedBitrate(bitrate),
+        ]
+    }
+
+    /// The encoder rejects bitrates outside a list that depends on rate and channels: 24 kbps is the most for 8 kHz mono.
+    func allowedBitrate(_ wanted: Int) -> Int {
+        let allowed = aacBitrates
+        return allowed.last { $0 <= wanted } ?? allowed.first ?? wanted
+    }
+
+    var aacBitrates: [Int] {
+        guard let pcm = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: AVAudioChannelCount(channels)),
+              let aac = AVAudioFormat(settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: sampleRate, AVNumberOfChannelsKey: channels]),
+              let rates = AVAudioConverter(from: pcm, to: aac)?.applicableEncodeBitRates else { return [] }
+        return rates.map(\.intValue).sorted()
+    }
+
+    private func withLayout(_ settings: [String: Any]) -> [String: Any] {
+        guard let layout else { return settings }
+        return settings.merging([AVChannelLayoutKey: layout]) { $1 }
+    }
 }
 
 enum AudioConverter {
-    static func outputSettings(format: MediaFormat, sampleRate: Double, channels: Int, bitrate: Int) throws -> [String: Any] {
-        switch format {
-        case .m4a:
-            return [
-                AVFormatIDKey: kAudioFormatMPEG4AAC,
-                AVSampleRateKey: sampleRate,
-                AVNumberOfChannelsKey: channels,
-                AVEncoderBitRateKey: max(48_000, bitrate),
-            ]
-        case .wav:
-            return [
-                AVFormatIDKey: kAudioFormatLinearPCM,
-                AVSampleRateKey: sampleRate,
-                AVNumberOfChannelsKey: channels,
-                AVLinearPCMBitDepthKey: 16,
-                AVLinearPCMIsFloatKey: false,
-                AVLinearPCMIsBigEndianKey: false,
-                AVLinearPCMIsNonInterleaved: false,
-            ]
-        case .aiff:
-            return [
-                AVFormatIDKey: kAudioFormatLinearPCM,
-                AVSampleRateKey: sampleRate,
-                AVNumberOfChannelsKey: channels,
-                AVLinearPCMBitDepthKey: 16,
-                AVLinearPCMIsFloatKey: false,
-                AVLinearPCMIsBigEndianKey: true,
-                AVLinearPCMIsNonInterleaved: false,
-            ]
-        case .flac:
-            return [
-                AVFormatIDKey: kAudioFormatFLAC,
-                AVSampleRateKey: sampleRate,
-                AVNumberOfChannelsKey: channels,
-                AVLinearPCMBitDepthKey: 24,
-            ]
-        case .mp4, .mov, .gif:
-            throw MediaError.unsupported("Choose a sound format.")
+    static func convert(input: URL,
+                        output: URL,
+                        format: MediaFormat,
+                        bitrate: Int = 128_000,
+                        range: ClosedRange<Double>? = nil,
+                        progress: @escaping @Sendable (Double) -> Void) async throws {
+        if format == .flac {
+            try await writeFLAC(input: input, output: output, range: range, progress: progress)
+        } else {
+            try await AudioExtractor.extract(asset: AVURLAsset(url: input), output: output, format: format, bitrate: bitrate, range: range, progress: progress)
         }
     }
 
-    /// Chunked AVAudioFile conversion. FLAC and AIFF use the same system codecs, while memory stays bounded to one buffer.
-    static func convert(input: URL, output: URL, options: AudioConvertOptions, progress: @escaping @Sendable (Double) -> Void) async throws {
-        try? FileManager.default.removeItem(at: output)
-        let encodedURL = options.format == .m4a ? Output.temporary(ext: "m4a") : output
-        defer {
-            if encodedURL != output { try? FileManager.default.removeItem(at: encodedURL) }
-        }
-        do {
-            try writeConverted(input: input, output: encodedURL, options: options, progress: progress)
-            if options.format == .m4a {
-                progress(0.82)
-                try await MediaExporter.export(asset: AVURLAsset(url: encodedURL), to: output, fileType: .m4a, progress: { value in
-                    progress(0.82 + value * 0.18)
-                })
-                progress(1)
-            }
-        } catch {
-            try? FileManager.default.removeItem(at: output)
-            throw error
-        }
-    }
-
-    private static func writeConverted(input: URL, output: URL, options: AudioConvertOptions, progress: @escaping @Sendable (Double) -> Void) throws {
-        let inputFile = try AVAudioFile(forReading: input)
-        let inputFormat = inputFile.processingFormat
-        let settings = try outputSettings(format: options.format, sampleRate: inputFormat.sampleRate, channels: Int(inputFormat.channelCount), bitrate: options.bitrate)
-        try? FileManager.default.removeItem(at: output)
-        let outputFile = try AVAudioFile(forWriting: output, settings: settings, commonFormat: inputFormat.commonFormat, interleaved: inputFormat.isInterleaved)
-
-        let totalFrames = inputFile.length
-        var startFrame: AVAudioFramePosition = 0
-        var endFrame = totalFrames
-        if let range = options.timeRange {
-            startFrame = max(0, AVAudioFramePosition((range.lowerBound * inputFormat.sampleRate).rounded()))
-            endFrame = min(totalFrames, AVAudioFramePosition((range.upperBound * inputFormat.sampleRate).rounded()))
-        }
-        guard endFrame > startFrame else { throw MediaError.invalidTimeRange }
-        inputFile.framePosition = startFrame
-
-        let capacity: AVAudioFrameCount = 65_536
-        guard let buffer = AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: capacity) else {
-            throw MediaError.unsupported("Could not allocate the sound buffer.")
-        }
-
-        let framesToWrite = endFrame - startFrame
-        var written: AVAudioFramePosition = 0
-        let outputProcessingFormat = outputFile.processingFormat
-        guard let formatConverter = AVAudioConverter(from: inputFormat, to: outputProcessingFormat) else {
-            throw MediaError.unsupported("Could not convert the sound format.")
-        }
-        let progressScale = options.format == .m4a ? 0.8 : 1.0
-        do {
-            while inputFile.framePosition < endFrame {
-                try checkedCancellation()
-                let remaining = AVAudioFrameCount(min(AVAudioFramePosition(capacity), endFrame - inputFile.framePosition))
-                buffer.frameLength = remaining
-                try inputFile.read(into: buffer, frameCount: remaining)
-                if buffer.frameLength == 0 { break }
-
-                let outputCapacity = AVAudioFrameCount((Double(buffer.frameLength) * outputProcessingFormat.sampleRate / inputFormat.sampleRate).rounded(.up))
-                guard let converted = AVAudioPCMBuffer(pcmFormat: outputProcessingFormat, frameCapacity: outputCapacity) else {
-                    throw MediaError.unsupported("Could not allocate the conversion buffer.")
-                }
-                var conversionError: NSError?
-                var inputSupplied = false
-                let status = formatConverter.convert(to: converted, error: &conversionError) { _, outStatus in
-                    if inputSupplied {
-                        outStatus.pointee = .endOfStream
-                        return nil
-                    }
-                    inputSupplied = true
-                    outStatus.pointee = .haveData
-                    return buffer
-                }
-                if let conversionError { throw conversionError }
-                guard status != .error, converted.frameLength > 0 else {
-                    throw MediaError.unsupported("Could not convert the sound format.")
-                }
-                try outputFile.write(from: converted)
-                written += AVAudioFramePosition(buffer.frameLength)
-                progress(min(progressScale, Double(written) / Double(max(1, framesToWrite)) * progressScale))
-            }
-            progress(progressScale)
-        } catch {
-            try? FileManager.default.removeItem(at: output)
-            throw error
-        }
-    }
-
-
-    static func speed(input: URL, output: URL, speed: Double, bitrate: Int = 128_000, progress: @escaping @Sendable (Double) -> Void) async throws {
-        try? FileManager.default.removeItem(at: output)
-        let encodedURL = Output.temporary(ext: "m4a")
-        defer { try? FileManager.default.removeItem(at: encodedURL) }
-        do {
-            try renderTimePitch(input: input, output: encodedURL, speed: speed, bitrate: bitrate, progress: progress)
-            progress(0.82)
-            try await MediaExporter.export(asset: AVURLAsset(url: encodedURL), to: output, fileType: .m4a, progress: { value in
-                progress(0.82 + value * 0.18)
-            })
-            progress(1)
-        } catch {
-            try? FileManager.default.removeItem(at: output)
-            throw error
-        }
-    }
-
-    private static func renderTimePitch(input: URL, output: URL, speed: Double, bitrate: Int, progress: @escaping @Sendable (Double) -> Void) throws {
+    /// AVAssetWriter has no FLAC container, so this one goes through AVAudioFile. Memory stays bounded to one buffer.
+    private static func writeFLAC(input: URL, output: URL, range: ClosedRange<Double>?, progress: @escaping @Sendable (Double) -> Void) async throws {
+        guard let track = try await AVURLAsset(url: input).loadTracks(withMediaType: .audio).first else { throw MediaError.noAudioTrack }
+        let bitDepth = try await SoundFormat.load(track).bitDepth
         let inputFile = try AVAudioFile(forReading: input)
         let format = inputFile.processingFormat
-        let settings = try outputSettings(format: .m4a, sampleRate: format.sampleRate, channels: Int(format.channelCount), bitrate: bitrate)
-        try? FileManager.default.removeItem(at: output)
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatFLAC,
+            AVSampleRateKey: format.sampleRate,
+            AVNumberOfChannelsKey: Int(format.channelCount),
+            AVLinearPCMBitDepthKey: bitDepth,
+        ]
         let outputFile = try AVAudioFile(forWriting: output, settings: settings, commonFormat: format.commonFormat, interleaved: format.isInterleaved)
-        guard outputFile.processingFormat.sampleRate == format.sampleRate,
-              outputFile.processingFormat.channelCount == format.channelCount,
-              outputFile.processingFormat.commonFormat == format.commonFormat else {
-            throw MediaError.unsupported("Could not convert the sound format for speed processing.")
+        var start: AVAudioFramePosition = 0
+        var end = inputFile.length
+        if let range {
+            start = max(0, AVAudioFramePosition((range.lowerBound * format.sampleRate).rounded()))
+            end = min(end, AVAudioFramePosition((range.upperBound * format.sampleRate).rounded()))
         }
-
-        let engine = AVAudioEngine()
-        let player = AVAudioPlayerNode()
-        let timePitch = AVAudioUnitTimePitch()
-        timePitch.rate = Float(speed)
-        timePitch.pitch = 0
-        engine.attach(player)
-        engine.attach(timePitch)
-        engine.connect(player, to: timePitch, format: format)
-        engine.connect(timePitch, to: engine.mainMixerNode, format: format)
-        player.scheduleFile(inputFile, at: nil)
-
-        let maximumFrames: AVAudioFrameCount = 4096
-        try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: maximumFrames)
-        try engine.start()
-        player.play()
-        defer {
-            player.stop()
-            engine.stop()
+        guard end > start else { throw MediaError.invalidTimeRange }
+        inputFile.framePosition = start
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 65_536) else {
+            throw MediaError.unsupported("Could not allocate the sound buffer.")
         }
-
-        guard let buffer = AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: engine.manualRenderingMaximumFrameCount) else {
-            throw MediaError.unsupported("Could not allocate the speed processing buffer.")
-        }
-        let targetFrames = max(1, AVAudioFramePosition((Double(inputFile.length) / speed).rounded(.up)))
-        var rendered: AVAudioFramePosition = 0
-        do {
-            while rendered < targetFrames {
-                try checkedCancellation()
-                let framesToRender = min(engine.manualRenderingMaximumFrameCount, AVAudioFrameCount(targetFrames - rendered))
-                let status = try engine.renderOffline(framesToRender, to: buffer)
-                switch status {
-                case .success:
-                    guard buffer.frameLength > 0 else { throw MediaError.unsupported("The speed render produced no sound.") }
-                    try outputFile.write(from: buffer)
-                    rendered += AVAudioFramePosition(buffer.frameLength)
-                    progress(min(0.8, Double(rendered) / Double(targetFrames) * 0.8))
-                case .insufficientDataFromInputNode:
-                    throw MediaError.unsupported("The sound ended before the speed render finished.")
-                case .cannotDoInCurrentContext:
-                    throw MediaError.unsupported("The speed render could not run in the offline engine.")
-                case .error:
-                    throw MediaError.unsupported("The speed render failed.")
-                @unknown default:
-                    throw MediaError.unsupported("The speed render failed.")
-                }
-            }
-            progress(0.8)
-        } catch {
-            try? FileManager.default.removeItem(at: output)
-            throw error
+        while inputFile.framePosition < end {
+            try checkedCancellation()
+            try inputFile.read(into: buffer, frameCount: AVAudioFrameCount(min(65_536, end - inputFile.framePosition)))
+            if buffer.frameLength == 0 { break }
+            try outputFile.write(from: buffer)
+            progress(Double(inputFile.framePosition - start) / Double(end - start))
         }
     }
 
-    static func composition(urls: [URL]) async throws -> AVMutableComposition {
+    static func speed(input: URL, output: URL, speed: Double, progress: @escaping @Sendable (Double) -> Void) async throws {
+        let asset = AVURLAsset(url: input)
+        let length = try await asset.load(.duration).seconds / speed
+        let composition = try await VideoCompositionBuilder.editComposition(for: asset, speed: speed, includeVideo: false)
+        try await AudioExtractor.extract(asset: composition, output: output, format: .m4a, bitrate: 192_000, range: 0...length, progress: progress)
+    }
+
+    static func join(_ urls: [URL], output: URL, progress: @escaping @Sendable (Double) -> Void) async throws {
         let composition = AVMutableComposition()
         guard let track = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else {
             throw MediaError.unsupported("Could not build the sound edit.")
@@ -229,124 +164,94 @@ enum AudioConverter {
         var cursor = CMTime.zero
         for url in urls {
             let asset = AVURLAsset(url: url)
-            let tracks = try await asset.load(.tracks)
-            guard let audio = tracks.first(where: { $0.mediaType == .audio }) else { throw MediaError.noAudioTrack }
+            guard let audio = try await asset.loadTracks(withMediaType: .audio).first else { throw MediaError.noAudioTrack }
             let duration = try await asset.load(.duration)
             try track.insertTimeRange(CMTimeRange(start: .zero, duration: duration), of: audio, at: cursor)
             cursor = cursor + duration
         }
-        return composition
+        try await AudioExtractor.extract(asset: composition, output: output, format: .m4a, bitrate: 192_000, progress: progress)
     }
-
-    static func exportComposition(_ composition: AVAsset, to output: URL, format: MediaFormat, progress: @escaping @Sendable (Double) -> Void) async throws {
-        guard let fileType = format.avFileType else {
-            throw MediaError.unsupported("FLAC cannot be written by the container exporter; use Convert instead.")
-        }
-        let preset = format == .m4a ? AVAssetExportPresetAppleM4A : AVAssetExportPresetPassthrough
-        try await MediaExporter.export(asset: composition, to: output, fileType: fileType, preset: preset, progress: progress)
-    }
-}
-
-private struct AudioSendableBox<T>: @unchecked Sendable {
-    let value: T
-    init(_ value: T) { self.value = value }
 }
 
 enum AudioExtractor {
-    /// Decodes the sound track once and writes it explicitly. Used for video → sound and precise sound edits.
+    /// Decodes the first sound track and writes it as M4A, WAV or AIFF.
     static func extract(asset: AVAsset,
                         output: URL,
                         format: MediaFormat,
                         bitrate: Int = 128_000,
+                        range: ClosedRange<Double>? = nil,
                         progress: @escaping @Sendable (Double) -> Void) async throws {
-        guard format == .m4a || format == .wav || format == .aiff else {
-            throw MediaError.unsupported("Sound from video can be written as M4A, WAV or AIFF.")
+        guard format.isAudio, let fileType = format.avFileType else {
+            throw MediaError.unsupported("Sound can be written as M4A, WAV or AIFF.")
         }
-        guard let fileType = format.avFileType else { throw MediaError.unsupported("Unsupported sound format.") }
-        let tracks = try await asset.load(.tracks)
-        guard let track = tracks.first(where: { $0.mediaType == .audio }) else { throw MediaError.noAudioTrack }
-        let duration = try await asset.load(.duration)
-        let descriptions = (try? await track.load(.formatDescriptions)) ?? []
-        var sampleRate = 44100.0
-        var channels = 2
-        if let first = descriptions.first, let stream = CMAudioFormatDescriptionGetStreamBasicDescription(first)?.pointee {
-            sampleRate = stream.mSampleRate > 0 ? stream.mSampleRate : sampleRate
-            channels = stream.mChannelsPerFrame > 0 ? Int(stream.mChannelsPerFrame) : channels
-        }
-
-        let settings: [String: Any]
-        if format == .m4a {
-            settings = [
-                AVFormatIDKey: kAudioFormatMPEG4AAC,
-                AVSampleRateKey: sampleRate,
-                AVNumberOfChannelsKey: channels,
-                AVEncoderBitRateKey: max(48_000, bitrate),
-            ]
-        } else {
-            settings = [
-                AVFormatIDKey: kAudioFormatLinearPCM,
-                AVSampleRateKey: sampleRate,
-                AVNumberOfChannelsKey: channels,
-                AVLinearPCMBitDepthKey: 16,
-                AVLinearPCMIsFloatKey: false,
-                AVLinearPCMIsBigEndianKey: format == .aiff,
-                AVLinearPCMIsNonInterleaved: false,
-            ]
-        }
+        guard let track = try await asset.loadTracks(withMediaType: .audio).first else { throw MediaError.noAudioTrack }
+        let source = try await SoundFormat.load(track)
+        let sound = format == .m4a ? source.forAAC : source
+        let settings = format == .m4a ? sound.aacSettings(bitrate: bitrate) : sound.pcmSettings(bigEndian: format == .aiff)
+        let whole = CMTimeRange(start: .zero, duration: try await asset.load(.duration))
+        let timeRange = range.map {
+            CMTimeRange(start: CMTime(seconds: $0.lowerBound, preferredTimescale: 48_000), end: CMTime(seconds: $0.upperBound, preferredTimescale: 48_000)).intersection(whole)
+        } ?? whole
+        guard timeRange.duration.seconds > 0 else { throw MediaError.invalidTimeRange }
 
         let reader = try AVAssetReader(asset: asset)
-        let readerOutput = AVAssetReaderTrackOutput(track: track, outputSettings: [AVFormatIDKey: kAudioFormatLinearPCM])
+        // Reads past the end and stops there itself, so the time stretcher's tail is not cut short.
+        reader.timeRange = CMTimeRange(start: timeRange.start, end: whole.end)
+        let readerOutput = AVAssetReaderTrackOutput(track: track, outputSettings: sound.readerSettings)
         readerOutput.alwaysCopiesSampleData = false
         readerOutput.audioTimePitchAlgorithm = .spectral
         guard reader.canAdd(readerOutput) else { throw MediaError.unsupported("Could not decode the sound track.") }
         reader.add(readerOutput)
 
-        try? FileManager.default.removeItem(at: output)
         let writer = try AVAssetWriter(outputURL: output, fileType: fileType)
+        guard writer.canApply(outputSettings: settings, forMediaType: .audio) else {
+            throw MediaError.unsupported("The sound settings are not supported for this output.")
+        }
         let input = AVAssetWriterInput(mediaType: .audio, outputSettings: settings)
         input.expectsMediaDataInRealTime = false
-        guard writer.canAdd(input) else { throw MediaError.unsupported("The sound settings are not supported for this output.") }
         writer.add(input)
-        guard writer.startWriting() else { throw writer.error ?? MediaError.unsupported("Could not start writing the sound file.") }
-        writer.startSession(atSourceTime: .zero)
         guard reader.startReading() else { throw reader.error ?? MediaError.unsupported("Could not read the sound track.") }
+        defer { reader.cancelReading() }
+        guard writer.startWriting() else { throw writer.error ?? MediaError.unsupported("Could not start writing the sound file.") }
+        writer.startSession(atSourceTime: timeRange.start)
 
         do {
-            while let sample = readerOutput.copyNextSampleBuffer() {
-                try checkedCancellation()
-                while !input.isReadyForMoreMediaData {
-                    if Task.isCancelled { throw CancellationError() }
-                    try? await Task.sleep(nanoseconds: 2_000_000)
-                }
-                if !input.append(sample) { throw MediaError.unsupported("Could not encode the sound file.") }
-                let end = CMSampleBufferGetPresentationTimeStamp(sample) + CMSampleBufferGetDuration(sample)
-                progress(min(0.999, end.seconds / max(0.001, duration.seconds)))
+            while let sample = try readerOutput.copyNextSampleBuffer()?.cut(at: timeRange.end) {
+                try await input.waitUntilReady(writer)
+                guard input.append(sample) else { throw writer.error ?? MediaError.unsupported("Could not encode the sound file.") }
+                let end = CMSampleBufferGetPresentationTimeStamp(sample) + CMSampleBufferGetDuration(sample) - timeRange.start
+                progress(min(0.999, max(0, end.seconds / timeRange.duration.seconds)))
             }
             if reader.status == .failed { throw reader.error ?? MediaError.unsupported("Could not decode the sound track.") }
             input.markAsFinished()
-            try await finishWriting(writer)
+            writer.endSession(atSourceTime: timeRange.end)
+            await writer.finishWriting()
+            guard writer.status == .completed else { throw writer.error ?? MediaError.unsupported("Could not finish the sound file.") }
             progress(1)
         } catch {
-            reader.cancelReading()
             writer.cancelWriting()
-            try? FileManager.default.removeItem(at: output)
             throw error
         }
-        reader.cancelReading()
     }
+}
 
-    private static func finishWriting(_ writer: AVAssetWriter) async throws {
-        let boxed = AudioSendableBox(writer)
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            boxed.value.finishWriting {
-                if boxed.value.status == .completed {
-                    continuation.resume()
-                } else if boxed.value.status == .cancelled {
-                    continuation.resume(throwing: CancellationError())
-                } else {
-                    continuation.resume(throwing: boxed.value.error ?? MediaError.unsupported("Could not finish the sound file."))
-                }
-            }
+extension CMSampleBuffer {
+    /// Uncompressed sound arrives in chunks that can run past `end`. Nil when nothing of this one is left.
+    func cut(at end: CMTime) throws -> CMSampleBuffer? {
+        guard let rate = formatDescription?.audioStreamBasicDescription?.mSampleRate else { return self }
+        let frames = Int(((end - presentationTimeStamp).seconds * rate).rounded())
+        if frames >= numSamples { return self }
+        return frames > 0 ? try CMSampleBuffer(copying: self, forRange: 0..<frames) : nil
+    }
+}
+
+extension AVAssetWriterInput {
+    /// A failed writer never becomes ready again, so waiting has to watch for that as well as for Cancel.
+    func waitUntilReady(_ writer: AVAssetWriter) async throws {
+        try checkedCancellation()
+        while !isReadyForMoreMediaData {
+            guard writer.status == .writing else { throw writer.error ?? MediaError.unsupported("The file could not be written.") }
+            try await Task.sleep(nanoseconds: 2_000_000)
         }
     }
 }

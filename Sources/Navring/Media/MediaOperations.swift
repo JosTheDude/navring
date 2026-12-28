@@ -77,6 +77,17 @@ enum MediaOperations {
         source.pathExtension.lowercased() == "mov" ? .mov : .mp4
     }
 
+    /// Re-encoding an edit should not visibly cost quality, so the bitrate follows the source: 4K needs far more than a phone clip.
+    static func editBitrate(_ probe: MediaProbe) -> Int {
+        let rate: Double
+        switch probe.videoCodec {
+        case "avc1": rate = probe.videoDataRate * 1.2
+        case "hvc1", "hev1": rate = probe.videoDataRate * 1.6
+        default: rate = probe.displaySize.width * probe.displaySize.height * max(24, probe.frameRate) * 0.2
+        }
+        return Int(min(80_000_000, max(2_000_000, rate)))
+    }
+
     static func convertVideo(_ source: URL, format: MediaFormat, gifOptions: GIFOptions = GIFOptions(), progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         switch format {
         case .gif:
@@ -99,8 +110,7 @@ enum MediaOperations {
                 if MediaExporter.canPassthrough(probe, as: format) {
                     try await MediaExporter.export(asset: asset, to: temp, fileType: fileType, progress: progress)
                 } else {
-                    let bitrate = max(2_000_000, min(10_000_000, Int(probe.videoDataRate)))
-                    try await VideoTranscoder.transcode(asset: asset, to: temp, fileType: fileType, options: VideoTranscodeOptions(videoBitrate: bitrate), progress: progress)
+                    try await VideoTranscoder.transcode(asset: asset, to: temp, fileType: fileType, options: VideoTranscodeOptions(videoBitrate: editBitrate(probe)), progress: progress)
                 }
             }
             return result.url
@@ -128,9 +138,10 @@ enum MediaOperations {
             let totalBitsPerSecond = Int(Double(options.targetBytes) * 8 / max(0.1, probe.duration) * 0.92)
             bitrate = totalBitsPerSecond - audioBitrate
         }
-        let resolved = max(100_000, bitrate)
+        // Spending more bits than the source has only makes a bigger file.
+        let resolved = max(100_000, probe.videoDataRate > 0 ? min(bitrate, Int(probe.videoDataRate)) : bitrate)
         let estimated = Int((Double(resolved + audioBitrate) * probe.duration / 8) * 1.06)
-        let reachable = options.preset != .fit || resolved >= floorBitrate
+        let reachable = options.preset != .fit || bitrate >= floorBitrate || resolved < bitrate
         let message: String
         if reachable {
             message = "Estimated \(MediaFormatters.bytes(estimated)) at \(resolved / 1000) kbps video."
@@ -144,7 +155,7 @@ enum MediaOperations {
         let probe = try await MediaProbe.load(source)
         guard probe.hasVideo else { throw MediaError.noVideoTrack }
         let plan = videoCompressPlan(for: probe, options: options)
-        guard plan.reachable, plan.videoBitrate >= plan.floorBitrate || options.preset != .fit else {
+        guard plan.reachable else {
             throw MediaError.fitImpossible(plan.message)
         }
         let format = videoContainerFormat(for: source)
@@ -152,7 +163,8 @@ enum MediaOperations {
         let result = try await siblingResult(of: source, suffix: "compressed", ext: format.rawValue) { finalTemp in
             var bitrate = plan.videoBitrate
             var lastBytes = 0
-            for attempt in 0..<3 {
+            let attempts = options.preset == .fit ? 3 : 1
+            for attempt in 0..<attempts {
                 try checkedCancellation()
                 let attemptURL = Output.temporary(ext: format.rawValue)
                 defer { try? FileManager.default.removeItem(at: attemptURL) }
@@ -165,10 +177,11 @@ enum MediaOperations {
                                                                                    audioBitrate: plan.audioBitrate,
                                                                                    maxLongSide: options.maxLongSide),
                                                     progress: { value in
-                                                        progress((Double(attempt) + value) / 3)
+                                                        progress((Double(attempt) + value) / Double(attempts))
                                                     })
                 lastBytes = (try? attemptURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
                 if options.preset != .fit || lastBytes <= options.targetBytes {
+                    try requireSmaller(lastBytes, than: probe)
                     try FileManager.default.moveItem(at: attemptURL, to: finalTemp)
                     return lastBytes
                 }
@@ -203,8 +216,7 @@ enum MediaOperations {
             try await MediaExporter.export(asset: asset, to: output, fileType: fileType, timeRange: cmRange, progress: progress)
         } else {
             let composition = try await VideoCompositionBuilder.editComposition(for: asset, sourceRange: cmRange)
-            let bitrate = max(2_000_000, min(10_000_000, Int(probe.videoDataRate)))
-            try await VideoTranscoder.transcode(asset: composition, to: output, fileType: fileType, options: VideoTranscodeOptions(videoBitrate: bitrate), progress: progress)
+            try await VideoTranscoder.transcode(asset: composition, to: output, fileType: fileType, options: VideoTranscodeOptions(videoBitrate: editBitrate(probe)), progress: progress)
         }
     }
 
@@ -246,11 +258,14 @@ enum MediaOperations {
     static func joinVideos(_ sources: [URL], progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         guard let first = sources.first else { throw MediaError.nothingToDo }
         let joined = try await VideoCompositionBuilder.join(urls: sources)
+        var bitrate = 0
+        for source in sources { bitrate = max(bitrate, editBitrate(try await MediaProbe.load(source))) }
+        let videoBitrate = bitrate
         let result = try await siblingResult(of: first, suffix: "joined", ext: "mp4") { temp in
             try await VideoTranscoder.transcode(asset: joined.composition,
                                                 to: temp,
                                                 fileType: .mp4,
-                                                options: VideoTranscodeOptions(videoBitrate: 5_000_000,
+                                                options: VideoTranscodeOptions(videoBitrate: videoBitrate,
                                                                                videoComposition: joined.videoComposition,
                                                                                renderSize: joined.renderSize),
                                                 progress: progress)
@@ -263,18 +278,18 @@ enum MediaOperations {
         let format = videoContainerFormat(for: source)
         guard let fileType = format.avFileType else { throw MediaError.unsupported("Unsupported video format.") }
         let probe = try await MediaProbe.load(source)
-        let result = try await siblingResult(of: source, suffix: "\(String(format: "%.2g", speed))x", ext: format.rawValue) { temp in
+        let result = try await siblingResult(of: source, suffix: "\(String(format: "%g", speed))x", ext: format.rawValue) { temp in
             let composition = try await VideoCompositionBuilder.editComposition(for: AVURLAsset(url: source), speed: speed)
             let frameRateComposition = try VideoCompositionBuilder.frameRateComposition(composition: composition, naturalSize: probe.naturalSize, frameRate: probe.frameRate)
-            let bitrate = max(2_000_000, min(10_000_000, Int(probe.videoDataRate)))
             try await VideoTranscoder.transcode(asset: composition,
                                                 to: temp,
                                                 fileType: fileType,
-                                                options: VideoTranscodeOptions(videoBitrate: bitrate,
+                                                options: VideoTranscodeOptions(videoBitrate: editBitrate(probe),
                                                                                videoComposition: frameRateComposition,
                                                                                renderSize: probe.naturalSize,
                                                                                outputTransform: probe.preferredTransform,
-                                                                               fillFrameRate: speed < 1 ? probe.frameRate : nil),
+                                                                               fillFrameRate: speed < 1 ? probe.frameRate : nil,
+                                                                               duration: CMTime(seconds: probe.duration / speed, preferredTimescale: 60_000)),
                                                 progress: progress)
         }
         return result.url
@@ -284,23 +299,26 @@ enum MediaOperations {
         let probe = try await MediaProbe.load(source)
         guard probe.hasVideo else { throw MediaError.noVideoTrack }
         let display = CGRect(origin: .zero, size: probe.displaySize)
-        let clipped = crop.integral.intersection(display)
+        // Encoders need even sizes. Rounding down keeps the crop inside the picture instead of adding a black edge.
+        var clipped = crop.integral.intersection(display)
+        clipped.size = CGSize(width: (clipped.width / 2).rounded(.down) * 2, height: (clipped.height / 2).rounded(.down) * 2)
+        let cropped = clipped
         guard clipped.width >= 8, clipped.height >= 8 else { throw MediaError.unsupported("Choose a crop inside the video.") }
         let result = try await siblingResult(of: source, suffix: "cropped", ext: "mp4") { temp in
             let composition = try await VideoCompositionBuilder.editComposition(for: AVURLAsset(url: source))
-            let transform = VideoCompositionBuilder.transformForCrop(naturalSize: probe.naturalSize, preferredTransform: probe.preferredTransform, crop: clipped)
+            let transform = VideoCompositionBuilder.transformForCrop(naturalSize: probe.naturalSize, preferredTransform: probe.preferredTransform, crop: cropped)
             let videoComposition = try VideoCompositionBuilder.singleVideoComposition(composition: composition,
                                                                                       naturalSize: probe.naturalSize,
                                                                                       preferredTransform: probe.preferredTransform,
-                                                                                      renderSize: clipped.size,
+                                                                                      renderSize: cropped.size,
                                                                                       frameRate: probe.frameRate,
                                                                                       transform: transform)
             try await VideoTranscoder.transcode(asset: composition,
                                                 to: temp,
                                                 fileType: .mp4,
-                                                options: VideoTranscodeOptions(videoBitrate: max(2_000_000, min(10_000_000, Int(probe.videoDataRate))),
+                                                options: VideoTranscodeOptions(videoBitrate: editBitrate(probe),
                                                                                videoComposition: videoComposition,
-                                                                               renderSize: clipped.size),
+                                                                               renderSize: cropped.size),
                                                 progress: progress)
         }
         return result.url
@@ -330,16 +348,16 @@ enum MediaOperations {
             if MediaExporter.canPassthrough(probe, as: format) {
                 try await MediaExporter.export(asset: composition, to: temp, fileType: fileType, progress: progress)
             } else {
-                try await VideoTranscoder.transcode(asset: composition, to: temp, fileType: fileType, options: VideoTranscodeOptions(includeAudio: false), progress: progress)
+                try await VideoTranscoder.transcode(asset: composition, to: temp, fileType: fileType, options: VideoTranscodeOptions(videoBitrate: editBitrate(probe), includeAudio: false), progress: progress)
             }
         }
         return result.url
     }
 
-    static func convertAudio(_ source: URL, format: MediaFormat, range: ClosedRange<Double>? = nil, bitrate: Int = 128_000, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
+    static func convertAudio(_ source: URL, format: MediaFormat, range: ClosedRange<Double>? = nil, bitrate: Int = 192_000, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         guard format.isAudio else { throw MediaError.unsupported("Choose a sound format.") }
         let result = try await siblingResult(of: source, suffix: range == nil ? "converted" : "trimmed", ext: format.rawValue) { temp in
-            try await AudioConverter.convert(input: source, output: temp, options: AudioConvertOptions(format: format, bitrate: bitrate, timeRange: range), progress: progress)
+            try await AudioConverter.convert(input: source, output: temp, format: format, bitrate: bitrate, range: range, progress: progress)
         }
         return result.url
     }
@@ -353,31 +371,54 @@ enum MediaOperations {
         }
     }
 
+    /// The bitrate Compress really uses: never above the source, or above what the encoder takes for this sound.
+    static func audioCompressBitrate(for probe: MediaProbe, options: AudioCompressOptions) -> Int {
+        let wanted = options.preset == .fit
+            ? Int(min(1e9, Double(options.targetBytes) * 8 / max(0.1, probe.duration) * 0.9))
+            : audioBitrate(for: options.preset)
+        let source = probe.audioDataRate > 0 ? Int(probe.audioDataRate) : wanted
+        return min(wanted, source, soundBitrateLimit(probe))
+    }
+
+    static func soundBitrateLimit(_ probe: MediaProbe) -> Int {
+        SoundFormat(sampleRate: probe.audioSampleRate, channels: probe.audioChannels).forAAC.aacBitrates.last ?? 320_000
+    }
+
+    /// Trimming and splitting M4A re-encodes it, so stay at or above the source.
+    static func editBitrate(forSound probe: MediaProbe) -> Int {
+        max(192_000, min(320_000, Int(probe.audioDataRate)))
+    }
+
+    private static func requireSmaller(_ bytes: Int, than probe: MediaProbe) throws {
+        guard bytes < probe.byteCount else {
+            throw MediaError.unsupported("This file is already as small as these settings can make it.")
+        }
+    }
+
     static func compressAudio(_ source: URL, options: AudioCompressOptions, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         let probe = try await MediaProbe.load(source)
         guard probe.hasAudio else { throw MediaError.noAudioTrack }
-        var bitrate = audioBitrate(for: options.preset)
-        if options.preset == .fit {
-            bitrate = Int(Double(options.targetBytes) * 8 / max(0.1, probe.duration) * 0.90)
-            guard bitrate >= 48_000 else {
-                throw MediaError.fitImpossible("That target needs under 48 kbps, which is not listenable for music. Choose a larger target or trim the sound.")
-            }
+        let bitrate = audioCompressBitrate(for: probe, options: options)
+        guard options.preset != .fit || bitrate >= min(48_000, soundBitrateLimit(probe)) else {
+            throw MediaError.fitImpossible("That target needs under 48 kbps, which is not listenable for music. Choose a larger target or trim the sound.")
         }
         let result = try await siblingResult(of: source, suffix: "compressed", ext: "m4a") { finalTemp in
-            var currentBitrate = max(48_000, bitrate)
+            var currentBitrate = bitrate
             var lastBytes = 0
-            for attempt in 0..<3 {
+            let attempts = options.preset == .fit ? 3 : 1
+            for attempt in 0..<attempts {
                 let attemptURL = Output.temporary(ext: "m4a")
                 defer { try? FileManager.default.removeItem(at: attemptURL) }
-                try await AudioConverter.convert(input: source, output: attemptURL, options: AudioConvertOptions(format: .m4a, bitrate: currentBitrate), progress: { value in
-                    progress((Double(attempt) + value) / 3)
+                try await AudioConverter.convert(input: source, output: attemptURL, format: .m4a, bitrate: currentBitrate, progress: { value in
+                    progress((Double(attempt) + value) / Double(attempts))
                 })
                 lastBytes = (try? attemptURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
                 if options.preset != .fit || lastBytes <= options.targetBytes {
+                    try requireSmaller(lastBytes, than: probe)
                     try FileManager.default.moveItem(at: attemptURL, to: finalTemp)
                     return lastBytes
                 }
-                currentBitrate = max(48_000, Int(Double(currentBitrate) * Double(options.targetBytes) / Double(max(1, lastBytes)) * 0.86))
+                currentBitrate = Int(Double(currentBitrate) * Double(options.targetBytes) / Double(max(1, lastBytes)) * 0.86)
             }
             throw MediaError.outputTooLarge(lastBytes, options.targetBytes)
         }
@@ -388,7 +429,7 @@ enum MediaOperations {
         let probe = try await MediaProbe.load(source)
         try validate(range: range, duration: probe.duration)
         let format = MediaFormat(rawValue: source.pathExtension.lowercased()) ?? .m4a
-        return try await convertAudio(source, format: format.isAudio ? format : .m4a, range: range, progress: progress)
+        return try await convertAudio(source, format: format.isAudio ? format : .m4a, range: range, bitrate: editBitrate(forSound: probe), progress: progress)
     }
 
     static func splitAudio(_ source: URL, cuts: [Double], progress: @escaping @Sendable (Double) -> Void) async throws -> [URL] {
@@ -405,7 +446,7 @@ enum MediaOperations {
             var urls: [URL] = []
             for (index, range) in ranges.enumerated() {
                 let url = tempFolder.appendingPathComponent(String(format: "part %02d.%@", index + 1, resolvedFormat.rawValue))
-                try await AudioConverter.convert(input: source, output: url, options: AudioConvertOptions(format: resolvedFormat, timeRange: range), progress: { value in
+                try await AudioConverter.convert(input: source, output: url, format: resolvedFormat, bitrate: editBitrate(forSound: probe), range: range, progress: { value in
                     progress((Double(index) + value) / Double(ranges.count))
                 })
                 urls.append(url)
@@ -422,15 +463,14 @@ enum MediaOperations {
     static func joinAudio(_ sources: [URL], progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         guard let first = sources.first, sources.count > 1 else { throw MediaError.unsupported("Choose at least two sound files to join.") }
         let result = try await siblingResult(of: first, suffix: "joined", ext: "m4a") { temp in
-            let composition = try await AudioConverter.composition(urls: sources)
-            try await AudioConverter.exportComposition(composition, to: temp, format: .m4a, progress: progress)
+            try await AudioConverter.join(sources, output: temp, progress: progress)
         }
         return result.url
     }
 
     static func speedAudio(_ source: URL, speed: Double, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         guard speed >= 0.5, speed <= 2 else { throw MediaError.unsupported("Speed must be between 0.5× and 2×.") }
-        let result = try await siblingResult(of: source, suffix: "\(String(format: "%.2g", speed))x", ext: "m4a") { temp in
+        let result = try await siblingResult(of: source, suffix: "\(String(format: "%g", speed))x", ext: "m4a") { temp in
             try await AudioConverter.speed(input: source, output: temp, speed: speed, progress: progress)
         }
         return result.url
