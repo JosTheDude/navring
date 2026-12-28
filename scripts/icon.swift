@@ -5,8 +5,7 @@ func render(_ px: Int) -> Data {
     let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px, bitsPerSample: 8, samplesPerPixel: 4,
                                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-    let ctx = NSGraphicsContext.current!.cgContext
-    ctx.scaleBy(x: CGFloat(px) / 1024, y: CGFloat(px) / 1024)
+    NSGraphicsContext.current!.cgContext.scaleBy(x: CGFloat(px) / 1024, y: CGFloat(px) / 1024)
 
     // macOS icon grid: 824pt body inset 100pt, with a soft drop shadow
     let squircle = NSBezierPath(roundedRect: NSRect(x: 100, y: 100, width: 824, height: 824), xRadius: 185, yRadius: 185)
@@ -19,31 +18,42 @@ func render(_ px: Int) -> Data {
     NSColor.black.setFill()
     squircle.fill()
     NSGraphicsContext.restoreGraphicsState()
-    NSGradient(starting: NSColor(srgbRed: 0.12, green: 0.24, blue: 0.29, alpha: 1),
-               ending: NSColor(srgbRed: 0.04, green: 0.09, blue: 0.13, alpha: 1))!.draw(in: squircle, angle: -90)
+    NSGradient(starting: NSColor(srgbRed: 1, green: 0.58, blue: 0.13, alpha: 1),
+               ending: NSColor(srgbRed: 0.94, green: 0.29, blue: 0.11, alpha: 1))!.draw(in: squircle, angle: -90)
 
-    // Eight slices of a wheel, the north-east one lit and pushed out like a compass bearing
-    let centre = CGPoint(x: 512, y: 512)
-    for i in 0..<8 {
-        let lit = i == 1
-        let mid = 90 - CGFloat(i) * 45
-        let out: CGFloat = lit ? 26 : 0
-        let c = CGPoint(x: centre.x + out * cos(mid * .pi / 180), y: centre.y + out * sin(mid * .pi / 180))
-        let slice = NSBezierPath()
-        // A wider angle inside keeps the gap between slices the same width all the way along
-        slice.appendArc(withCenter: c, radius: 300, startAngle: mid - 20.2, endAngle: mid + 20.2)
-        slice.appendArc(withCenter: c, radius: 142, startAngle: mid + 17.4, endAngle: mid - 17.4, clockwise: true)
-        slice.close()
-        slice.lineJoinStyle = .round
-        slice.lineWidth = 14
-        let color = lit ? NSColor(srgbRed: 1, green: 0.70, blue: 0.25, alpha: 1) : NSColor(white: 1, alpha: 0.90 - CGFloat((i + 6) % 8) * 0.075)
-        color.setFill(); color.setStroke()
-        // Fill and stroke as one shape so the translucent edge does not double up
-        ctx.beginTransparencyLayer(auxiliaryInfo: nil)
-        ctx.setBlendMode(.copy)
-        slice.fill(); slice.stroke()
-        ctx.endTransparencyLayer()
+    // The gesture itself: the pointer picks a slice and the slice pops out of the ring
+    let ink = NSColor(srgbRed: 0.16, green: 0.06, blue: 0.20, alpha: 1)
+    let cream = NSColor(srgbRed: 1, green: 0.95, blue: 0.86, alpha: 1)
+    let centre = CGPoint(x: 524, y: 500) // nudged away from the popped slice so the whole mark looks centred
+    func point(_ radius: CGFloat, _ degrees: CGFloat, from c: CGPoint) -> CGPoint {
+        CGPoint(x: c.x + radius * cos(degrees * .pi / 180), y: c.y + radius * sin(degrees * .pi / 180))
     }
+    // The stroke rounds the corners
+    func paint(_ path: NSBezierPath, _ color: NSColor) {
+        path.lineJoinStyle = .round
+        path.lineWidth = 24
+        color.set()
+        path.fill()
+        path.stroke()
+    }
+    func arc(_ c: CGPoint, from start: CGFloat, to end: CGFloat) -> NSBezierPath {
+        let path = NSBezierPath()
+        path.appendArc(withCenter: c, radius: 300, startAngle: start, endAngle: end)
+        path.appendArc(withCenter: c, radius: 178, startAngle: end, endAngle: start, clockwise: true)
+        path.close()
+        return path
+    }
+    paint(arc(centre, from: 135 + 30, to: 135 - 30 + 360), ink)
+    paint(arc(point(50, 135, from: centre), from: 135 - 22, to: 135 + 22), cream)
+
+    let tip = point(128, 135, from: centre)
+    let pointer = NSBezierPath()
+    pointer.move(to: tip)
+    pointer.line(to: point(250, -45 - 24, from: tip))
+    pointer.line(to: point(175, -45, from: tip))
+    pointer.line(to: point(250, -45 + 24, from: tip))
+    pointer.close()
+    paint(pointer, cream)
     return rep.representation(using: .png, properties: [:])!
 }
 
