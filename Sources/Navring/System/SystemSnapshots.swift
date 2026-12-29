@@ -91,6 +91,8 @@ struct FocusOverlaySnapshotView: View {
                         .padding(.top, 34)
                 }
                 .position(x: 260, y: 165)
+            FocusPill {}
+                .frame(maxHeight: .infinity, alignment: .bottom)
         }
         .clipped()
     }

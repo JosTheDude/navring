@@ -32,6 +32,8 @@ enum FocusWindowPlanner {
     private var overlays: [NSWindow] = []
     private var observers: [(center: NotificationCenter, observer: NSObjectProtocol)] = []
     private var refreshTimer: Timer?
+    private var pill: KeyPanel?
+    private static let fade = 0.25
 
     func toggle() {
         isActive ? stop() : start()
@@ -41,7 +43,10 @@ enum FocusWindowPlanner {
         guard !isActive else { return }
         isActive = true
         rebuildOverlays()
+        for window in overlays { window.alphaValue = 0 }
+        showPill()
         refreshOrdering()
+        fade(overlays, to: 1)
 
         let workspaceCenter = NSWorkspace.shared.notificationCenter
         observers.append((workspaceCenter, workspaceCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
@@ -67,8 +72,49 @@ enum FocusWindowPlanner {
         refreshTimer = nil
         for entry in observers { entry.center.removeObserver(entry.observer) }
         observers.removeAll()
-        for window in overlays { window.orderOut(nil) }
+        fade(overlays + [pill].compactMap { $0 }, to: 0)
         overlays.removeAll()
+        pill = nil
+    }
+
+    /// Windows faded to nothing are taken off the screen.
+    private func fade(_ windows: [NSWindow], to alpha: CGFloat) {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = Self.fade
+            for window in windows { window.animator().alphaValue = alpha }
+        } completionHandler: {
+            if alpha == 0 { for window in windows { window.orderOut(nil) } }
+        }
+    }
+
+    private func showPill() {
+        let panel = Self.makePill { [weak self] in self?.stop() }
+        pill = panel
+        placePill(on: NSScreen.main ?? NSScreen.screens.first)
+        panel.alphaValue = 0
+        panel.orderFrontRegardless()
+        fade([panel], to: 1)
+    }
+
+    static func makePill(exit: @escaping () -> Void) -> KeyPanel {
+        let panel = KeyPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.level = .statusBar
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hidesOnDeactivate = false
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        let host = NSHostingView(rootView: FocusPill(exit: exit))
+        panel.contentView = host
+        panel.setContentSize(host.fittingSize)
+        return panel
+    }
+
+    private func placePill(on screen: NSScreen?) {
+        guard let pill, let frame = screen?.visibleFrame else { return }
+        let origin = CGPoint(x: (frame.midX - pill.frame.width / 2).rounded(), y: frame.minY + 8)
+        if pill.frame.origin != origin { pill.setFrameOrigin(origin) }
     }
 
     private func rebuildOverlays() {
@@ -91,9 +137,10 @@ enum FocusWindowPlanner {
 
     private func refreshOrdering() {
         guard isActive else { return }
+        let primaryScreenHeight = NSScreen.screens.first?.frame.height ?? 0
         guard let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier,
               let target = FocusWindowPlanner.frontWindow(in: onScreenWindows(), ownerPID: frontPID,
-                                                          primaryScreenHeight: NSScreen.screens.first?.frame.height ?? 0) else {
+                                                          primaryScreenHeight: primaryScreenHeight) else {
             for window in overlays { window.orderOut(nil) }
             return
         }
@@ -102,12 +149,14 @@ enum FocusWindowPlanner {
             window.level = NSWindow.Level(rawValue: max(target.layer, NSWindow.Level.normal.rawValue))
             window.order(.below, relativeTo: target.number)
         }
+        let bounds = FocusWindowPlanner.cocoaRect(target.bounds, primaryScreenHeight: primaryScreenHeight)
+        if let screen = NSScreen.screens.first(where: { $0.frame.contains(CGPoint(x: bounds.midX, y: bounds.midY)) }) { placePill(on: screen) }
     }
 
     private func onScreenWindows() -> [FocusWindowInfo] {
         let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
         guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return [] }
-        let own = Set(overlays.map(\.windowNumber))
+        let own = Set((overlays + [pill].compactMap { $0 }).map(\.windowNumber))
         return list.compactMap { info in
             guard let number = info[kCGWindowNumber as String] as? Int, !own.contains(number),
                   let pid = info[kCGWindowOwnerPID as String] as? Int32,
@@ -129,5 +178,32 @@ struct FocusOverlayView: View {
             .fill(.ultraThinMaterial)
             .overlay(Color.black.opacity(0.16))
             .accessibilityLabel("Focus dimming")
+    }
+}
+
+/// The way out of Focus, at the bottom of the screen in use.
+struct FocusPill: View {
+    let exit: () -> Void
+    @ObservedObject private var look = Look.shared
+    @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button(action: exit) {
+            Label("Exit Focus", systemImage: "xmark")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(hovering ? look.accent.readableText : .white.opacity(0.9))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(look.accent.opacity(hovering ? 0.92 : 0))
+                .modifier(MusicSurface(radius: 16))
+                .contentShape(Capsule(style: .circular))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .scaleEffect(hovering && !reduceMotion ? 1.04 : 1)
+        .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.6), value: hovering)
+        .environment(\.colorScheme, .dark)
+        .padding(8)
     }
 }

@@ -60,6 +60,10 @@ import CoreGraphics
     }
     private var pull: CGFloat = 0
     private var hoveredSince: TimeInterval = 0
+    /// A pull starts inside the ring, so a pull that opened a submenu cannot run on into one of its slices.
+    private var pullIsArmed = false
+    /// A pull leaves the pointer outside the submenu it opened, which is not a wish to leave it.
+    private var pulledOpen = false
     private var chosenID: String?
     private var starterOpenedByGesture = false
     private var machine = RingGestureMachine()
@@ -386,6 +390,8 @@ import CoreGraphics
         closing = false
         pressedInRing = false
         aim = RingAim(point: NSEvent.mouseLocation)
+        pullIsArmed = false
+        pulledOpen = false
 
         let plan = RingLayoutEngine.plan(
             kind: kind,
@@ -474,7 +480,9 @@ import CoreGraphics
 
     private func updatePointer(_ point: CGPoint) {
         guard mode != .none, !closing else { return }
+        if hypot(point.x - RingOverlayView.centre.x, point.y - RingOverlayView.centre.y) < RingPull.start { pullIsArmed = true }
         let target = hoverTarget(at: point)
+        if target != .outside { pulledOpen = false }
         // A drag held still reports the same place many times a second, which must not restart the hover delay.
         guard target != hoverTarget else { return updatePull(point) }
         hoverTask?.cancel()
@@ -490,7 +498,7 @@ import CoreGraphics
         case let .page(control):
             afterHover(milliseconds: 600) { $0.changePage(control == .next ? 1 : -1) }
         case .outside:
-            if levels.count > 1, mode == .drag { afterHover(milliseconds: 280) { $0.popLevel() } }
+            if levels.count > 1, mode == .drag, !pulledOpen { afterHover(milliseconds: 280) { $0.popLevel() } }
         case .back:
             // While dragging or holding the keys there is no click to go back with.
             afterHover(milliseconds: 600) { $0.popLevel() }
@@ -501,20 +509,24 @@ import CoreGraphics
     }
 
     private func updatePull(_ point: CGPoint) {
-        guard case let .slice(id) = hoverTarget, id == highlightedID, let item = item(id: id), canBePulled(item),
+        guard case let .slice(id) = hoverTarget, id == highlightedID, let item = item(id: id), canBePulled(item), pullIsArmed,
               !aim.isTooSoon(now: ProcessInfo.processInfo.systemUptime) else { return }
         let new = RingSettings.shared.pull.progress(at: point, centre: RingOverlayView.centre)
         guard new != pull else { return }
         pull = new
-        // A drag still has to be dropped, and a pressed button to be released.
-        if pull == 1, mode == .starter, !pressedInRing {
+        // A drag still has to be dropped to choose, and a pressed button to be released.
+        if pull == 1, mode == .starter || hasChildren(item), !pressedInRing {
+            let depth = levels.count
             activateHighlighted()
+            pulledOpen = levels.count > depth
         } else {
             updatePanel(presented: true)
         }
     }
 
-    private func canBePulled(_ item: RingItem) -> Bool { item.run != nil && !hasChildren(item) }
+    private func canBePulled(_ item: RingItem) -> Bool {
+        hasChildren(item) ? RingSettings.shared.pullOpensSubmenus : item.run != nil
+    }
 
     private func hoverTarget(at point: CGPoint) -> HoverTarget {
         if let control = pageControl(at: point) { return .page(control) }
@@ -544,6 +556,8 @@ import CoreGraphics
         hoverTarget = nil
         highlightedID = nil
         aim = RingAim(point: NSEvent.mouseLocation, changedAt: ProcessInfo.processInfo.systemUptime)
+        pullIsArmed = false
+        pulledOpen = false
         updatePanel(presented: true)
     }
 
@@ -615,7 +629,7 @@ import CoreGraphics
         let near = hit(outerRadius: RingOverlayView.hitOuterRadius)
         // A slice being pulled out reaches further than the others.
         let settings = RingSettings.shared
-        guard near == .outside, settings.pull != .off, case let .slice(id) = hoverTarget, id == highlightedID,
+        guard near == .outside, settings.pull != .off, pullIsArmed, case let .slice(id) = hoverTarget, id == highlightedID,
               ProcessInfo.processInfo.systemUptime - hoveredSince >= RingPull.dwell,
               case let .slice(index) = hit(outerRadius: settings.pull.reach),
               items[index].id == id, canBePulled(items[index]) else { return near }
@@ -687,6 +701,8 @@ import CoreGraphics
         let justWentBack = hoverTarget == .centre && aim.isTooSoon(now: ProcessInfo.processInfo.systemUptime)
         if pointsAtBack || justWentBack {
             popLevel()
+            panel?.takeKeyboard()
+        } else if pulledOpen {
             panel?.takeKeyboard()
         } else if highlightedID != nil, aimsAtSlice || aim.changedAt > 0 {
             if aimsAtSlice { activateHighlighted() }

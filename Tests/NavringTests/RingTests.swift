@@ -446,6 +446,48 @@ import Testing
         #expect(controller.isOpen)
     }
 
+    /// A submenu of two on the first slice, opened by pulling it out.
+    private func pullOpen(_ mode: RingController.Mode) async throws -> (RingController, RingContainerView) {
+        let controller = RingController()
+        controller.showPanel = { _, _, _ in }
+        controller.catalogue = {
+            let children = ["one", "two"].map { id in
+                RingItem(id: id, title: id, symbol: "circle", rings: [.starter], run: { _ in Issue.record("A slice of the submenu ran") })
+            }
+            return [RingItem(id: "system.clipboard", title: "Parent", symbol: "circle", rings: [.starter], children: children)]
+        }
+        controller.openRing(kind: .starter, urls: [], at: .zero, mode: mode)
+        let ring = try #require(controller.panel?.container)
+        ring.onMove(up(140))
+        try await Task.sleep(for: .milliseconds(200))
+        ring.onMove(up(commit))
+        return (controller, ring)
+    }
+
+    @Test(arguments: [RingController.Mode.starter, .drag])
+    func pullingOpensASubmenuAndGoesNoFurther(_ mode: RingController.Mode) async throws {
+        let (controller, ring) = try await pullOpen(mode)
+        defer { controller.closeRing(animated: false) }
+        #expect(controller.depth == 2)
+        // Still outside: neither chosen nor left, however long it takes.
+        ring.onMove(up(commit + 5))
+        try await Task.sleep(for: .milliseconds(500))
+        ring.onMove(up(200))
+        try await Task.sleep(for: .milliseconds(200))
+        ring.onMove(up(commit + 5))
+        #expect(controller.isOpen)
+        #expect(controller.depth == 2)
+    }
+
+    @Test func pullingOpensNoSubmenuWhenTurnedOff() async throws {
+        let before = RingSettings.shared.pullOpensSubmenus
+        RingSettings.shared.pullOpensSubmenus = false
+        defer { RingSettings.shared.pullOpensSubmenus = before }
+        let (controller, _) = try await pullOpen(.starter)
+        defer { controller.closeRing(animated: false) }
+        #expect(controller.depth == 1)
+    }
+
     @Test func offNeverPulls() {
         #expect(RingPull.off.progress(at: up(400), centre: middle) == 0)
         #expect(RingPull.short.progress(at: up(100), centre: middle) == 0)

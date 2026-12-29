@@ -58,6 +58,9 @@ struct CustomSlice: Codable, Equatable, Identifiable {
     @Published var pull: RingPull {
         didSet { defaults.set(pull.rawValue, forKey: "ring.pull") }
     }
+    @Published var pullOpensSubmenus: Bool {
+        didSet { defaults.set(pullOpensSubmenus, forKey: "ring.pullOpensSubmenus") }
+    }
     @Published var pausedUntil: Date? {
         didSet { defaults.set(pausedUntil, forKey: "ring.pausedUntil") }
     }
@@ -76,6 +79,7 @@ struct CustomSlice: Codable, Equatable, Identifiable {
         offerFinderSelection = defaults.bool(forKey: "ring.offerFinderSelection")
         showsLabels = defaults.object(forKey: "ring.showsLabels") == nil ? true : defaults.bool(forKey: "ring.showsLabels")
         pull = defaults.string(forKey: "ring.pull").flatMap(RingPull.init) ?? .short
+        pullOpensSubmenus = defaults.object(forKey: "ring.pullOpensSubmenus") == nil ? true : defaults.bool(forKey: "ring.pullOpensSubmenus")
         pausedUntil = defaults.object(forKey: "ring.pausedUntil") as? Date
         customSlices = Self.load([CustomSlice].self, defaults: defaults, key: "ring.customSlices") ?? []
         userLayouts = Self.load([String: [String]].self, defaults: defaults, key: "ring.userLayouts") ?? [:]

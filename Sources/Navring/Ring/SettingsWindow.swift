@@ -245,8 +245,10 @@ struct LookSettingsView: View {
                     ForEach(RingPull.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
                 }
                 .pickerStyle(.segmented)
+                Toggle("Pull to open submenus", isOn: $settings.pullOpensSubmenus)
+                    .disabled(settings.pull == .off)
             } footer: {
-                Text("Pull the pointer outward from a slice to stretch it until it is chosen. While dragging files, drop to choose. Click the preview to see a slice being chosen.")
+                Text("Pull the pointer outward from a slice to stretch it until it is chosen, or until its submenu opens. While dragging files, drop to choose. Click the preview to see a slice being chosen.")
             }
         }
         .formStyle(.grouped)
