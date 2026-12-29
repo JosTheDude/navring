@@ -24,6 +24,9 @@ enum TimelineKind {
     @Published var poster: NSImage?
     @Published var displaySize: CGSize
     @Published var isPlaying = false
+    /// Nothing can be exported before the file was read: until then the numbers here are placeholders.
+    @Published private(set) var isReady: Bool
+    @Published private(set) var problem: String?
 
     let url: URL?
     let kind: TimelineKind
@@ -34,6 +37,7 @@ enum TimelineKind {
     init(url: URL?, kind: TimelineKind, duration: Double = 8, thumbnails: [NSImage] = [], waveform: [CGFloat] = [], displaySize: CGSize = CGSize(width: 640, height: 360)) {
         self.url = url
         self.kind = kind
+        isReady = url == nil
         self.duration = duration
         let initialStart = min(0.8, duration * 0.15)
         self.start = initialStart
@@ -71,13 +75,17 @@ enum TimelineKind {
         Task { [weak self] in
             guard let self else { return }
             do {
-                let probe = try await MediaProbe.load(url)
+                let probe = try await MediaProbe.firstReadable(of: [url])
+                if kind == .filmstrip, !probe.hasVideo { throw MediaError.noVideoTrack }
+                if kind == .waveform, !probe.hasAudio { throw MediaError.noAudioTrack }
                 duration = max(0.1, probe.duration)
                 start = 0
                 end = min(duration, longest)
                 cuts = []
                 playhead = 0
                 displaySize = probe.displaySize
+                problem = nil
+                isReady = true
                 preparePlayer()
                 if kind == .filmstrip {
                     let picture = await Task.detached(priority: .userInitiated) { TimelineSendableBox(Self.makePoster(url: url, duration: probe.duration)) }.value
@@ -93,8 +101,7 @@ enum TimelineKind {
                     waveform = boxed.value
                 }
             } catch {
-                duration = 1
-                end = 1
+                problem = "This file could not be read. \(error.localizedDescription)"
             }
         }
     }
@@ -136,11 +143,17 @@ enum TimelineKind {
     }
 
     func clampRange() {
-        start = min(max(0, start), duration)
-        end = min(max(0, end), duration)
+        start = start.isFinite ? min(max(0, start), duration) : 0
+        end = end.isFinite ? min(max(0, end), duration) : duration
         if end < start + 0.1 { end = min(duration, start + 0.1) }
         if end <= start { start = max(0, end - 0.1) }
-        cuts = cuts.map { min(max(0.05, $0), max(0.05, duration - 0.05)) }.sorted()
+        cuts = MediaOperations.splitCuts(duration: duration, cuts: cuts)
+    }
+
+    /// The selection as it can be exported, whatever was typed into the fields.
+    func exportRange() -> ClosedRange<Double> {
+        clampRange()
+        return start...max(start, end)
     }
 
     func nudgeStart(_ delta: Double) {
@@ -154,10 +167,22 @@ enum TimelineKind {
     }
 
     func addCut() {
-        let cut = min(max(0.05, playhead), max(0.05, duration - 0.05))
-        guard !cuts.contains(where: { abs($0 - cut) < 0.05 }) else { return }
+        let minimum = MediaOperations.minimumPieceLength
+        let cut = min(max(minimum, playhead), max(minimum, duration - minimum))
+        guard cut >= minimum, cut <= duration - minimum else { return }
+        guard !cuts.contains(where: { abs($0 - cut) < minimum - MediaOperations.pieceTolerance }) else { return }
         cuts.append(cut)
         cuts.sort()
+    }
+
+    func moveCut(at index: Int, to seconds: Double) {
+        guard seconds.isFinite, cuts.indices.contains(index) else { return }
+        let minimum = MediaOperations.minimumPieceLength
+        let lower = index > 0 ? cuts[index - 1] + minimum : minimum
+        let upper = index + 1 < cuts.count ? cuts[index + 1] - minimum : duration - minimum
+        guard lower <= upper else { return }
+        cuts[index] = min(max(lower, seconds), upper)
+        playhead = cuts[index]
     }
 
     func removeNearestCut() {
@@ -242,6 +267,9 @@ struct MediaTimelineView: View {
 
     var body: some View {
         VStack(spacing: 8) {
+            if let problem = model.problem {
+                Label(problem, systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(.orange)
+            }
             if model.kind == .filmstrip { preview }
             GeometryReader { geometry in
                 let width = max(1, geometry.size.width)
@@ -291,31 +319,21 @@ struct MediaTimelineView: View {
                     exactTimeField("Start", value: $model.start)
                     exactTimeField("End", value: $model.end)
                     Spacer()
-                    Text("Drag handles, Option-arrow nudges 0.1 s")
+                    Text("Drag handles, or focus one and use arrow keys. Shift moves faster.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                .background(nudgeButtons)
             }
         }
         .onAppear { model.clampRange() }
         .onDisappear { model.pausePlayback() }
     }
 
-    private var nudgeButtons: some View {
-        Group {
-            Button("Nudge start earlier") { model.nudgeStart(-0.1) }.keyboardShortcut(.leftArrow, modifiers: .option)
-            Button("Nudge start later") { model.nudgeStart(0.1) }.keyboardShortcut(.rightArrow, modifiers: .option)
-            Button("Nudge end earlier") { model.nudgeEnd(-0.1) }.keyboardShortcut(.leftArrow, modifiers: [.option, .shift])
-            Button("Nudge end later") { model.nudgeEnd(0.1) }.keyboardShortcut(.rightArrow, modifiers: [.option, .shift])
-        }
-        .frame(width: 0, height: 0)
-        .opacity(0)
-        .accessibilityHidden(true)
-    }
-
     private func exactTimeField(_ label: String, value: Binding<Double>) -> some View {
-        LabeledContent(label) {
+        let value = Binding<Double>(get: { value.wrappedValue }, set: { typed in
+            if typed.isFinite { value.wrappedValue = min(max(0, typed), model.duration) }
+        })
+        return LabeledContent(label) {
             TextField(label, value: value, format: .number.precision(.fractionLength(3)), prompt: Text("seconds"))
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 92)
@@ -417,9 +435,17 @@ struct MediaTimelineView: View {
             }.onEnded { _ in
                 handleDragStart = nil
             })
+            .focusable()
+            .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
+                let step = press.modifiers.contains(.shift) ? 0.5 : 0.1
+                let delta = press.key == .leftArrow ? -step : step
+                if isStart { model.nudgeStart(delta) } else { model.nudgeEnd(delta) }
+                return .handled
+            }
             .accessibilityElement()
             .accessibilityLabel(isStart ? "Start handle" : "End handle")
-            .accessibilityValue(MediaFormatters.time(seconds))
+            .accessibilityValue("\(MediaFormatters.preciseTime(seconds)) seconds")
+            .accessibilityHint("Use Left and Right Arrow to move. Hold Shift for bigger steps.")
             .accessibilityAdjustableAction { direction in
                 let delta = direction == .increment ? 0.1 : -0.1
                 if isStart { model.nudgeStart(delta) } else { model.nudgeEnd(delta) }
@@ -437,15 +463,26 @@ struct MediaTimelineView: View {
                 let initial = cutDragStart ?? model.cuts[index]
                 cutDragStart = initial
                 let initialX = x(for: initial, width: width)
-                let seconds = min(max(0.05, Double((initialX + value.translation.width) / width) * model.duration), max(0.05, model.duration - 0.05))
-                model.cuts[index] = seconds
-                model.playhead = seconds
+                let seconds = Double((initialX + value.translation.width) / width) * model.duration
+                model.moveCut(at: index, to: seconds)
             }.onEnded { _ in
                 model.cuts.sort()
                 cutDragStart = nil
             })
+            .focusable()
+            .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
+                let step = press.modifiers.contains(.shift) ? 0.5 : 0.1
+                let delta = press.key == .leftArrow ? -step : step
+                model.moveCut(at: index, to: model.cuts[index] + delta)
+                return .handled
+            }
             .accessibilityElement()
             .accessibilityLabel("Cut \(index + 1)")
-            .accessibilityValue(MediaFormatters.time(model.cuts[index]))
+            .accessibilityValue("\(MediaFormatters.preciseTime(model.cuts[index])) seconds")
+            .accessibilityHint("Use Left and Right Arrow to move. Hold Shift for bigger steps.")
+            .accessibilityAdjustableAction { direction in
+                let delta = direction == .increment ? 0.1 : -0.1
+                model.moveCut(at: index, to: model.cuts[index] + delta)
+            }
     }
 }

@@ -63,6 +63,10 @@ enum StillImageFormat: String, CaseIterable, Identifiable {
 }
 
 enum MediaOperations {
+    static let minimumPieceLength = 0.05
+    /// Adding 0.05 to a cut and subtracting it again does not give exactly 0.05 back.
+    static let pieceTolerance = 0.000_001
+
     static func siblingResult<T>(of source: URL, suffix: String, ext: String, _ body: (URL) async throws -> T) async throws -> (url: URL, value: T) {
         let destination = Output.sibling(of: source, suffix: suffix, ext: ext)
         var value: T?
@@ -135,7 +139,7 @@ enum MediaOperations {
         case .smallest:
             bitrate = Int(pixelsPerSecond * 0.032 * codecFactor)
         case .fit:
-            let totalBitsPerSecond = Int(Double(options.targetBytes) * 8 / max(0.1, probe.duration) * 0.92)
+            let totalBitsPerSecond = Int(min(1e9, Double(options.targetBytes) * 8 / max(0.1, probe.duration) * 0.92))
             bitrate = totalBitsPerSecond - audioBitrate
         }
         // Spending more bits than the source has only makes a bigger file.
@@ -221,10 +225,24 @@ enum MediaOperations {
     }
 
     static func splitRanges(duration: Double, cuts: [Double]) -> [ClosedRange<Double>] {
-        let points = [0] + cuts.filter { $0 > 0.05 && $0 < duration - 0.05 }.sorted() + [duration]
-        return zip(points, points.dropFirst()).compactMap { start, end in
-            end > start + 0.05 ? start...end : nil
+        let points = [0] + splitCuts(duration: duration, cuts: cuts) + [duration]
+        return zip(points, points.dropFirst()).map { start, end in start...end }
+    }
+
+    /// Collapse cuts too close for one whole piece before ranges are made, so no time between them can fall out.
+    static func splitCuts(duration: Double, cuts: [Double]) -> [Double] {
+        let shortest = minimumPieceLength - pieceTolerance
+        guard duration >= shortest * 2 else { return [] }
+        let usable = cuts.filter { $0.isFinite && $0 >= shortest && $0 <= duration - shortest }.sorted()
+        var merged: [Double] = []
+        for cut in usable {
+            if let last = merged.last, cut - last < shortest {
+                merged[merged.count - 1] = (last + cut) / 2
+            } else {
+                merged.append(cut)
+            }
         }
+        return merged
     }
 
     static func splitVideo(_ source: URL, cuts: [Double], progress: @escaping @Sendable (Double) -> Void) async throws -> [URL] {
@@ -246,6 +264,7 @@ enum MediaOperations {
                 })
                 urls.append(url)
             }
+            try checkedCancellation()
             try FileManager.default.moveItem(at: tempFolder, to: folderDestination)
             progress(1)
             return urls.map { folderDestination.appendingPathComponent($0.lastPathComponent) }
@@ -330,6 +349,7 @@ enum MediaOperations {
         let tempFolder = FileManager.default.temporaryDirectory.appendingPathComponent("navring-frames-\(UUID().uuidString)")
         do {
             let urls = try await StillFrames.extract(input: source, folder: tempFolder, count: count, format: format, progress: progress)
+            try checkedCancellation()
             try FileManager.default.moveItem(at: tempFolder, to: folderDestination)
             return urls.map { folderDestination.appendingPathComponent($0.lastPathComponent) }
         } catch {
@@ -451,6 +471,7 @@ enum MediaOperations {
                 })
                 urls.append(url)
             }
+            try checkedCancellation()
             try FileManager.default.moveItem(at: tempFolder, to: folderDestination)
             progress(1)
             return urls.map { folderDestination.appendingPathComponent($0.lastPathComponent) }

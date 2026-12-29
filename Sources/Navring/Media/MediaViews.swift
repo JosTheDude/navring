@@ -102,7 +102,7 @@ struct MediaTrimSplitView: View {
             Button(mode == .trim ? "Save trimmed copy" : "Save parts") { run() }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
-                .disabled(mode == .split && model.cuts.isEmpty)
+                .disabled(!model.isReady || mode == .split && model.cuts.isEmpty)
         }
         .task { model.load() }
         .onExitCommand { close() }
@@ -110,8 +110,7 @@ struct MediaTrimSplitView: View {
 
     private func run() {
         model.pausePlayback()
-        model.clampRange()
-        let range = model.start...model.end
+        let range = model.exportRange()
         let cuts = model.cuts
         if isAudio {
             if mode == .trim {
@@ -191,14 +190,14 @@ struct MediaGIFView: View {
                     Toggle("Loop forever", isOn: $loopsForever)
                         .toggleStyle(.checkbox)
                 }
-                Text("The GIF keeps the video's orientation and uses exact frame delays.")
+                Text("The GIF keeps the video's orientation and length.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
         } actions: {
             Button("Cancel", role: .cancel) { close() }.keyboardShortcut(.cancelAction)
             Button("Save GIF") {
-                let options = GIFOptions(range: model.start...model.end, maxDimension: Int(maxDimension), framesPerSecond: Int(framesPerSecond), loopsForever: loopsForever)
+                let options = GIFOptions(range: model.exportRange(), maxDimension: Int(maxDimension), framesPerSecond: Int(framesPerSecond), loopsForever: loopsForever)
                 Jobs.run("Making GIF") { progress in
                     let output = try await MediaOperations.convertVideo(source, format: .gif, gifOptions: options, progress: progress)
                     return JobResult(message: "Saved GIF", urls: [output])
@@ -207,6 +206,7 @@ struct MediaGIFView: View {
             }
             .buttonStyle(.borderedProminent)
             .keyboardShortcut(.defaultAction)
+            .disabled(!model.isReady)
         }
         .task { model.load(longest: 10) }
         .onExitCommand { close() }
@@ -218,6 +218,7 @@ struct MediaSpeedView: View {
     let isAudio: Bool
     @State private var speed = 1.5
     @State private var duration = 0.0
+    @State private var problem: String?
     @Environment(\.closeTool) private var close
 
     init(sources: [URL], isAudio: Bool, demoDuration: Double? = nil) {
@@ -234,9 +235,9 @@ struct MediaSpeedView: View {
                     Text("\(speed, format: .number.precision(.fractionLength(2)))×")
                         .font(.system(size: 44, weight: .semibold, design: .rounded))
                         .monospacedDigit()
-                    Text(duration > 0 ? "New duration \(MediaFormatters.time(duration / speed))" : "Pitch is kept in the sound")
+                    Text(problem ?? (duration > 0 ? "New duration \(MediaFormatters.time(duration / speed))" : "Pitch is kept in the sound"))
                         .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(problem == nil ? Color.secondary : .orange)
                 }
                 Spacer()
             }
@@ -265,9 +266,12 @@ struct MediaSpeedView: View {
             }
             .buttonStyle(.borderedProminent)
             .keyboardShortcut(.defaultAction)
+            .disabled(problem != nil)
         }
         .task {
-            if let first = sources.first, let probe = try? await MediaProbe.load(first) { duration = probe.duration }
+            guard duration == 0 else { return }
+            do { duration = try await MediaProbe.firstReadable(of: sources).duration }
+            catch { problem = "This cannot be read. \(error.localizedDescription)" }
         }
         .onExitCommand { close() }
     }
@@ -286,6 +290,7 @@ struct MediaCompressView: View {
     @State private var resolution = 0.0
     @State private var useHEVC = false
     @State private var probe: MediaProbe?
+    @State private var problem: String?
     private let demoProbe: MediaProbe?
     @Environment(\.closeTool) private var close
 
@@ -294,6 +299,12 @@ struct MediaCompressView: View {
         self.isAudio = isAudio
         self.demoProbe = demoProbe
         _probe = State(initialValue: demoProbe)
+    }
+
+    static func targetBytes(forMB megabytes: Double) -> Int? {
+        guard megabytes.isFinite, megabytes > 0 else { return nil }
+        guard let bytes = Int(exactly: (megabytes * 1_000_000).rounded(.down)), bytes >= 1 else { return nil }
+        return bytes
     }
 
     var body: some View {
@@ -385,19 +396,31 @@ struct MediaCompressView: View {
         sources.count == 1 ? sources[0].lastPathComponent : "\(sources.count) files"
     }
 
+    private var targetBytes: Int? {
+        Self.targetBytes(forMB: targetMB)
+    }
+
+    private var targetProblem: String {
+        guard isAudio ? audioPreset == .fit : videoPreset == .fit else { return "" }
+        guard targetBytes == nil else { return "" }
+        if !targetMB.isFinite || targetMB <= 0 { return "Enter a target size above zero." }
+        if targetMB * 1_000_000 < 1 { return "Enter a target size of at least 1 byte." }
+        return "Enter a smaller target size."
+    }
+
     private var videoOptions: VideoCompressOptions {
         VideoCompressOptions(preset: videoPreset,
-                             targetBytes: max(1, Int(targetMB * 1_000_000)),
+                             targetBytes: targetBytes ?? 1,
                              maxLongSide: resolution == 0 ? nil : resolution,
                              useHEVC: useHEVC)
     }
 
     private var audioOptions: AudioCompressOptions {
-        AudioCompressOptions(preset: audioPreset, targetBytes: max(1, Int(targetMB * 1_000_000)))
+        AudioCompressOptions(preset: audioPreset, targetBytes: targetBytes ?? 1)
     }
 
     private var estimateLine: String {
-        guard let probe else { return "Reading media…" }
+        guard let probe else { return problem ?? "Reading media…" }
         if isAudio {
             let bitrate = MediaOperations.audioCompressBitrate(for: probe, options: audioOptions)
             let bytes = Int(Double(bitrate) * probe.duration / 8 * 1.08)
@@ -408,6 +431,7 @@ struct MediaCompressView: View {
     }
 
     private var warningLine: String {
+        if !targetProblem.isEmpty { return targetProblem }
         guard let probe, !isAudio else {
             if isAudio, let probe, audioPreset == .fit {
                 let bitrate = MediaOperations.audioCompressBitrate(for: probe, options: audioOptions)
@@ -425,8 +449,9 @@ struct MediaCompressView: View {
     }
 
     private func loadProbe() async {
-        guard demoProbe == nil, let first = sources.first else { return }
-        probe = try? await MediaProbe.load(first)
+        guard demoProbe == nil else { return }
+        do { probe = try await MediaProbe.firstReadable(of: sources) }
+        catch { problem = "This cannot be read. \(error.localizedDescription)" }
         if let probe { targetMB = max(0.1, Double(probe.byteCount) / 2_000_000) }
     }
 
@@ -549,9 +574,9 @@ struct MediaCropView: View {
                     pixelField("Width", keyPath: \.width)
                     pixelField("Height", keyPath: \.height)
                     Spacer()
-                    Text("Pixels in the displayed video")
+                    Text(model.problem ?? "Pixels in the displayed video")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(model.problem == nil ? Color.secondary : .orange)
                 }
             }
         } actions: {
@@ -559,6 +584,7 @@ struct MediaCropView: View {
             Button("Save cropped copy") { run() }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
+                .disabled(!model.isReady)
         }
         .task { model.load() }
         .onExitCommand { close() }
@@ -602,6 +628,9 @@ struct MediaCropView: View {
                           y: frame.minY + crop.minY * frame.height,
                           width: crop.width * frame.width,
                           height: crop.height * frame.height)
+        let media = model.displaySize.width > 0 ? model.displaySize : CGSize(width: 640, height: 360)
+        let stepX = 1 / max(1, media.width)
+        let stepY = 1 / max(1, media.height)
         return ZStack(alignment: .topLeading) {
             MediaCutoutShape(rect: rect)
                 .fill(Color.black.opacity(0.28), style: FillStyle(eoFill: true))
@@ -620,9 +649,25 @@ struct MediaCropView: View {
                     next.origin.y = min(max(0, start.minY + dy), 1 - start.height)
                     crop = next
                 }.onEnded { _ in dragStart = nil })
+                .focusable()
+                .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow]) { press in
+                    let amount: CGFloat = press.modifiers.contains(.shift) ? 10 : 1
+                    switch press.key {
+                    case .leftArrow: moveCrop(dx: -stepX * amount, dy: 0)
+                    case .rightArrow: moveCrop(dx: stepX * amount, dy: 0)
+                    case .upArrow: moveCrop(dx: 0, dy: -stepY * amount)
+                    case .downArrow: moveCrop(dx: 0, dy: stepY * amount)
+                    default: return .ignored
+                    }
+                    return .handled
+                }
                 .accessibilityElement()
                 .accessibilityLabel("Crop area")
-                .accessibilityHint("Drag to move the crop")
+                .accessibilityValue(cropPositionValue(media: media))
+                .accessibilityHint("Use arrow keys to move the crop. Hold Shift for bigger steps.")
+                .accessibilityAdjustableAction { direction in
+                    moveCrop(dx: direction == .increment ? stepX : -stepX, dy: 0)
+                }
             Circle()
                 .fill(Color.accentColor)
                 .overlay(Circle().stroke(.white, lineWidth: 1.5))
@@ -637,8 +682,53 @@ struct MediaCropView: View {
                     crop = next
                     applyRatio()
                 }.onEnded { _ in dragStart = nil })
+                .focusable()
+                .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow]) { press in
+                    let amount: CGFloat = press.modifiers.contains(.shift) ? 10 : 1
+                    switch press.key {
+                    case .leftArrow: resizeCrop(widthDelta: -stepX * amount, heightDelta: 0)
+                    case .rightArrow: resizeCrop(widthDelta: stepX * amount, heightDelta: 0)
+                    case .upArrow: resizeCrop(widthDelta: 0, heightDelta: -stepY * amount)
+                    case .downArrow: resizeCrop(widthDelta: 0, heightDelta: stepY * amount)
+                    default: return .ignored
+                    }
+                    return .handled
+                }
+                .accessibilityElement()
                 .accessibilityLabel("Resize crop")
+                .accessibilityValue(cropSizeValue(media: media))
+                .accessibilityHint("Use arrow keys to resize the crop. Hold Shift for bigger steps.")
+                .accessibilityAdjustableAction { direction in
+                    let sign: CGFloat = direction == .increment ? 1 : -1
+                    resizeCrop(widthDelta: stepX * sign, heightDelta: stepY * sign)
+                }
         }
+    }
+
+    private func cropPositionValue(media: CGSize) -> String {
+        "X \(Int((crop.minX * media.width).rounded())), Y \(Int((crop.minY * media.height).rounded())) pixels"
+    }
+
+    private func cropSizeValue(media: CGSize) -> String {
+        "\(Int((crop.width * media.width).rounded())) by \(Int((crop.height * media.height).rounded())) pixels"
+    }
+
+    private func moveCrop(dx: CGFloat, dy: CGFloat) {
+        crop.origin.x = min(max(0, crop.minX + dx), 1 - crop.width)
+        crop.origin.y = min(max(0, crop.minY + dy), 1 - crop.height)
+    }
+
+    private func resizeCrop(widthDelta: CGFloat, heightDelta: CGFloat) {
+        var widthDelta = widthDelta, heightDelta = heightDelta
+        if let value = ratio.value {
+            // Both sides have to change, or `applyRatio` would undo the growth of one
+            let media = model.displaySize.width > 0 ? model.displaySize : CGSize(width: 640, height: 360)
+            if widthDelta != 0 { heightDelta = widthDelta * media.width / value / media.height }
+            else { widthDelta = heightDelta * media.height * value / media.width }
+        }
+        crop.size.width = min(max(0.08, crop.width + widthDelta), 1 - crop.minX)
+        crop.size.height = min(max(0.08, crop.height + heightDelta), 1 - crop.minY)
+        applyRatio()
     }
 
     private func pixelField(_ label: String, keyPath: KeyPath<CGRect, CGFloat>) -> some View {
@@ -648,6 +738,7 @@ struct MediaCropView: View {
         let binding = Binding<Double>(
             get: { Double(crop[keyPath: keyPath] * scale).rounded() },
             set: { value in
+                guard value.isFinite else { return }
                 let normalized = CGFloat(max(0, value) / scale)
                 switch label {
                 case "X": crop.origin.x = min(normalized, 1 - crop.width)

@@ -56,7 +56,7 @@ enum MediaFormatters {
 
     static func time(_ seconds: Double) -> String {
         guard seconds.isFinite else { return "0:00" }
-        let total = max(0, Int(seconds.rounded()))
+        let total = Int(min(max(0, seconds), 359_999).rounded()) // up to 99:59:59, and never past what an Int holds
         let hours = total / 3600
         let minutes = total / 60 % 60
         let secs = total % 60
@@ -113,6 +113,19 @@ struct MediaProbe {
             }
         }
         return probe
+    }
+
+    /// The first of several files that can be used, so one bad file does not hide the facts about the others.
+    static func firstReadable(of urls: [URL]) async throws -> MediaProbe {
+        var failure: Error = MediaError.nothingToDo
+        for url in urls {
+            do {
+                let probe = try await load(url)
+                guard probe.duration > 0, probe.hasVideo || probe.hasAudio else { throw MediaError.unsupported("It has no picture or sound.") }
+                return probe
+            } catch { failure = error }
+        }
+        throw failure
     }
 
     static func displaySize(naturalSize: CGSize, transform: CGAffineTransform) -> CGSize {

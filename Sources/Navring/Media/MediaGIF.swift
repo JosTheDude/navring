@@ -43,7 +43,10 @@ enum GIFMaker {
         reader.add(readerOutput)
 
         try? FileManager.default.removeItem(at: output)
-        let frameCount = max(1, Int((range.upperBound - range.lowerBound) * Double(fps)))
+        // ImageIO refuses to finish a file that gets more frames than announced, but accepts fewer
+        let length = range.upperBound - range.lowerBound
+        let times = frameTimes(duration: length, framesPerSecond: fps)
+        let frameCount = times.count
         guard let destination = CGImageDestinationCreateWithURL(output as CFURL, UTType.gif.identifier as CFString, frameCount, nil) else {
             throw MediaError.unsupported("Could not create the GIF file.")
         }
@@ -52,19 +55,26 @@ enum GIFMaker {
                 kCGImagePropertyGIFDictionary as String: [kCGImagePropertyGIFLoopCount as String: 0],
             ] as CFDictionary)
         }
-        let frameProperties = [
-            kCGImagePropertyGIFDictionary as String: [
-                kCGImagePropertyGIFDelayTime as String: 1 / Double(fps),
-                kCGImagePropertyGIFUnclampedDelayTime as String: 1 / Double(fps),
-            ],
-        ] as CFDictionary
-
         guard reader.startReading() else { throw reader.error ?? MediaError.unsupported("Could not read the video for GIF conversion.") }
         let context = CIContext()
         var written = 0
         defer { reader.cancelReading() }
+        // A frame is written once it is known how long it stays: until the next one, or until the end
+        var waiting: CGImage?
+        func write(_ image: CGImage, until end: Double) {
+            let delay = max(0.02, end - times[written])
+            CGImageDestinationAddImage(destination, image, [
+                kCGImagePropertyGIFDictionary as String: [
+                    kCGImagePropertyGIFDelayTime as String: delay,
+                    kCGImagePropertyGIFUnclampedDelayTime as String: delay,
+                ],
+            ] as CFDictionary)
+            written += 1
+            progress(min(0.999, Double(written) / Double(frameCount)))
+        }
         do {
-            while let sample = readerOutput.copyNextSampleBuffer() {
+            // The reader rounds the range up to whole frames, so whatever comes after the last one is left out
+            while written + (waiting == nil ? 0 : 1) < frameCount, let sample = readerOutput.copyNextSampleBuffer() {
                 try checkedCancellation()
                 try autoreleasepool {
                     guard let pixelBuffer = CMSampleBufferGetImageBuffer(sample) else { return }
@@ -72,12 +82,12 @@ enum GIFMaker {
                     guard let cgImage = context.createCGImage(image, from: image.extent) else {
                         throw MediaError.unsupported("Could not render a GIF frame.")
                     }
-                    CGImageDestinationAddImage(destination, cgImage, frameProperties)
-                    written += 1
-                    progress(min(0.999, Double(written) / Double(frameCount)))
+                    if let waiting { write(waiting, until: times[written + 1]) }
+                    waiting = cgImage
                 }
             }
             if reader.status == .failed { throw reader.error ?? MediaError.unsupported("Could not decode the video for GIF conversion.") }
+            if let waiting { write(waiting, until: roundedTime(length)) }
             guard written > 0, CGImageDestinationFinalize(destination) else {
                 throw MediaError.unsupported("The GIF could not be written.")
             }
@@ -86,6 +96,15 @@ enum GIFMaker {
             try? FileManager.default.removeItem(at: output)
             throw error
         }
+    }
+
+    /// GIF stores whole hundredths per frame, so round positions on the timeline instead of rounding every frame the same way.
+    private static func roundedTime(_ seconds: Double) -> Double { (seconds * 100).rounded() / 100 }
+
+    /// When each frame starts. A last frame too short to be shown is left out, and the one before it stays until the end.
+    static func frameTimes(duration: Double, framesPerSecond: Int) -> [Double] {
+        let all = (0...Int(duration * Double(framesPerSecond))).map { roundedTime(Double($0) / Double(framesPerSecond)) }
+        return all.enumerated().filter { $0.offset == 0 || roundedTime(duration) - $0.element > 0.015 }.map(\.element)
     }
 }
 

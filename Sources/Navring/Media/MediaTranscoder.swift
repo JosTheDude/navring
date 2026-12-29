@@ -174,27 +174,25 @@ enum VideoTranscoder {
         writer.startSession(atSourceTime: .zero)
 
         do {
-            try await withThrowingTaskGroup(of: Void.self) { group in
-                group.addTask {
-                    try await writeVideo(asset: asset,
-                                         track: videoTrack,
-                                         writer: writer,
-                                         input: videoInput,
-                                         adaptor: adaptor,
-                                         size: targetSize,
-                                         composition: composition,
-                                         convertTo: isHDR ? color : nil,
-                                         duration: duration.seconds,
-                                         fillFrameRate: options.fillFrameRate,
-                                         progress: progress)
+            var producers: [() async throws -> Void] = [{
+                try await writeVideo(asset: asset,
+                                     track: videoTrack,
+                                     writer: writer,
+                                     input: videoInput,
+                                     adaptor: adaptor,
+                                     size: targetSize,
+                                     composition: composition,
+                                     convertTo: isHDR ? color : nil,
+                                     duration: duration.seconds,
+                                     fillFrameRate: options.fillFrameRate,
+                                     progress: progress)
+            }]
+            if let audio {
+                producers.append {
+                    try await writeAudio(asset: asset, track: audio.track, writer: writer, input: audio.input, format: audio.format, until: duration)
                 }
-                if let audio {
-                    group.addTask {
-                        try await writeAudio(asset: asset, track: audio.track, writer: writer, input: audio.input, format: audio.format, until: duration)
-                    }
-                }
-                try await group.waitForAll()
             }
+            try await runTogether(producers)
             writer.endSession(atSourceTime: duration)
             await writer.finishWriting()
             guard writer.status == .completed else { throw writer.error ?? MediaError.unsupported("Could not finish the video file.") }
@@ -202,6 +200,14 @@ enum VideoTranscoder {
         } catch {
             writer.cancelWriting()
             throw error
+        }
+    }
+
+    /// Stops the others as soon as one fails. `waitForAll` would leave them waiting on a writer that never gets the missing track.
+    static func runTogether(_ producers: [() async throws -> Void]) async throws {
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for producer in producers { group.addTask { try await producer() } }
+            for try await _ in group {}
         }
     }
 
@@ -259,8 +265,7 @@ enum VideoTranscoder {
             var time = CMSampleBufferGetPresentationTimeStamp(sample)
             if time.seconds >= duration { break }
             guard let pixelBuffer = CMSampleBufferGetImageBuffer(sample) else { continue }
-            // A picture that starts later than the sound must stay late. Only a stray fraction of a frame is snapped to the start.
-            if held == nil, time.seconds < 0.1 { time = .zero }
+            if held == nil { time = snappingFirstFrameNoise(from: time) }
             if let held, time <= held.time { continue }
             let frame = try scaled(pixelBuffer, to: size, adaptor: adaptor, context: context)
             try await fill(until: time.seconds)
@@ -271,6 +276,12 @@ enum VideoTranscoder {
         if reader.status == .failed { throw reader.error ?? MediaError.unsupported("Could not decode the video track.") }
         try await fill(until: duration)
         input.markAsFinished()
+    }
+
+    /// Only a timestamp within one tick of its own timebase is rounding noise. Real sound-and-picture offsets stay.
+    static func snappingFirstFrameNoise(from time: CMTime) -> CMTime {
+        guard time.timescale > 0, abs(time.seconds) <= 1 / Double(time.timescale) + 1e-9 else { return time }
+        return .zero
     }
 
     private static func scaled(_ source: CVPixelBuffer, to size: CGSize, adaptor: AVAssetWriterInputPixelBufferAdaptor, context: CIContext) throws -> CVPixelBuffer {

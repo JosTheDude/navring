@@ -10,6 +10,23 @@ private struct WriterBox<T>: @unchecked Sendable {
     let value: T
 }
 
+private final class ProgressFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var seen = false
+
+    func mark() {
+        lock.lock()
+        seen = true
+        lock.unlock()
+    }
+
+    func read() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return seen
+    }
+}
+
 @Suite(.serialized) struct MediaTests {
     @Test func probeReadsOrientationTracksAndDuration() async throws {
         let folder = try makeFolder()
@@ -399,6 +416,167 @@ private struct WriterBox<T>: @unchecked Sendable {
         #expect(!names.contains { $0.contains("compressed") })
     }
 
+    @Test func compressTargetSizeRejectsValuesThatCannotBeBytes() {
+        #expect(MediaCompressView.targetBytes(forMB: .infinity) == nil)
+        #expect(MediaCompressView.targetBytes(forMB: -.infinity) == nil)
+        #expect(MediaCompressView.targetBytes(forMB: .nan) == nil)
+        #expect(MediaCompressView.targetBytes(forMB: 1e20) == nil)
+        #expect(MediaCompressView.targetBytes(forMB: 0) == nil)
+        #expect(MediaCompressView.targetBytes(forMB: -1) == nil)
+        #expect(MediaCompressView.targetBytes(forMB: 0.0000005) == nil)
+        #expect(MediaCompressView.targetBytes(forMB: 1.5) == 1_500_000)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func failedProducerStopsSiblingAndWriter() async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let output = folder.appendingPathComponent("producer.mov")
+        let writer = try AVAssetWriter(outputURL: output, fileType: .mov)
+        let started = ContinuousClock.now
+        let input = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: 44_100,
+            AVNumberOfChannelsKey: 1,
+            AVEncoderBitRateKey: 64_000,
+        ])
+        input.expectsMediaDataInRealTime = false
+        writer.add(input)
+        #expect(writer.startWriting())
+        writer.startSession(atSourceTime: .zero)
+
+        do {
+            try await VideoTranscoder.runTogether([
+                {
+                    while true {
+                        try await input.waitUntilReady(writer)
+                        try await Task.sleep(nanoseconds: 1_000_000)
+                    }
+                },
+                {
+                    try await Task.sleep(nanoseconds: 30_000_000)
+                    throw MediaError.unsupported("The test producer failed.")
+                },
+            ])
+            Issue.record("The failed producer was not reported")
+        } catch {
+            #expect(error.localizedDescription == "The test producer failed.")
+        }
+        writer.cancelWriting()
+        #expect(ContinuousClock.now - started < .seconds(5))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func cancellingTranscodeMidwayLeavesNoOutput() async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("cancel-direct.mov")
+        try await MediaFixture.video(at: source, size: CGSize(width: 640, height: 360), duration: 2, sound: true, noise: true)
+        let output = folder.appendingPathComponent("partial.mp4")
+        let started = ContinuousClock.now
+        let flag = ProgressFlag()
+        let task = Task {
+            try await VideoTranscoder.transcode(asset: AVURLAsset(url: source),
+                                                to: output,
+                                                fileType: .mp4,
+                                                options: VideoTranscodeOptions(videoBitrate: 2_000_000),
+                                                progress: { _ in flag.mark() })
+        }
+        for _ in 0..<200 where !flag.read() {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        #expect(flag.read())
+        task.cancel()
+        do {
+            try await task.value
+            Issue.record("Cancellation unexpectedly succeeded")
+        } catch {
+            #expect(error is CancellationError)
+        }
+        #expect(!FileManager.default.fileExists(atPath: output.path))
+        #expect(ContinuousClock.now - started < .seconds(5))
+    }
+
+    @Test func splitRangesCoverEveryMomentExactlyOnce() {
+        let close = MediaOperations.splitRanges(duration: 2, cuts: [0.5, 0.52])
+        #expect(close.count == 2)
+        #expect(abs(close.reduce(0) { $0 + ($1.upperBound - $1.lowerBound) } - 2) < 0.000001)
+        #expect(close[0].lowerBound == 0)
+        #expect(close[0].upperBound == close[1].lowerBound)
+        #expect(close[1].upperBound == 2)
+
+        let edge = MediaOperations.splitRanges(duration: 2, cuts: [0.05])
+        #expect(edge.count == 2)
+        #expect(abs(edge[0].upperBound - 0.05) < 0.000001)
+        #expect(abs(edge.reduce(0) { $0 + ($1.upperBound - $1.lowerBound) } - 2) < 0.000001)
+    }
+
+    @Test func splitAudioKeepsTotalDurationForCloseCuts() async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("close-cuts.wav")
+        try MediaFixture.sineWave(at: source, duration: 2)
+        let outputs = try await MediaOperations.splitAudio(source, cuts: [0.5, 0.52], progress: { _ in })
+        #expect(outputs.count == 2)
+        var total = 0.0
+        for output in outputs { total += try await MediaProbe.load(output).duration }
+        #expect(abs(total - 2) < 0.03)
+
+        let edgeOutputs = try await MediaOperations.splitAudio(source, cuts: [0.05], progress: { _ in })
+        #expect(edgeOutputs.count == 2)
+        var edgeTotal = 0.0
+        for output in edgeOutputs { edgeTotal += try await MediaProbe.load(output).duration }
+        #expect(abs(edgeTotal - 2) < 0.03)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func genuineAndRoundingPictureOffsetsAreHandled() async throws {
+        let delayed = CMTime(seconds: 0.08, preferredTimescale: 600)
+        #expect(VideoTranscoder.snappingFirstFrameNoise(from: delayed) == delayed)
+        #expect(VideoTranscoder.snappingFirstFrameNoise(from: CMTime(value: 1, timescale: 600)) == .zero)
+        #expect(VideoTranscoder.snappingFirstFrameNoise(from: CMTime(value: -1, timescale: 600)) == .zero)
+
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let ordinary = folder.appendingPathComponent("ordinary.mov")
+        try await MediaFixture.video(at: ordinary, size: CGSize(width: 320, height: 240), duration: 0.8, sound: true)
+        let ordinaryOutput = try await MediaOperations.cropVideo(ordinary, crop: CGRect(x: 0, y: 0, width: 320, height: 240), progress: { _ in })
+        #expect(abs(try await firstVideoTargetStart(ordinaryOutput)) < 0.005)
+    }
+
+    @Test(arguments: [12, 15, 24]) func gifDelaysKeepTotalLength(framesPerSecond: Int) async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("timed.mov")
+        try await MediaFixture.video(at: source, size: CGSize(width: 160, height: 120), duration: 1, sound: false)
+        let output = try await MediaOperations.convertVideo(source,
+                                                            format: .gif,
+                                                            gifOptions: GIFOptions(maxDimension: 80, framesPerSecond: framesPerSecond),
+                                                            progress: { _ in })
+        let data = try Data(contentsOf: output)
+        let imageSource = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+        let count = CGImageSourceGetCount(imageSource)
+        #expect(abs(count - framesPerSecond) <= 1)
+        var delays: [Double] = []
+        for index in 0..<count {
+            let properties = try #require(CGImageSourceCopyPropertiesAtIndex(imageSource, index, nil) as? [String: Any])
+            let gif = try #require(properties[kCGImagePropertyGIFDictionary as String] as? [String: Any])
+            delays.append((gif[kCGImagePropertyGIFDelayTime as String] as? Double) ?? 0)
+        }
+        #expect(delays.allSatisfy { $0 >= 0.02 })
+        #expect(abs(delays.reduce(0, +) - 1) < 0.031)
+    }
+
+    @MainActor @Test func cutMovementUsesTheSharedMinimum() {
+        let model = MediaTimelineModel(url: nil, kind: .waveform, duration: 2)
+        model.cuts = [0.5, 1]
+        model.moveCut(at: 1, to: 0.52)
+        #expect(abs(model.cuts[1] - 0.55) < 0.000001)
+        model.moveCut(at: 0, to: -1)
+        #expect(abs(model.cuts[0] - MediaOperations.minimumPieceLength) < 0.000001)
+        model.cuts = []
+        model.playhead = 0.05
+        model.addCut()
+        #expect(model.cuts.count == 1)
+    }
+
     @Test(.timeLimit(.minutes(1)), arguments: [(8000, 1), (22_050, 1), (96_000, 2), (48_000, 6)])
     func everySoundFormatCanBecomeM4A(rate: Int, channels: Int) async throws {
         let folder = try makeFolder()
@@ -537,6 +715,12 @@ private struct WriterBox<T>: @unchecked Sendable {
         } else {
             #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() == before)
         }
+    }
+
+    private func firstVideoTargetStart(_ url: URL) async throws -> Double {
+        let track = try #require(try await AVURLAsset(url: url).loadTracks(withMediaType: .video).first)
+        let segment = try #require(try await track.load(.segments).first { !$0.isEmpty })
+        return segment.timeMapping.target.start.seconds
     }
 
     private func zeroCrossingFrequency(_ url: URL) throws -> Double {
@@ -845,5 +1029,90 @@ private enum MediaFixture {
                 }
             }
         }
+    }
+}
+
+extension MediaTests {
+    @Test func gifsOfAnyLengthAreWritten() async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let movie = folder.appendingPathComponent("clip.mov")
+        try await MediaFixture.video(at: movie, size: CGSize(width: 160, height: 120), duration: 2, sound: false)
+        for (length, fps) in [(0.21, 5), (0.73, 12), (1.07, 15), (1.0, 17), (1.99, 24)] {
+            let output = folder.appendingPathComponent("\(length).gif")
+            try await GIFMaker.make(input: movie, output: output, timeRange: 0...length, maxDimension: 80, framesPerSecond: fps, loopsForever: true, progress: { _ in })
+            let source = try #require(CGImageSourceCreateWithURL(output as CFURL, nil))
+            #expect(abs(Double(CGImageSourceGetCount(source)) - length * Double(fps)) <= 1)
+            let total = (0..<CGImageSourceGetCount(source)).reduce(0.0) { sum, index in
+                let gif = (CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [String: Any])?[kCGImagePropertyGIFDictionary as String] as? [String: Any]
+                return sum + (gif?[kCGImagePropertyGIFUnclampedDelayTime as String] as? Double ?? 0)
+            }
+            #expect(abs(total - length) < 0.011)
+        }
+    }
+
+    @Test func cancellingBeforeTheEndLeavesNoPartsFolder() async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("tone.wav")
+        try MediaFixture.sineWave(at: source, duration: 2)
+        let task = Task {
+            try await MediaOperations.splitAudio(source, cuts: [0.5]) { if $0 >= 1 { withUnsafeCurrentTask { $0?.cancel() } } }
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["tone.wav"])
+    }
+
+    @MainActor @Test func anAbsurdTargetSizeDoesNotCrash() async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let movie = folder.appendingPathComponent("clip.mov")
+        try await MediaFixture.video(at: movie, size: CGSize(width: 160, height: 120), duration: 1, sound: false)
+        let probe = try await MediaProbe.load(movie)
+        let target = try #require(MediaCompressView.targetBytes(forMB: 2_000_000_000_000))
+        #expect(MediaOperations.videoCompressPlan(for: probe, options: VideoCompressOptions(preset: .fit, targetBytes: target)).reachable)
+    }
+}
+
+extension MediaTests {
+    @Test func gifFramesAddUpToTheSelection() {
+        for (duration, fps) in [(0.21, 5), (1.07, 15), (1.0, 17), (2.5, 24), (0.05, 5)] {
+            let times = GIFMaker.frameTimes(duration: duration, framesPerSecond: fps)
+            #expect(times.first == 0)
+            #expect(duration - (times.last ?? 0) >= 0.0199)
+            #expect(zip(times, times.dropFirst()).allSatisfy { $1 - $0 >= 0.0199 })
+        }
+        #expect(GIFMaker.frameTimes(duration: 1, framesPerSecond: 17).count == 17)
+    }
+
+    @MainActor @Test func absurdTimesAreHarmless() {
+        #expect(MediaFormatters.time(1e300) == "99:59:59")
+        let model = MediaTimelineModel(url: nil, kind: .waveform, duration: 2)
+        model.start = 1e300
+        model.end = -5
+        let range = model.exportRange()
+        #expect(range.lowerBound >= 0 && range.upperBound <= 2 && range.upperBound - range.lowerBound > 0.09)
+    }
+
+    @MainActor @Test func cutsTheEditorAllowsAreKept() {
+        let model = MediaTimelineModel(url: nil, kind: .waveform, duration: 3)
+        for step in 1..<50 {
+            let first = Double(step) * 0.05
+            model.cuts = [first, 2.9]
+            model.moveCut(at: 1, to: first)
+            #expect(MediaOperations.splitCuts(duration: 3, cuts: model.cuts) == model.cuts)
+        }
+    }
+
+    @MainActor @Test func anUnreadableFileSaysSo() async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let broken = folder.appendingPathComponent("broken.mp4")
+        try Data("not a movie".utf8).write(to: broken)
+        let model = MediaTimelineModel(url: broken, kind: .filmstrip)
+        model.load()
+        for _ in 0..<100 where model.problem == nil { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(model.problem != nil && !model.isReady)
+        await #expect(throws: (any Error).self) { _ = try await MediaProbe.firstReadable(of: [broken]) }
     }
 }

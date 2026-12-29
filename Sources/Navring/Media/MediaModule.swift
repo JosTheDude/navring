@@ -13,13 +13,13 @@ enum MediaModule: Module {
             item(id: "video.compress", title: "Compress", symbol: "arrow.down.right.and.arrow.up.left", rings: [.video]) { context in
                 showCompress(context.urls, isAudio: false)
             },
-            item(id: "video.trim", title: "Trim", symbol: "scissors", rings: [.video]) { context in
+            item(id: "video.trim", title: "Trim", symbol: "scissors", rings: [.video], accepts: { $0.count == 1 }) { context in
                 guard let source = context.urls.first else { return }
                 ToolWindow.show("Trim video", size: CGSize(width: 760, height: 610)) {
                     MediaTrimSplitView(source: source, mode: .trim, isAudio: false)
                 }
             },
-            item(id: "video.split", title: "Split", symbol: "square.split.2x1", rings: [.video]) { context in
+            item(id: "video.split", title: "Split", symbol: "square.split.2x1", rings: [.video], accepts: { $0.count == 1 }) { context in
                 guard let source = context.urls.first else { return }
                 ToolWindow.show("Split video", size: CGSize(width: 760, height: 630)) {
                     MediaTrimSplitView(source: source, mode: .split, isAudio: false)
@@ -35,13 +35,13 @@ enum MediaModule: Module {
                     MediaSpeedView(sources: context.urls, isAudio: false)
                 }
             },
-            item(id: "video.crop", title: "Crop", symbol: "crop", rings: [.video]) { context in
+            item(id: "video.crop", title: "Crop", symbol: "crop", rings: [.video], accepts: { $0.count == 1 }) { context in
                 guard let source = context.urls.first else { return }
                 ToolWindow.show("Crop video", size: CGSize(width: 760, height: 620)) {
                     MediaCropView(source: source)
                 }
             },
-            item(id: "video.frames", title: "Save frames", symbol: "photo.on.rectangle", rings: [.video]) { context in
+            item(id: "video.frames", title: "Save frames", symbol: "photo.on.rectangle", rings: [.video], accepts: { $0.count == 1 }) { context in
                 guard let source = context.urls.first else { return }
                 ToolWindow.show("Save still frames", size: CGSize(width: 600, height: 340)) {
                     MediaFramesView(source: source)
@@ -59,13 +59,13 @@ enum MediaModule: Module {
             item(id: "audio.compress", title: "Compress", symbol: "arrow.down.right.and.arrow.up.left", rings: [.audio]) { context in
                 showCompress(context.urls, isAudio: true)
             },
-            item(id: "audio.trim", title: "Trim", symbol: "scissors", rings: [.audio]) { context in
+            item(id: "audio.trim", title: "Trim", symbol: "scissors", rings: [.audio], accepts: { $0.count == 1 }) { context in
                 guard let source = context.urls.first else { return }
                 ToolWindow.show("Trim sound", size: CGSize(width: 760, height: 480)) {
                     MediaTrimSplitView(source: source, mode: .trim, isAudio: true)
                 }
             },
-            item(id: "audio.split", title: "Split", symbol: "square.split.2x1", rings: [.audio]) { context in
+            item(id: "audio.split", title: "Split", symbol: "square.split.2x1", rings: [.audio], accepts: { $0.count == 1 }) { context in
                 guard let source = context.urls.first else { return }
                 ToolWindow.show("Split sound", size: CGSize(width: 760, height: 500)) {
                     MediaTrimSplitView(source: source, mode: .split, isAudio: true)
@@ -132,7 +132,8 @@ enum MediaModule: Module {
     }
 
     private static func convertChild(_ id: String, title: String, video: Bool) -> RingItem {
-        item(id: "\(video ? "video" : "audio").convert.\(id)", title: title, symbol: "doc", rings: [video ? .video : .audio]) { context in
+        item(id: "\(video ? "video" : "audio").convert.\(id)", title: title, symbol: "doc", rings: [video ? .video : .audio],
+             accepts: { id != "gif" || $0.count == 1 }) { context in
             guard let format = MediaFormat(rawValue: id) else { return }
             if video {
                 convertVideos(context.urls, format: format)
@@ -177,20 +178,7 @@ enum MediaModule: Module {
     @MainActor static func batch(_ sources: [URL], title: String, noun: String, plural: String,
                                  _ work: @escaping @Sendable (URL, @escaping @Sendable (Double) -> Void) async throws -> URL) {
         Jobs.run(title) { progress in
-            var outputs: [URL] = []
-            var failures: [String] = []
-            for (index, source) in sources.enumerated() {
-                do {
-                    outputs.append(try await work(source) { progress((Double(index) + $0) / Double(sources.count)) })
-                } catch {
-                    if error is CancellationError || Task.isCancelled { throw CancellationError() }
-                    failures.append(sources.count == 1 ? error.localizedDescription : "\(source.lastPathComponent): \(error.localizedDescription)")
-                }
-            }
-            if outputs.isEmpty { throw ToolError(failures.joined(separator: " ")) }
-            return JobResult(message: outputs.count == 1 ? "Saved \(noun)" : "Saved \(outputs.count) \(plural)",
-                             detail: failures.isEmpty ? nil : failures.joined(separator: " "),
-                             urls: outputs)
+            try await Jobs.batch(sources, progress: progress, message: { $0 == 1 ? "Saved \(noun)" : "Saved \($0) \(plural)" }, work)
         }
     }
 }
