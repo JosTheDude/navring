@@ -120,14 +120,16 @@ struct ShortcutHint: View {
 
 struct KeyCapStyle: ViewModifier {
     var lit = false
+    var small = false
 
     func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: small ? 5 : 7, style: .continuous)
         content
-            .font(.system(size: 12, weight: .semibold))
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .background(.white.opacity(lit ? 0.20 : 0.10), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(.white.opacity(lit ? 0.45 : 0.12), lineWidth: lit ? 1 : 0.5))
-            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .font(.system(size: small ? 10.5 : 12, weight: .semibold))
+            .padding(.horizontal, small ? 5 : 9)
+            .padding(.vertical, small ? 2 : 4)
+            .background(.white.opacity(lit ? 0.20 : 0.10), in: shape)
+            .overlay(shape.strokeBorder(.white.opacity(lit ? 0.45 : 0.12), lineWidth: lit ? 1 : 0.5))
+            .contentShape(shape)
     }
 }

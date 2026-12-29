@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import Foundation
 import Testing
 @testable import Navring
@@ -186,6 +187,56 @@ private func testPNGData() throws -> Data {
         let reloaded = ClipboardStore(folder: folder, pasteboard: uniquePasteboard())
         #expect(reloaded.entries.count == 1)
         #expect(reloaded.entries.first?.text == "hello clipboard")
+    }
+
+    @MainActor @Test func clipboardPanelWorksFromTheKeyboard() throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let pasteboard = uniquePasteboard()
+        let store = ClipboardStore(folder: folder, pasteboard: pasteboard, sourceBundleID: { nil })
+        for (age, text) in ["alpha", "https://example.com", "beta"].enumerated() {
+            pasteboard.clearContents()
+            pasteboard.setString(text, forType: .string)
+            store.captureNow(at: Date().addingTimeInterval(-60 + Double(age)))
+        }
+        let browser = ClipboardBrowser(store: store)
+        var pasted: [String] = [], closed = 0
+        browser.paste = { pasted.append($0.text ?? "") }
+        browser.pasteNext = { pasted.append("next") }
+        browser.close = { closed += 1 }
+        func press(_ code: Int, _ letter: String = "", _ modifiers: NSEvent.ModifierFlags = [], repeated: Bool = false) -> Bool {
+            browser.handle(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0, context: nil,
+                                            characters: letter, charactersIgnoringModifiers: letter, isARepeat: repeated, keyCode: UInt16(code))!)
+        }
+        let (up, down, tab, enter, escape, one, two) = (kVK_UpArrow, kVK_DownArrow, kVK_Tab, kVK_Return, kVK_Escape, kVK_ANSI_1, kVK_ANSI_2)
+
+        #expect(browser.visible.map(\.text) == ["beta", "https://example.com", "alpha"])
+        #expect(press(up) && browser.selected?.text == "beta")
+        #expect(press(down, "", [.numericPad, .function]) && press(enter) && pasted == ["https://example.com"])
+        #expect(press(enter, repeated: true) && pasted.count == 1)
+        #expect(press(two, "2", .command) && press(one, "1", .command) && pasted.suffix(2) == ["https://example.com", "beta"])
+        #expect(!press(kVK_ANSI_A, "a") && !press(kVK_ANSI_V, "v", .command) && !press(kVK_Delete, "", .command))
+
+        browser.search = "ALPH"
+        #expect(browser.visible.count == 1 && browser.selected?.text == "alpha")
+        #expect(press(escape) && browser.search.isEmpty && closed == 0)
+        #expect(press(tab, "", .shift) && browser.filter == .file && browser.visible.isEmpty && browser.selected == nil)
+        #expect(press(down) && press(enter) && pasted.count == 3)
+        #expect(press(escape) && press(escape) && closed == 1)
+
+        #expect(press(down) && press(kVK_ANSI_X, "x", .control))
+        #expect(browser.visible.count == 2 && browser.selected?.text == "alpha")
+        #expect(press(kVK_ANSI_P, "p", .command) && store.entries.last?.starred == true)
+        #expect(press(enter, "", .command) && press(enter) && pasted.last == "next")
+        #expect(press(enter, "", .command) && store.queuedIDs.isEmpty)
+    }
+
+    @Test func clipboardPanelStaysOnScreen() {
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 875)
+        let margin = ClipboardPanel.margin
+        for point in [CGPoint.zero, CGPoint(x: 1440, y: 875), CGPoint(x: 700, y: 400), nil] {
+            #expect(screen.contains(ClipboardPanel.frame(around: point, in: screen).insetBy(dx: margin, dy: margin)))
+        }
     }
 
     @MainActor @Test func clipboardSkipsSecretPasteboardTypesAndExcludedApps() async throws {

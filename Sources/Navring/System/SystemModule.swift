@@ -26,7 +26,7 @@ enum SystemModule: Module {
             RingItem(
                 id: "system.clipboard", title: "Clipboard", symbol: "clipboard", rings: [.starter],
                 isOn: { ClipboardCenter.shared.isRecording },
-                run: { context in ClipboardCenter.shared.openHistory(frontApp: context.frontApp) }
+                run: { context in ClipboardCenter.shared.openHistory(frontApp: context.frontApp, at: context.point) }
             ),
             RingItem(
                 id: "system.screenshot", title: "Screenshot", symbol: "camera.viewfinder", rings: [.starter],

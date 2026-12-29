@@ -135,8 +135,12 @@ struct SystemColorRecentSnapshotView: View {
 
 enum SystemSnapshots {
     static let all: [Snapshot] = [
-        Snapshot(name: "system-clipboard-history", size: CGSize(width: 560, height: 520)) {
-            MainActor.assumeIsolated { SendableSnapshotView(view: AnyView(ClipboardHistoryView(store: SystemSnapshotSamples.clipboardStore()))) }.view
+        Snapshot(name: "system-clipboard-history", size: ClipboardPanel.windowSize) {
+            MainActor.assumeIsolated {
+                let browser = ClipboardBrowser(store: SystemSnapshotSamples.clipboardStore(), targetName: "Notes")
+                browser.shown = true
+                return SendableSnapshotView(view: AnyView(ClipboardHistoryView(browser: browser)))
+            }.view
         },
         Snapshot(name: "system-clipboard-settings", size: CGSize(width: 560, height: 640)) {
             MainActor.assumeIsolated { SendableSnapshotView(view: AnyView(ClipboardSettingsView(store: SystemSnapshotSamples.clipboardStore(), applySettings: {}))) }.view

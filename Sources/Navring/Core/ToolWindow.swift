@@ -55,13 +55,30 @@ import SwiftUI
     }
 }
 
-/// Escape closes the window when nothing inside it wanted the key.
 /// A floating panel that can be used with the keyboard. Set `becomesKeyOnlyIfNeeded` when a click on it must not pull
 /// typing away from the front app.
 final class KeyPanel: NSPanel {
     var onEscape: (KeyPanel) -> Void = { $0.releaseKeyboard() }
+    /// Sees each key press and modifier change before the views do. Return true to keep the event from them.
+    var onKey: (NSEvent) -> Bool = { _ in false }
     override var canBecomeKey: Bool { true }
     override func cancelOperation(_ sender: Any?) { onEscape(self) }
+
+    // The app sends keys held with Command here instead of to `sendEvent`.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        takes(event) || super.performKeyEquivalent(with: event)
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        if !takes(event) { super.sendEvent(event) }
+    }
+
+    private func takes(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown || event.type == .flagsChanged else { return false }
+        // While an accent or a Japanese word is being composed, Return and the arrows belong to the input method.
+        if (firstResponder as? NSTextView)?.hasMarkedText() == true { return false }
+        return onKey(event)
+    }
 
     /// Hands the keyboard back to the app in front.
     func releaseKeyboard() {
@@ -70,6 +87,7 @@ final class KeyPanel: NSPanel {
     }
 }
 
+/// Escape closes the window when nothing inside it wanted the key.
 final class EscapableWindow: NSWindow {
     override func cancelOperation(_ sender: Any?) { performClose(sender) }
 }

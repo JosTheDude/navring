@@ -1,7 +1,26 @@
 import SwiftUI
 
 enum RingStyle: String, CaseIterable, Codable { case ring, solar, glass, liquid, mono }
-enum RingMaterial: String, CaseIterable, Codable { case clear, frosted, solid }
+enum RingMaterial: String, CaseIterable, Codable {
+    case clear, frosted, solid
+
+    var fill: AnyShapeStyle {
+        switch self {
+        case .clear: AnyShapeStyle(.ultraThinMaterial)
+        case .frosted: AnyShapeStyle(.regularMaterial)
+        case .solid: AnyShapeStyle(Color(white: 0.085, opacity: 0.98))
+        }
+    }
+
+    /// Black laid over the fill, so white text stays readable on a bright desktop.
+    var darkening: Double {
+        switch self {
+        case .clear: 0.08
+        case .frosted: 0.26
+        case .solid: 0
+        }
+    }
+}
 
 /// How the ring looks. Stored in user defaults; the accent is "#RRGGBB".
 @MainActor final class Look: ObservableObject {

@@ -168,21 +168,8 @@ struct RingOverlayView: View {
         return CGFloat(highlightIndex) / CGFloat(state.slices.count) * 2 * .pi
     }
 
-    private var fillStyle: AnyShapeStyle {
-        switch material {
-        case .clear: AnyShapeStyle(.ultraThinMaterial)
-        case .frosted: AnyShapeStyle(.regularMaterial)
-        case .solid: AnyShapeStyle(Color(white: 0.085, opacity: 0.98))
-        }
-    }
-
-    private var darkeningOpacity: Double {
-        switch material {
-        case .clear: 0.08
-        case .frosted: 0.26
-        case .solid: 0
-        }
-    }
+    private var fillStyle: AnyShapeStyle { material.fill }
+    private var darkeningOpacity: Double { material.darkening }
 
     var body: some View {
         ZStack {

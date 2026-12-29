@@ -60,7 +60,7 @@ sudo pmset -a disablesleep 0
 sudo rm /etc/sudoers.d/navring-$(id -u)
 ```
 
-**Clipboard history** is on by default and kept for 30 days in a folder only your account can read. It is not encrypted. It skips entries that password managers mark as private. Turn it off or exclude apps under Settings, Clipboard.
+**Clipboard history** opens from the Starter ring or with ⌃⌘V, and works entirely from the keyboard. It is on by default and kept for 30 days in a folder only your account can read. It is not encrypted. It skips entries that password managers mark as private. Turn it off or exclude apps under Settings, Clipboard.
 
 ## Good to know
 
