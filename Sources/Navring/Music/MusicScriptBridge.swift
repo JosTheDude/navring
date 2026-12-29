@@ -116,7 +116,8 @@ enum MusicScriptBridge {
     @discardableResult
     private static func execute(_ source: String) -> NSAppleEventDescriptor? {
         var error: NSDictionary?
-        let result = NSAppleScript(source: source)?.executeAndReturnError(&error)
+        // The default is two minutes, and this waits on the main thread.
+        let result = NSAppleScript(source: "with timeout of 3 seconds\n\(source)\nend timeout")?.executeAndReturnError(&error)
         return error == nil ? result : nil
     }
 
@@ -131,17 +132,23 @@ enum MusicScriptBridge {
         return nil
     }
 
+    private static func milliseconds(_ field: String) -> Double {
+        guard let value = Double(field.trimmingCharacters(in: .whitespacesAndNewlines)), (0...1e12).contains(value) else { return 0 }
+        return value
+    }
+
     static func parseStatus(_ text: String, kind: MusicPlayerKind, now: Date = Date()) -> MusicPlaybackSnapshot? {
         let fields = text.components(separatedBy: separator)
         let expected = kind == .appleMusic ? 6 : 7
-        guard fields.count >= expected else { return nil }
+        // More fields means a name contains the separator, and everything after it would be misread.
+        guard fields.count == expected else { return nil }
         let state = MusicPlaybackState(scriptValue: fields[0])
         let title = fields[1].trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else {
             return MusicPlaybackSnapshot.inactive(kind, at: now)
         }
-        let durationMilliseconds = Double(fields[4].trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
-        let positionMilliseconds = Double(fields[5].trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+        let durationMilliseconds = milliseconds(fields[4])
+        let positionMilliseconds = milliseconds(fields[5])
         var artworkURL: URL?
         if kind == .spotify, fields.count > 6 {
             let value = fields[6].trimmingCharacters(in: .whitespacesAndNewlines)

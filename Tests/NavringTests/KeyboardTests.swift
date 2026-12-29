@@ -159,3 +159,16 @@ import Testing
         #expect(CleanKeyboardTapEngine.inputKind(for: .scrollWheel) == .pointer)
     }
 }
+
+extension KeyboardTests {
+    @Test func lettingGoAfterAFullSecondUnlocks() {
+        var machine = CleanKeyboardMachine()
+        machine.start(configuration: CleanKeyboardConfiguration(duration: 30, lockPointer: true), at: 0)
+        _ = machine.handle(.flagsChanged, commands: CommandKeyState(left: true, right: true), at: 0.02)
+        let tooEarly = machine.unlockIfCommandHoldComplete(at: 1.0)
+        #expect(!tooEarly)
+        let release = machine.handle(.flagsChanged, commands: CommandKeyState(left: true, right: false), at: 1.07)
+        #expect(release == .unlock)
+        #expect(!machine.isLocked)
+    }
+}

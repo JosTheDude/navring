@@ -32,6 +32,14 @@ private final class ProcessBox: @unchecked Sendable {
         let cancelledAfterStart = cancelled
         lock.unlock()
         if cancelledAfterStart { process.terminate() }
+        // Drain both pipes before waiting: a command that fills one would otherwise never exit.
+        var errorData = Data()
+        let errorRead = DispatchGroup()
+        DispatchQueue.global(qos: .userInitiated).async(group: errorRead) { [error] in
+            errorData = error.fileHandleForReading.readDataToEndOfFile()
+        }
+        let outputData = output.fileHandleForReading.readDataToEndOfFile()
+        errorRead.wait()
         process.waitUntilExit()
         lock.lock()
         let wasCancelled = cancelled
@@ -39,8 +47,8 @@ private final class ProcessBox: @unchecked Sendable {
         if wasCancelled { throw CancellationError() }
         return CommandResult(
             status: process.terminationStatus,
-            stdout: String(data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "",
-            stderr: String(data: error.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            stdout: String(data: outputData, encoding: .utf8) ?? "",
+            stderr: String(data: errorData, encoding: .utf8) ?? ""
         )
     }
 

@@ -382,6 +382,8 @@ struct MusicOverlayHost: View {
             MusicTabView(playing: music.playback.state == .playing)
                 .padding(4)
                 .onHover { window.setExpanded($0) }
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { window.setExpanded(true) }
         }
     }
 
@@ -453,7 +455,7 @@ struct MusicSettingsView: View {
                     .foregroundStyle(.secondary)
             }
             Section("Player") {
-                Text("Hover the edge tab to open the player. Drag its grip away from the screen edge to make a floating ball, then drop it near either edge to dock it again.")
+                Text("Hover the edge tab to open the player. Drag its grip away from the screen edge to make a floating ball, then drop it near either edge to dock it again. Play, next and previous are also slices in the Starter ring, under Utilities.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

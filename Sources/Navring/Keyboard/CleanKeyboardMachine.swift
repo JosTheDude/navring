@@ -25,6 +25,8 @@ enum CleanKeyboardDecision: Equatable, Sendable {
 
 struct CleanKeyboardConfiguration: Equatable, Sendable {
     static let hardLimit: TimeInterval = 15 * 60
+    /// Seconds that only ever move forward, sleep included. Changing the Mac's date must not extend the lock.
+    static func clock() -> TimeInterval { TimeInterval(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1_000_000_000 }
     static let unlockHold: TimeInterval = 1
 
     var duration: TimeInterval
@@ -67,11 +69,9 @@ struct CleanKeyboardMachine: Equatable, Sendable {
             stop()
             return .unlock
         }
+        // Before the update too: letting go after a full second must count, even when no timer noticed the hold.
+        if unlockIfCommandHoldComplete(at: now) { return .unlock }
         updateCommands(commands, at: now)
-        if let since = bothCommandsSince, now - since >= CleanKeyboardConfiguration.unlockHold {
-            stop()
-            return .unlock
-        }
         switch kind {
         case .keyDown, .keyUp, .flagsChanged, .systemDefined:
             return .swallow

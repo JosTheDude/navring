@@ -8,7 +8,7 @@ import SwiftUI
     static func show<V: View>(_ title: String, size: CGSize, resizable: Bool = true, onClose: @escaping () -> Void = {}, @ViewBuilder _ view: () -> V) -> NSWindow {
         var mask: NSWindow.StyleMask = [.titled, .closable, .fullSizeContentView]
         if resizable { mask.insert(.resizable) }
-        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: mask, backing: .buffered, defer: false)
+        let window = EscapableWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: mask, backing: .buffered, defer: false)
         window.title = title
         window.isReleasedWhenClosed = false
         window.titlebarAppearsTransparent = true
@@ -35,6 +35,25 @@ import SwiftUI
         init(_ onClose: @escaping () -> Void) { self.onClose = onClose }
         func windowWillClose(_ notification: Notification) { onClose() }
     }
+}
+
+/// Escape closes the window when nothing inside it wanted the key.
+/// A floating panel that can be used with the keyboard. Set `becomesKeyOnlyIfNeeded` when a click on it must not pull
+/// typing away from the front app.
+final class KeyPanel: NSPanel {
+    var onEscape: (KeyPanel) -> Void = { $0.releaseKeyboard() }
+    override var canBecomeKey: Bool { true }
+    override func cancelOperation(_ sender: Any?) { onEscape(self) }
+
+    /// Hands the keyboard back to the app in front.
+    func releaseKeyboard() {
+        orderOut(nil)
+        orderFrontRegardless()
+    }
+}
+
+final class EscapableWindow: NSWindow {
+    override func cancelOperation(_ sender: Any?) { performClose(sender) }
 }
 
 private struct CloseToolKey: EnvironmentKey { static let defaultValue: @MainActor () -> Void = {} }

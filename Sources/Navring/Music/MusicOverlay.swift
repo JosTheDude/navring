@@ -18,7 +18,7 @@ struct MusicPlacement: Codable, Equatable, Sendable {
     @Published private(set) var side: MusicDockSide = .right
     @Published private(set) var expanded = false
 
-    private var panel: NSPanel?
+    private var panel: KeyPanel?
     private var placement = MusicPlacement()
     private let collapsedSize = CGSize(width: 30, height: 148)
     private let playerSize = CGSize(width: 348, height: 136)
@@ -41,6 +41,16 @@ struct MusicPlacement: Codable, Equatable, Sendable {
         panel.orderFrontRegardless()
     }
 
+    /// Opened from the ring, so Tab reaches the position slider and lyrics. Escape folds it away again.
+    func openForKeyboard() {
+        show()
+        // A ball has no slider or lyrics, so it opens as the full player until it is folded away.
+        detached = false
+        expanded = true
+        updateLayout()
+        panel?.makeKeyAndOrderFront(nil)
+    }
+
     func hide() {
         expanded = false
         panel?.orderOut(nil)
@@ -49,6 +59,7 @@ struct MusicPlacement: Codable, Equatable, Sendable {
     func setExpanded(_ value: Bool) {
         guard !detached, expanded != value else { return }
         expanded = value
+        if !value { detached = placement.detached }
         updateLayout()
     }
 
@@ -76,6 +87,8 @@ struct MusicPlacement: Codable, Equatable, Sendable {
     }
 
     func endDockedDrag() {
+        // Not pulled far enough: nothing changed
+        guard detached else { return }
         savePlacementForCurrentDisplay()
     }
 
@@ -108,13 +121,18 @@ struct MusicPlacement: Codable, Equatable, Sendable {
         }
     }
 
-    private func makePanel() -> NSPanel {
-        let panel = NSPanel(contentRect: NSRect(origin: .zero, size: collapsedSize), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    private func makePanel() -> KeyPanel {
+        let panel = KeyPanel(contentRect: NSRect(origin: .zero, size: collapsedSize), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.level = .floating
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hidesOnDeactivate = false
         panel.acceptsMouseMovedEvents = true
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.onEscape = { [weak self] panel in
+            self?.setExpanded(false)
+            panel.releaseKeyboard()
+        }
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         panel.contentView = NSHostingView(rootView: MusicOverlayHost(music: MusicController.shared, window: self))
         return panel

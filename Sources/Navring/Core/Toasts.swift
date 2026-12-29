@@ -8,33 +8,42 @@ import SwiftUI
     @Published var progress: Double?
     @Published var state = State.working
     @Published var urls: [URL] = []
-    var undo: (@Sendable () throws -> Void)?
+    var undo: (@Sendable () throws -> JobResult)?
     var cancel: (() -> Void)?
+    private var expiry: Task<Void, Never>?
 
     init(_ title: String) { self.title = title }
 
     func finish(_ result: JobResult) {
         title = result.message; detail = result.detail; urls = result.urls; undo = result.undo
         state = .done
+        cancel = nil
         expire(after: undo == nil ? 6 : 12)
     }
 
     func fail(_ message: String) {
         title = "That didn't work"; detail = message; state = .failed
+        cancel = nil
         expire(after: 12)
     }
 
     func performUndo() {
         guard let undo else { return }
         self.undo = nil
-        do { try undo(); title = "Undone"; detail = nil; urls = []; expire(after: 3) }
-        catch { fail(error.localizedDescription) }
+        expiry?.cancel()
+        title = "Undoing"; detail = nil; urls = []; progress = nil; state = .working
+        Task {
+            // Moving many files back can take a while.
+            do { finish(try await Task.detached(priority: .userInitiated) { try undo() }.value) }
+            catch { fail(error.localizedDescription) }
+        }
     }
 
     private func expire(after seconds: Double) {
-        Task { [weak self] in
+        expiry?.cancel()
+        expiry = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
-            if let self { ToastCenter.shared.remove(self) }
+            if let self, !Task.isCancelled { ToastCenter.shared.remove(self) }
         }
     }
 }
@@ -42,7 +51,7 @@ import SwiftUI
 @MainActor final class ToastCenter: ObservableObject {
     static let shared = ToastCenter()
     @Published private(set) var toasts: [Toast] = []
-    private var panel: NSPanel?
+    private var panel: KeyPanel?
 
     @discardableResult func add(_ title: String) -> Toast {
         let toast = Toast(title)
@@ -56,6 +65,12 @@ import SwiftUI
         layout()
     }
 
+    /// Cards never take the keyboard by themselves. The menu bar item asks for it, and Escape gives it back.
+    func takeKeyboard() {
+        guard !toasts.isEmpty else { return }
+        panel?.makeKeyAndOrderFront(nil)
+    }
+
     private func layout() {
         guard !toasts.isEmpty else { panel?.orderOut(nil); return }
         let panel = panel ?? makePanel()
@@ -67,12 +82,13 @@ import SwiftUI
         panel.orderFrontRegardless()
     }
 
-    private func makePanel() -> NSPanel {
-        let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    private func makePanel() -> KeyPanel {
+        let panel = KeyPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.level = .statusBar
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hidesOnDeactivate = false
+        panel.becomesKeyOnlyIfNeeded = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         panel.contentView = NSHostingView(rootView: ToastStack(center: self))
         return panel
@@ -92,6 +108,16 @@ struct ToastStack: View {
 
 struct ToastCard: View {
     @ObservedObject var toast: Toast
+
+    /// A card has room for two lines. A list of files that failed can be much longer.
+    private static func showDetails(_ title: String, _ detail: String) {
+        ToolWindow.show(title, size: CGSize(width: 460, height: 260)) {
+            ScrollView {
+                Text(detail).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(20)
+            }
+        }
+    }
+
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: toast.state == .failed ? "exclamationmark.triangle.fill" : toast.state == .done ? "checkmark.circle.fill" : "gearshape")
@@ -104,6 +130,10 @@ struct ToastCard: View {
                 }
             }
             Spacer(minLength: 0)
+            // Bytes, because the characters that take more of them are also the wide ones.
+            if let detail = toast.detail, toast.state == .failed || toast.state == .done && (detail.utf8.count > 60 || detail.contains(where: \.isNewline)) {
+                Button("Details") { Self.showDetails(toast.title, detail) }
+            }
             if toast.undo != nil { Button("Undo") { toast.performUndo() } }
             if toast.state == .done, !toast.urls.isEmpty {
                 Button("Show") { NSWorkspace.shared.activateFileViewerSelecting(toast.urls) }.help("Show in Finder")

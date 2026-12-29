@@ -77,13 +77,14 @@ struct Screenshotter: Sendable {
 
 @MainActor final class ScreenshotResultController {
     static let shared = ScreenshotResultController()
-    private var panel: NSPanel?
+    private var panel: KeyPanel?
 
     func show(_ url: URL) {
         panel?.close()
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 360, height: 210),
-                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let panel = KeyPanel(contentRect: NSRect(x: 0, y: 0, width: 360, height: 210),
+                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isReleasedWhenClosed = false
+        panel.onEscape = { $0.close() }
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.level = .floating

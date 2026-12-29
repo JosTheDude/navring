@@ -31,10 +31,24 @@ private actor RecordingCommandRunner: CommandRunning {
 private final class RecordingSynchronousRunner: SynchronousCommandRunning, @unchecked Sendable {
     private(set) var executable: String?
     private(set) var arguments: [String] = []
+    var status: Int32 = 0
 
     func runSynchronously(_ executable: String, _ arguments: [String]) throws -> CommandResult {
         self.executable = executable
         self.arguments = arguments
+        return CommandResult(status: status, stdout: "", stderr: "")
+    }
+}
+
+/// Behaves like a real process: slow to turn on, and refuses to start in a cancelled task.
+private actor SlowPmsetRunner: CommandRunning {
+    private(set) var finished: [String] = []
+
+    func run(_ executable: String, _ arguments: [String]) async throws -> CommandResult {
+        try Task.checkCancellation()
+        let value = arguments.last ?? ""
+        if value == "1" { try await Task.sleep(for: .milliseconds(150)) }
+        finished.append(value)
         return CommandResult(status: 0, stdout: "", stderr: "")
     }
 }
@@ -119,7 +133,7 @@ private func testPNGData() throws -> Data {
 }
 
 @MainActor private func successfulController(
-    runner: RecordingCommandRunner,
+    runner: any CommandRunning,
     assertions: FakePowerAssertions,
     synchronousRunner: any SynchronousCommandRunning = ProcessCommandRunner(),
     folder: URL,
@@ -401,11 +415,13 @@ private func testPNGData() throws -> Data {
         #expect(posted)
         #expect(pasteboard.string(forType: .string) == "first")
 
-        for _ in 0..<60 where pasteboard.string(forType: .string) != "second" { try await Task.sleep(for: .milliseconds(50)) }
-        #expect(pasteboard.string(forType: .string) == "second")
+        // The first item stays on the clipboard until the next one is asked for.
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(pasteboard.string(forType: .string) == "first")
 
         let copied = store.pasteNext(accessibilityTrusted: false) { false }
         #expect(copied == .copiedOnly)
+        #expect(pasteboard.string(forType: .string) == "second")
         #expect(store.queuedIDs.isEmpty)
     }
 
@@ -458,6 +474,102 @@ private func testPNGData() throws -> Data {
         #expect(calls[0].arguments == ["-n", "/usr/bin/pmset", "-a", "disablesleep", "1"])
         #expect(calls[1].arguments == ["-n", "/usr/bin/pmset", "-a", "disablesleep", "0"])
         #expect(assertions.counts() == (1, 1))
+    }
+
+    @MainActor @Test func awakeTimerResetsLidSleepWhenTheSessionExpires() async throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let runner = SlowPmsetRunner()
+        let box = DateBox(Date(timeIntervalSince1970: 1000))
+        let controller = successfulController(runner: runner, assertions: FakePowerAssertions(), folder: folder, lidEnabled: true, now: box)
+        await controller.start(.oneHour)
+        box.advance(3601)
+        // Its own timer ends the session, and ending it cancels that timer.
+        for _ in 0..<60 where controller.isActive { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(!controller.isActive)
+        #expect(await runner.finished == ["1", "0"])
+        #expect(!FileManager.default.fileExists(atPath: controller.markerFile.path))
+    }
+
+    @MainActor @Test func awakeStopDuringASlowStartStillEndsWithSleepRestored() async throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let runner = SlowPmsetRunner()
+        let controller = successfulController(runner: runner, assertions: FakePowerAssertions(), folder: folder, lidEnabled: true)
+        let start = Task { await controller.start(.indefinite) }
+        try await Task.sleep(for: .milliseconds(50))
+        await controller.stop()
+        await start.value
+        #expect(!controller.isActive)
+        #expect(await runner.finished == ["1", "0"])
+        #expect(!FileManager.default.fileExists(atPath: controller.markerFile.path))
+    }
+
+    @MainActor @Test func awakeKeepsTheRecoveryMarkerWhenTheResetAtQuitFails() throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let synchronousRunner = RecordingSynchronousRunner()
+        synchronousRunner.status = 1
+        let controller = successfulController(runner: RecordingCommandRunner(), assertions: FakePowerAssertions(), synchronousRunner: synchronousRunner, folder: folder)
+        try Data("active".utf8).write(to: controller.markerFile)
+        controller.stopForQuit()
+        #expect(FileManager.default.fileExists(atPath: controller.markerFile.path))
+    }
+
+    @MainActor @Test func clipboardIgnoresWhatWasCopiedWhileOff() throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let pasteboard = uniquePasteboard()
+        let store = ClipboardStore(folder: folder, pasteboard: pasteboard)
+        store.isPaused = true
+        pasteboard.clearContents()
+        pasteboard.setString("while paused", forType: .string)
+        store.isPaused = false
+        #expect(!store.captureNow())
+        pasteboard.clearContents()
+        pasteboard.setString("while stopped", forType: .string)
+        store.startMonitoring(pollInterval: .seconds(60))
+        defer { store.stopMonitoring() }
+        #expect(!store.captureNow())
+        #expect(store.entries.isEmpty)
+    }
+
+    @MainActor @Test func clipboardExcludesACopyMadeJustBeforeSwitchingApps() throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let pasteboard = uniquePasteboard()
+        var front = "com.example.vault"
+        let store = ClipboardStore(folder: folder, pasteboard: pasteboard, excludedBundleIDs: ["com.example.vault"], sourceBundleID: { front })
+        store.captureNow()
+        pasteboard.clearContents()
+        pasteboard.setString("from the vault", forType: .string)
+        front = "com.example.notes"
+        #expect(!store.captureNow())
+        pasteboard.clearContents()
+        pasteboard.setString("from notes", forType: .string)
+        #expect(store.captureNow())
+        #expect(store.entries.map(\.text) == ["from notes"])
+    }
+
+    @MainActor @Test func clipboardDropsAReadThatChangedHalfway() throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let pasteboard = uniquePasteboard()
+        var swap = false
+        let store = ClipboardStore(folder: folder, pasteboard: pasteboard, sourceBundleID: { nil })
+        store.beforeRead = {
+            guard swap else { return }
+            swap = false
+            pasteboard.clearContents()
+            pasteboard.setString("secret", forType: .string)
+            pasteboard.setString("", forType: ClipboardStore.concealedType)
+        }
+        pasteboard.clearContents()
+        pasteboard.setString("ordinary", forType: .string)
+        swap = true
+        #expect(!store.captureNow())
+        #expect(!store.captureNow())
+        #expect(store.entries.isEmpty)
     }
 
     @MainActor @Test func awakeCountdownLowBatteryHeatAndCrashRecoveryStopIt() async throws {
@@ -616,4 +728,197 @@ private func testPNGData() throws -> Data {
         #expect(SystemModule.snapshots.count == 6)
         #expect(LockAction.lockScreenScript == "tell application \"System Events\" to key code 12 using {control down, command down}")
     }
+}
+
+/// Refuses to let the Mac sleep again until told otherwise.
+private actor StubbornPmsetRunner: CommandRunning {
+    private var refusing = true
+    func relent() { refusing = false }
+    func run(_ executable: String, _ arguments: [String]) async throws -> CommandResult {
+        CommandResult(status: arguments.last == "0" && refusing ? 1 : 0, stdout: "", stderr: "")
+    }
+}
+
+extension SystemTests {
+    @MainActor @Test func quittingWaitsForASlowStartAndResetsLast() async throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let runner = SlowPmsetRunner()
+        let controller = successfulController(runner: runner, assertions: FakePowerAssertions(), folder: folder, lidEnabled: true)
+        let start = Task { await controller.start(.indefinite) }
+        for _ in 0..<500 where !controller.needsStopBeforeQuit { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(controller.needsStopBeforeQuit)
+        // Quitting now would let the "on" land last
+        #expect(await controller.stopBeforeQuit(within: .zero) == false)
+        #expect(await controller.stopBeforeQuit())
+        await start.value
+        await controller.start(.indefinite)
+        #expect(await runner.finished == ["1", "0"])
+        #expect(!controller.needsStopBeforeQuit)
+    }
+
+    @MainActor @Test func aFailedResetStaysVisibleAndIsTriedAgain() async throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let runner = StubbornPmsetRunner()
+        var notes: [String] = []
+        let defaults = try #require(UserDefaults(suiteName: "navring-awake-tests-\(UUID().uuidString)"))
+        defaults.set(true, forKey: "system.awake.lidClosed")
+        let battery = BatteryBox()
+        let controller = AwakeController(
+            runner: runner, assertions: FakePowerAssertions(), battery: { battery.value }, thermal: { .nominal }, defaults: defaults,
+            supportFolder: folder, initiallyInstalled: true, retryDelay: .milliseconds(30), notify: { title, _ in notes.append(title) }
+        )
+        await controller.start(.indefinite)
+        battery.value = BatteryStatus(isOnBattery: true, percent: 5)
+        await controller.powerCheckNow()
+        #expect(controller.sleepStillDisabled)
+        #expect(!notes.contains("Keep Awake stopped"))
+        #expect(FileManager.default.fileExists(atPath: controller.markerFile.path))
+        await runner.relent()
+        for _ in 0..<100 where controller.sleepStillDisabled { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(!controller.sleepStillDisabled)
+        #expect(!FileManager.default.fileExists(atPath: controller.markerFile.path))
+    }
+
+    @MainActor @Test func clipboardExclusionsCountEveryAppThatCouldHaveCopied() throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let pasteboard = uniquePasteboard()
+        var front = "com.example.vault"
+        let store = ClipboardStore(folder: folder, pasteboard: pasteboard, excludedBundleIDs: ["com.example.vault"], sourceBundleID: { front })
+        // An excluded app that claims to be another one
+        pasteboard.clearContents()
+        pasteboard.declareTypes([ClipboardStore.sourceType, .string], owner: nil)
+        pasteboard.setString("com.example.notes", forType: ClipboardStore.sourceType)
+        pasteboard.setString("secret", forType: .string)
+        #expect(!store.captureNow())
+        front = "com.example.notes"
+        store.captureNow()
+        // An excluded app that came and went between two reads
+        store.noteActivated("com.example.vault")
+        pasteboard.clearContents()
+        pasteboard.setString("also secret", forType: .string)
+        #expect(!store.captureNow())
+        pasteboard.clearContents()
+        pasteboard.setString("fine", forType: .string)
+        #expect(store.captureNow())
+        #expect(store.entries.map(\.text) == ["fine"])
+    }
+
+    @MainActor @Test func oneDamagedClipboardEntryDoesNotCostTheRest() throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let pasteboard = uniquePasteboard(), file = folder.appendingPathComponent("entries.json")
+        func damaged() -> Int {
+            ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.hasPrefix("entries damaged") }.count
+        }
+        let store = ClipboardStore(folder: folder, pasteboard: pasteboard, sourceBundleID: { nil })
+        for text in ["keep me", "broken"] {
+            pasteboard.clearContents()
+            pasteboard.setString(text, forType: .string)
+            store.captureNow()
+        }
+        store.setStarred(true, for: try #require(store.entries.last).id)
+        var json = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [[String: Any]])
+        json[0]["kind"] = "hologram"
+        try JSONSerialization.data(withJSONObject: json).write(to: file)
+
+        let reloaded = ClipboardStore(folder: folder, pasteboard: pasteboard, sourceBundleID: { nil })
+        reloaded.limits = ClipboardLimits()
+        #expect(reloaded.entries.map(\.text) == ["keep me"])
+        #expect(reloaded.loadProblem != nil)
+        #expect(damaged() == 1)
+        #expect(ClipboardStore(folder: folder, pasteboard: pasteboard, sourceBundleID: { nil }).entries.count == 1)
+        // It may hold starred entries, so only Clear all deletes it. A second damaged file does not replace the first.
+        reloaded.clear(includeStarred: false)
+        try Data("nonsense".utf8).write(to: file)
+        let again = ClipboardStore(folder: folder, pasteboard: pasteboard, sourceBundleID: { nil })
+        #expect(damaged() == 2)
+        let orphan = folder.appendingPathComponent("images/\(UUID().uuidString).png")
+        try Data("private".utf8).write(to: orphan)
+        again.clear(includeStarred: true)
+        #expect(damaged() == 0)
+        #expect(!FileManager.default.fileExists(atPath: orphan.path))
+    }
+
+    @MainActor @Test func aClipboardIndexCannotDeleteFilesElsewhere() throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let history = folder.appendingPathComponent("history"), outside = folder.appendingPathComponent("mine.png")
+        try Data("mine".utf8).write(to: outside)
+        let pasteboard = uniquePasteboard(), file = history.appendingPathComponent("entries.json")
+        let store = ClipboardStore(folder: history, pasteboard: pasteboard, sourceBundleID: { nil })
+        pasteboard.clearContents()
+        pasteboard.setString("text", forType: .string)
+        store.captureNow()
+        var json = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [[String: Any]])
+        json[0]["kind"] = "image"
+        json[0]["imageFileName"] = "../../mine.png"
+        try JSONSerialization.data(withJSONObject: json).write(to: file)
+        let reloaded = ClipboardStore(folder: history, pasteboard: pasteboard, sourceBundleID: { nil })
+        #expect(reloaded.entries.isEmpty)
+        #expect(reloaded.loadProblem != nil)
+        reloaded.clear(includeStarred: true)
+        #expect(FileManager.default.fileExists(atPath: outside.path))
+    }
+
+    @MainActor @Test func everyClipboardItemCanNameAnExcludedSource() throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let pasteboard = uniquePasteboard()
+        let store = ClipboardStore(folder: folder, pasteboard: pasteboard, excludedBundleIDs: ["com.example.vault"], sourceBundleID: { "com.example.editor" })
+        let items = ["com.example.editor", "com.example.vault"].map { source in
+            let item = NSPasteboardItem()
+            item.setString(folder.appendingPathComponent(source).absoluteString, forType: .fileURL)
+            item.setString(source, forType: ClipboardStore.sourceType)
+            return item
+        }
+        pasteboard.clearContents()
+        pasteboard.writeObjects(items)
+        #expect(!store.captureNow())
+        #expect(store.entries.isEmpty)
+    }
+
+    @MainActor @Test func aQueuedCopyWithAMissingFileStaysInTheQueue() throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let pasteboard = uniquePasteboard()
+        let files = ["a.txt", "b.txt"].map { folder.appendingPathComponent($0) }
+        for file in files { try Data("x".utf8).write(to: file) }
+        let store = ClipboardStore(folder: folder.appendingPathComponent("history"), pasteboard: pasteboard, sourceBundleID: { nil })
+        pasteboard.clearContents()
+        pasteboard.writeObjects(files.map { $0 as NSURL })
+        store.captureNow()
+        store.enqueue(try #require(store.entries.first).id)
+        try FileManager.default.removeItem(at: files[0])
+        let before = pasteboard.changeCount
+        #expect(store.pasteNext(accessibilityTrusted: false, postPaste: { false }) == .unavailable)
+        #expect(store.queuedIDs.count == 1)
+        #expect(pasteboard.changeCount == before)
+    }
+
+    @MainActor @Test func evictedClipboardEntriesLeaveThePasteQueue() throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let pasteboard = uniquePasteboard()
+        let store = ClipboardStore(folder: folder, pasteboard: pasteboard, limits: ClipboardLimits(maxEntries: 2), sourceBundleID: { nil })
+        let start = Date()
+        for (index, text) in ["first", "second", "third"].enumerated() {
+            pasteboard.clearContents()
+            pasteboard.setString(text, forType: .string)
+            store.captureNow(at: start.addingTimeInterval(Double(index)))
+            store.enqueue(try #require(store.entries.first).id)
+        }
+        #expect(store.queuedIDs.count == 2)
+        #expect(store.pasteNext(accessibilityTrusted: false, postPaste: { false }) == .copiedOnly)
+        // Nothing new is copied, but time passes
+        store.captureNow(at: start.addingTimeInterval(store.limits.maxAge + 10))
+        #expect(!store.entries.contains { $0.text == "third" })
+        #expect(store.queuedIDs.isEmpty)
+    }
+}
+
+private final class BatteryBox: @unchecked Sendable {
+    var value = BatteryStatus(isOnBattery: false, percent: 100)
 }

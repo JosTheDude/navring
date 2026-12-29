@@ -9,7 +9,7 @@ private func cleanKeyboardTapCallback(proxy: CGEventTapProxy,
                                       refcon: UnsafeMutableRawPointer?) -> Unmanaged<CGEvent>? {
     guard let refcon else { return Unmanaged.passUnretained(event) }
     let bridge = Unmanaged<CleanKeyboardTapBridge>.fromOpaque(refcon).takeUnretainedValue()
-    let decision = bridge.engine.decision(for: type, event: event, at: Date().timeIntervalSince1970)
+    let decision = bridge.engine.decision(for: type, event: event, at: CleanKeyboardConfiguration.clock())
     // Swallowing the event that completes the unlock gesture is deliberate: all earlier Command-key
     // transitions were swallowed too, so passing only this one could leave apps with a partial modifier change.
     return decision == .pass ? Unmanaged.passUnretained(event) : nil
@@ -100,7 +100,7 @@ final class CleanKeyboardTapBridge: @unchecked Sendable {
             left: flags & UInt64(CommandDeviceMask.left) != 0,
             right: flags & UInt64(CommandDeviceMask.right) != 0
         )
-        let now = Date().timeIntervalSince1970
+        let now = CleanKeyboardConfiguration.clock()
         bridge.engine.start(configuration: configuration, at: now, initialCommands: commands, onEnd: endHandler)
 
         self.bridge = bridge
@@ -155,14 +155,16 @@ final class CleanKeyboardTapBridge: @unchecked Sendable {
 
     private func startTimer() {
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
     }
 
     private func tick() {
         guard isLocked, let bridge else { return }
-        let now = Date().timeIntervalSince1970
+        let now = CleanKeyboardConfiguration.clock()
         _ = bridge.engine.unlockIfCommandHoldComplete(at: now)
         _ = bridge.engine.expireIfNeeded(at: now)
         remaining = bridge.engine.remaining(at: now)

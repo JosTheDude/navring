@@ -30,9 +30,16 @@ cask "navring" do
 
   uninstall quit: "io.github.josthedude.Navring"
 
-  zap trash: [
-    "~/Library/Application Support/Navring",
-    "~/Library/Preferences/io.github.josthedude.Navring.plist",
-  ]
+  # The folder in the trash list holds the note that sleep must be turned back on, so that happens first. The rule
+  # installed for lid-closed mode allows exactly this command without a password.
+  zap script: {
+        executable: "/bin/sh",
+        args:       ["-c", "! test -e /etc/sudoers.d/navring-\$(id -u) || sudo -n /usr/bin/pmset -a disablesleep 0"],
+      },
+      delete: "/etc/sudoers.d/navring-*",
+      trash:  [
+        "~/Library/Application Support/Navring",
+        "~/Library/Preferences/io.github.josthedude.Navring.plist",
+      ]
 end
 CASK

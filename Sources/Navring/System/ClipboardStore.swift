@@ -69,7 +69,9 @@ enum ClipboardPasteOutcome: Equatable {
 
     @Published private(set) var entries: [ClipboardEntry] = []
     @Published private(set) var queuedIDs: [UUID] = []
-    @Published var isPaused = false
+    @Published var isPaused = false {
+        didSet { if oldValue && !isPaused { skipCurrentContents() } }
+    }
     @Published private(set) var isMonitoring = false
 
     let folder: URL
@@ -82,7 +84,15 @@ enum ClipboardPasteOutcome: Equatable {
     }
     var excludedBundleIDs: Set<String>
     private let sourceBundleID: () -> String?
+    /// Lets a test change the pasteboard at the worst moment.
+    var beforeRead: () -> Void = {}
     private var lastChangeCount: Int
+    private var lastFrontApp: String?
+    private var activatedSinceCapture: Set<String> = []
+    /// Set when saved history could not be read. The unreadable file is kept next to it.
+    private(set) var loadProblem: String?
+    /// The unreadable file could not be moved aside, so saving would erase it.
+    private var mustNotSave = false
     private var monitorTask: Task<Void, Never>?
 
     init(folder: URL,
@@ -108,10 +118,15 @@ enum ClipboardPasteOutcome: Equatable {
     deinit { monitorTask?.cancel() }
 
     private var entriesFile: URL { folder.appendingPathComponent("entries.json") }
+    private var damagedFiles: [URL] {
+        ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.lastPathComponent.hasPrefix("entries damaged") }
+    }
     private var imageFolder: URL { folder.appendingPathComponent("images") }
 
     func startMonitoring(pollInterval: Duration = .milliseconds(500)) {
         monitorTask?.cancel()
+        if !isMonitoring { skipCurrentContents() }
         isMonitoring = true
         monitorTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -128,23 +143,52 @@ enum ClipboardPasteOutcome: Equatable {
         isMonitoring = false
     }
 
+    /// Whatever was copied while recording was off stays out of the history.
+    private func skipCurrentContents() {
+        lastChangeCount = pasteboard.changeCount
+    }
+
+    /// Every app that came forward since the last read may have made the copy, even one that has already left again.
+    func noteActivated(_ bundleID: String?) {
+        if let bundleID { activatedSinceCapture.insert(bundleID) }
+    }
+
+    private func dropExpired(at date: Date) {
+        guard entries.contains(where: { !$0.starred && date.timeIntervalSince($0.createdAt) > limits.maxAge }) else { return }
+        enforceLimits(now: date)
+        save()
+    }
+
     /// Reads the pasteboard once. Returns false when nothing changed, the content is secret, or it is empty.
     @discardableResult
     func captureNow(at date: Date = Date()) -> Bool {
-        guard pasteboard.changeCount != lastChangeCount else { return false }
-        lastChangeCount = pasteboard.changeCount
+        dropExpired(at: date)
+        let frontApp = sourceBundleID()
+        // The copy may have happened just before an app switch, and an app can declare any source it likes, so all count.
+        var candidates = activatedSinceCapture.union([frontApp, lastFrontApp].compactMap { $0 })
+        activatedSinceCapture.removeAll()
+        lastFrontApp = frontApp
+        let changeCount = pasteboard.changeCount
+        guard changeCount != lastChangeCount else { return false }
+        lastChangeCount = changeCount
         guard !isPaused, !shouldSkipPasteboard() else { return false }
-        let declaredSource = pasteboard.string(forType: Self.sourceType)?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let source = declaredSource?.isEmpty == false ? declaredSource : sourceBundleID()
-        if let source, excludedBundleIDs.contains(source.lowercased()) { return false }
+        // Every item can name its own source.
+        let declaredSources = (pasteboard.pasteboardItems ?? [])
+            .compactMap { $0.string(forType: Self.sourceType)?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let source = declaredSources.first ?? frontApp
+        candidates.formUnion(declaredSources)
+        if candidates.contains(where: { excludedBundleIDs.contains($0.lowercased()) }) { return false }
+        beforeRead()
         guard let content = readPasteboard() else { return false }
+        // Another app wrote while this was reading: the checks above were about different contents. The next poll reads it.
+        guard pasteboard.changeCount == changeCount else { return false }
         insert(content, sourceBundleID: source, at: date)
         return true
     }
 
     private func shouldSkipPasteboard() -> Bool {
-        let types = Set(pasteboard.types ?? [])
+        let types = Set((pasteboard.types ?? []) + (pasteboard.pasteboardItems ?? []).flatMap(\.types))
         return types.contains(Self.concealedType) || types.contains(Self.transientType) || types.contains(Self.generatedType)
     }
 
@@ -257,12 +301,19 @@ enum ClipboardPasteOutcome: Equatable {
         }
         entries = (starred + keptUnstarred).sorted(by: { $0.createdAt > $1.createdAt })
         for entry in removed { removeImage(for: entry) }
+        let gone = Set(removed.map(\.id))
+        queuedIDs.removeAll { gone.contains($0) }
     }
 
     func entry(withID id: UUID) -> ClipboardEntry? { entries.first { $0.id == id } }
 
     func imageURL(for entry: ClipboardEntry) -> URL? {
-        entry.imageFileName.map { imageFolder.appendingPathComponent($0) }
+        entry.imageFileName.flatMap { Self.isImageName($0) ? imageFolder.appendingPathComponent($0) : nil }
+    }
+
+    /// The name comes from a file on disk. Anything but a name this store made could point outside its folder.
+    private nonisolated static func isImageName(_ name: String) -> Bool {
+        name.hasSuffix(".png") && UUID(uuidString: String(name.dropLast(4))) != nil
     }
 
     func setStarred(_ starred: Bool, for id: UUID) {
@@ -283,7 +334,15 @@ enum ClipboardPasteOutcome: Equatable {
         let removing = entries.filter { includeStarred || !$0.starred }
         entries.removeAll { includeStarred || !$0.starred }
         for entry in removing { removeImage(for: entry) }
-        if includeStarred { queuedIDs.removeAll() } else {
+        if includeStarred {
+            queuedIDs.removeAll()
+            // Also what no entry points to any more: the damaged copies, and pictures only they mention.
+            for file in damagedFiles { try? FileManager.default.removeItem(at: file) }
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: imageFolder.path)) ?? [] where Self.isImageName(name) {
+                try? FileManager.default.removeItem(at: imageFolder.appendingPathComponent(name))
+            }
+            mustNotSave = false
+        } else {
             let remaining = Set(entries.map(\.id))
             queuedIDs.removeAll { !remaining.contains($0) }
         }
@@ -304,13 +363,6 @@ enum ClipboardPasteOutcome: Equatable {
         let outcome = paste(current, accessibilityTrusted: accessibilityTrusted, postPaste: postPaste)
         guard outcome != .unavailable else { return outcome }
         queuedIDs.removeFirst()
-        if let nextID = queuedIDs.first {
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .milliseconds(250))
-                guard let self, self.queuedIDs.first == nextID, let next = self.entry(withID: nextID) else { return }
-                _ = self.writeToPasteboard(next)
-            }
-        }
         return outcome
     }
 
@@ -339,27 +391,46 @@ enum ClipboardPasteOutcome: Equatable {
             pasteboard.clearContents()
             return pasteboard.setData(data, forType: .png)
         case .file:
-            let urls = entry.filePaths
-                .filter { FileManager.default.fileExists(atPath: $0) }
-                .map { NSURL(fileURLWithPath: $0) }
-            guard !urls.isEmpty else { return false }
+            // Pasting only the ones that are left would look like it worked.
+            guard !entry.filePaths.isEmpty,
+                  entry.filePaths.allSatisfy({ FileManager.default.fileExists(atPath: $0) }) else { return false }
             pasteboard.clearContents()
-            return pasteboard.writeObjects(urls)
+            return pasteboard.writeObjects(entry.filePaths.map { NSURL(fileURLWithPath: $0) })
+        }
+    }
+
+    /// One unreadable entry must not cost the others.
+    private struct SavedEntry: Decodable {
+        let entry: ClipboardEntry?
+        init(from decoder: Decoder) {
+            let decoded = try? ClipboardEntry(from: decoder)
+            entry = decoded?.imageFileName.map(ClipboardStore.isImageName) == false ? nil : decoded
         }
     }
 
     private func load() {
-        guard let data = try? Data(contentsOf: entriesFile) else { return }
+        guard FileManager.default.fileExists(atPath: entriesFile.path) else { return }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        let decoded = (try? decoder.decode([ClipboardEntry].self, from: data)) ?? []
+        let saved = (try? Data(contentsOf: entriesFile)).flatMap { try? decoder.decode([SavedEntry].self, from: $0) }
+        let decoded = (saved ?? []).compactMap(\.entry)
+        if saved == nil || decoded.count < (saved?.count ?? 0) {
+            // The next save would erase what could not be read, so it is moved aside first.
+            do {
+                try FileManager.default.moveItem(at: entriesFile, to: folder.appendingPathComponent("entries damaged \(UUID().uuidString).json"))
+                loadProblem = "Some of it could not be read. Clear all in Settings, Clipboard also deletes the damaged copy."
+            } catch {
+                mustNotSave = true
+                loadProblem = "Some of it could not be read. New copies are not kept after Navring quits until you choose Clear all in Settings, Clipboard."
+            }
+        }
         entries = decoded.filter { entry in
             entry.imageFileName.map { FileManager.default.fileExists(atPath: imageFolder.appendingPathComponent($0).path) } ?? true
         }.sorted { $0.createdAt > $1.createdAt }
     }
 
     private func save() {
-        guard let data = try? JSONEncoder.makeEncoder().encode(entries) else { return }
+        guard !mustNotSave, let data = try? JSONEncoder.makeEncoder().encode(entries) else { return }
         try? secureWrite(data, to: entriesFile)
     }
 

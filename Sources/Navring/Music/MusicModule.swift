@@ -11,6 +11,15 @@ enum MusicModule: Module {
                 isOn: { MusicController.shared.isVisible },
                 run: { _ in MusicController.shared.toggleVisible() }
             ),
+            // The player opens on hover. These reach it from the keyboard.
+            RingItem(id: "system.music.open", title: "Open player", symbol: "music.note.list", rings: [.starter],
+                     run: { _ in MusicWindowController.shared.openForKeyboard() }),
+            RingItem(id: "system.music.playPause", title: "Play or pause", symbol: "playpause", rings: [.starter],
+                     run: { _ in MusicController.shared.playPause() }),
+            RingItem(id: "system.music.next", title: "Next song", symbol: "forward.end", rings: [.starter],
+                     run: { _ in MusicController.shared.nextTrack() }),
+            RingItem(id: "system.music.previous", title: "Previous song", symbol: "backward.end", rings: [.starter],
+                     run: { _ in MusicController.shared.previousTrack() }),
         ]
     }
 

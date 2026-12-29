@@ -7,6 +7,7 @@ import SwiftUI
     let store: ClipboardStore
     private weak var historyWindow: NSWindow?
     private var pasteTarget: NSRunningApplication?
+    private var appSwitchObserver: NSObjectProtocol?
 
     private init() {
         let folder = AwakeController.defaultSupportFolder().appendingPathComponent("Clipboard", isDirectory: true)
@@ -19,10 +20,25 @@ import SwiftUI
 
     func start() {
         applySettings()
+        // Reads at every app switch, so a copy is always checked against the app it came from.
+        appSwitchObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let app = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier
+            MainActor.assumeIsolated {
+                guard let self, self.store.isMonitoring else { return }
+                self.store.noteActivated(app)
+                // After any other activation that is already waiting: the copy may have come from that app.
+                Task { self.store.captureNow() }
+            }
+        }
+        if let problem = store.loadProblem { Jobs.note("Clipboard history was damaged", detail: problem) }
     }
 
     func stop() {
         store.stopMonitoring()
+        if let appSwitchObserver { NSWorkspace.shared.notificationCenter.removeObserver(appSwitchObserver) }
+        appSwitchObserver = nil
     }
 
     func applySettings() {
@@ -56,9 +72,9 @@ import SwiftUI
     }
 
     func paste(_ entry: ClipboardEntry) {
-        performAfterReturningToPasteTarget {
-            let trusted = ClipboardPastePoster.accessibilityTrusted()
-            switch self.store.paste(entry, accessibilityTrusted: trusted, postPaste: ClipboardPastePoster.postCommandV) {
+        returnToPasteTarget { targetIsFront in
+            let trusted = targetIsFront && ClipboardPastePoster.accessibilityTrusted()
+            switch self.store.paste(entry, accessibilityTrusted: trusted, postPaste: self.postToTarget) {
             case .pasted: Jobs.note("Pasted")
             case .copiedOnly: Jobs.note("Copied. Press Command-V")
             case .unavailable: Jobs.fail("That clipboard item could not be copied.")
@@ -67,29 +83,44 @@ import SwiftUI
     }
 
     func pasteNextInQueue() {
-        performAfterReturningToPasteTarget {
-            let trusted = ClipboardPastePoster.accessibilityTrusted()
-            switch self.store.pasteNext(accessibilityTrusted: trusted, postPaste: ClipboardPastePoster.postCommandV) {
-            case .pasted:
-                Jobs.note(self.store.queuedIDs.isEmpty ? "Paste queue finished" : "Pasted. Next queue item is ready")
-            case .copiedOnly: Jobs.note("Copied. Press Command-V")
+        returnToPasteTarget { targetIsFront in
+            let trusted = targetIsFront && ClipboardPastePoster.accessibilityTrusted()
+            let outcome = self.store.pasteNext(accessibilityTrusted: trusted, postPaste: self.postToTarget)
+            let left = self.store.queuedIDs.count
+            let detail = left == 0 ? "That was the last item in the queue" : "\(left) left in the queue"
+            switch outcome {
+            case .pasted: Jobs.note("Pasted", detail: detail)
+            case .copiedOnly: Jobs.note("Copied. Press Command-V", detail: detail)
             case .unavailable: Jobs.fail("That clipboard item could not be copied.")
             case nil: Jobs.note("Paste queue is empty")
             }
         }
     }
 
-    /// Command-V must reach the app that was in front before the ring, not Navring's history window.
-    private func performAfterReturningToPasteTarget(_ action: @escaping @MainActor () -> Void) {
+    /// Reading a large picture takes time, and the person may have switched apps meanwhile.
+    private func postToTarget() -> Bool {
+        guard let pasteTarget, !pasteTarget.isTerminated,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pasteTarget.processIdentifier else { return false }
+        return ClipboardPastePoster.postCommandV()
+    }
+
+    /// Command-V must reach the app that was in front before the ring. When that app has quit or does not come forward,
+    /// the item is only copied: what is on the clipboard may be private.
+    private func returnToPasteTarget(_ action: @escaping @MainActor (_ targetIsFront: Bool) -> Void) {
         historyWindow?.orderOut(nil)
         guard let pasteTarget, !pasteTarget.isTerminated, pasteTarget != NSRunningApplication.current else {
-            action()
+            action(false)
             return
         }
         pasteTarget.activate()
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(150))
-            action()
+            var isFront = false
+            for _ in 0..<5 {
+                try? await Task.sleep(for: .milliseconds(150))
+                isFront = NSWorkspace.shared.frontmostApplication?.processIdentifier == pasteTarget.processIdentifier
+                if isFront { break }
+            }
+            action(isFront)
         }
     }
 }
@@ -165,7 +196,7 @@ struct ClipboardHistoryView: View {
                     Button("Clear queue") { store.clearQueue() }
                 }
                 Button(store.isPaused ? "Resume" : "Pause") { ClipboardCenter.shared.setPaused(!store.isPaused) }
-                Button(store.queuedIDs.isEmpty ? "Paste" : "Paste queue") { pasteSelected() }.keyboardShortcut(.defaultAction)
+                Button(store.queuedIDs.isEmpty ? "Paste" : "Paste next") { pasteSelected() }.keyboardShortcut(.defaultAction)
             }
             .padding(10)
         }

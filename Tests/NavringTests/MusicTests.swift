@@ -102,6 +102,10 @@ import Testing
         #expect(snapshot?.state == .stopped)
         #expect(snapshot?.track == nil)
         #expect(MusicScriptBridge.parseStatus("bad", kind: .appleMusic) == nil)
+        let extraField = ["playing", "A", "B", "C", "D", "1000", "0"].joined(separator: "\u{1e}")
+        #expect(MusicScriptBridge.parseStatus(extraField, kind: .appleMusic) == nil)
+        let absurd = ["playing", "A", "B", "C", "1e30", "nan"].joined(separator: "\u{1e}")
+        #expect(MusicScriptBridge.parseStatus(absurd, kind: .appleMusic)?.track?.duration == 0)
     }
 
     @Test func lrclibRequestSendsOnlyAllowedMetadata() throws {

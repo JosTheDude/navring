@@ -12,7 +12,7 @@ import SwiftUI
             Section("Keep Awake") {
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     HStack {
-                        Text(controller.isActive ? "On" : "Off")
+                        Text(controller.isActive ? "On" : controller.sleepStillDisabled ? "Off, but the Mac still cannot sleep" : "Off")
                         Spacer()
                         if let remaining = controller.timeRemaining(at: context.date) {
                             Text(Self.format(remaining)).foregroundStyle(.secondary)

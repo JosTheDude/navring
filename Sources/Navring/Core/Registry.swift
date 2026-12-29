@@ -6,7 +6,8 @@ import AppKit
         SystemModule.self, MusicModule.self, KeyboardModule.self,
     ]
 
-    static let items: [RingItem] = modules.flatMap { $0.items }
+    /// Computed so a custom slice shows up as soon as it is added or edited.
+    static var items: [RingItem] { modules.flatMap { $0.items } }
 
     /// Top-level slices, in order, clockwise from 12 o'clock. Anything a ring can do that is not listed lands in More
     /// (called Utilities in the Starter ring).

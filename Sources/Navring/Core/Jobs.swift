@@ -5,7 +5,8 @@ struct JobResult {
     var detail: String?
     var urls: [URL] = []
     /// Offered as an Undo button on the card.
-    var undo: (@Sendable () throws -> Void)?
+    /// What it returns replaces the card, such as "Undone" with a note about new names.
+    var undo: (@Sendable () throws -> JobResult)?
 }
 
 /// Runs work off the main thread behind a progress card, then shows the result or the error on the same card.
@@ -26,8 +27,42 @@ struct JobResult {
         card.cancel = { task.cancel() }
     }
 
+    /// One failure does not stop the rest, and cancelling keeps what is already finished. Each file may give several results.
+    nonisolated static func batchMany(_ urls: [URL],
+                                  progress: @escaping @Sendable (Double) -> Void,
+                                  message: (Int) -> String,
+                                  _ work: (URL, @escaping @Sendable (Double) -> Void) async throws -> [URL]) async throws -> JobResult {
+        var finished = 0
+        var outputs: [URL] = []
+        var notes: [String] = []
+        for (index, url) in urls.enumerated() {
+            do {
+                try Task.checkCancellation()
+                outputs += try await work(url) { progress((Double(index) + $0) / Double(urls.count)) }
+                finished += 1
+            } catch {
+                if error is CancellationError || Task.isCancelled {
+                    if outputs.isEmpty { throw CancellationError() }
+                    notes.append("Stopped early.")
+                    break
+                }
+                notes.append(urls.count == 1 ? error.localizedDescription : "\(url.lastPathComponent): \(error.localizedDescription)")
+            }
+            progress(Double(index + 1) / Double(urls.count))
+        }
+        if outputs.isEmpty { throw ToolError(notes.joined(separator: " ")) }
+        return JobResult(message: message(finished), detail: notes.isEmpty ? nil : notes.joined(separator: " "), urls: outputs)
+    }
+
+    nonisolated static func batch(_ urls: [URL],
+                                  progress: @escaping @Sendable (Double) -> Void,
+                                  message: (Int) -> String,
+                                  _ work: (URL, @escaping @Sendable (Double) -> Void) async throws -> URL) async throws -> JobResult {
+        try await batchMany(urls, progress: progress, message: message) { [try await work($0, $1)] }
+    }
+
     /// For results that need no work, such as "Path copied".
-    static func note(_ message: String, detail: String? = nil, urls: [URL] = [], undo: (@Sendable () throws -> Void)? = nil) {
+    static func note(_ message: String, detail: String? = nil, urls: [URL] = [], undo: (@Sendable () throws -> JobResult)? = nil) {
         ToastCenter.shared.add(message).finish(JobResult(message: message, detail: detail, urls: urls, undo: undo))
     }
 

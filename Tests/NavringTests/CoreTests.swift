@@ -25,9 +25,47 @@ import Testing
         #expect(Output.sibling(of: source, suffix: "compressed").lastPathComponent == "a compressed.png")
     }
 
+    @Test func cancelledWriteSavesNothing() async throws {
+        let destination = Output.temporary(ext: "txt")
+        await #expect(throws: CancellationError.self) {
+            try await Task {
+                try await Output.write(to: destination) { temp in
+                    try Data("x".utf8).write(to: temp)
+                    withUnsafeCurrentTask { $0?.cancel() }
+                }
+            }.value
+        }
+        #expect(!FileManager.default.fileExists(atPath: destination.path))
+    }
+
     @MainActor @Test func itemIDsAreUnique() {
         func flatten(_ items: [RingItem]) -> [RingItem] { items + items.flatMap { flatten($0.children) } }
         let ids = flatten(Registry.items).map(\.id)
         #expect(Set(ids).count == ids.count)
+    }
+}
+
+extension CoreTests {
+    @Test func aFolderMadeMeanwhileIsNotReplaced() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let target = root.appendingPathComponent("parts")
+        var made: FileIdentity?
+        #expect(throws: (any Error).self) {
+            try Output.writeFolder(to: target) { _ in
+                try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
+                made = FileIdentity.at(target)
+            }
+        }
+        #expect(made != nil && FileIdentity.at(target) == made)
+    }
+
+    @MainActor @Test func aCardThatWasUndoneIsNotRemovedByItsOldTimer() async throws {
+        let card = Toast("x")
+        card.finish(JobResult(message: "Moved", undo: { JobResult(message: "Undone") }))
+        card.performUndo()
+        for _ in 0..<100 where card.state != .done { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(card.title == "Undone")
     }
 }
