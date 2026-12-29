@@ -209,7 +209,7 @@ struct AnnotateToolView: View {
                         }
                     }
                     .frame(width: 185)
-                    ColorPicker("Colour", selection: $color)
+                    LabeledColorButton(title: "Colour", selection: $color)
                     HStack {
                         Text("Width")
                         Slider(value: $lineWidth, in: 2...20).frame(width: 120).accessibilityLabel("Annotation width")

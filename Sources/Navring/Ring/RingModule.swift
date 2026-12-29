@@ -92,6 +92,9 @@ enum RingModule: Module {
                 .frame(width: 680, height: 680)
             )
         })
+        result.append(Snapshot(name: "color-editor", size: CGSize(width: 248, height: 236)) {
+            AnyView(ColorEditor(selection: .constant(Color(hex: "#7A5CFF") ?? .purple)))
+        })
         result.append(Snapshot(name: "job-cards", size: CGSize(width: 348, height: 360)) {
             let working = Toast("Compressing 3 images"), done = Toast("Moved to the Trash"), failed = Toast("Compress")
             working.progress = 0.4

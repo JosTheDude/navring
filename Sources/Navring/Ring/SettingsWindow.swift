@@ -233,9 +233,7 @@ struct LookSettingsView: View {
                         ForEach(Look.accents, id: \.hex) { accent in
                             swatch(accent.name, accent.hex)
                         }
-                        AccentColorWell(hex: $accentHex)
-                            .frame(width: 44, height: 24)
-                            .accessibilityLabel("Custom accent colour")
+                        customSwatch
                     }
                 }
                 Toggle("Show slice labels", isOn: $settings.showsLabels)
@@ -280,47 +278,35 @@ struct LookSettingsView: View {
         .accessibilityLabel("Preview")
     }
 
+    /// A colour wheel until a colour of your own is chosen, then that colour.
+    private var customSwatch: some View {
+        let isCustom = !Look.accents.contains { $0.hex == accentHex }
+        let accent = Binding(
+            get: { Color(hex: accentHex) ?? .white },
+            set: { if let hex = HexColor.hex(from: NSColor($0)) { accentHex = hex } }
+        )
+        let wheel = AngularGradient(colors: (0...6).map { Color(hue: Double($0) / 6, saturation: 0.75, brightness: 1) }, center: .center)
+        return ColorButton(title: "Custom accent colour", selection: accent) {
+            dot(isCustom ? AnyShapeStyle(accent.wrappedValue) : AnyShapeStyle(wheel), selected: isCustom)
+        }
+    }
+
+    private func dot(_ fill: some ShapeStyle, selected: Bool) -> some View {
+        Circle()
+            .fill(fill)
+            .frame(width: 18, height: 18)
+            .padding(3)
+            .overlay(Circle().strokeBorder(.white.opacity(selected ? 0.9 : 0), lineWidth: 1.5).scaleEffect(selected ? 1 : 0.7))
+            .contentShape(Circle())
+    }
+
     private func swatch(_ name: String, _ hex: String) -> some View {
         let selected = accentHex == hex
-        return Button { accentHex = hex } label: {
-            Circle()
-                .fill(Color(hex: hex) ?? .white)
-                .frame(width: 18, height: 18)
-                .padding(3)
-                .overlay(Circle().strokeBorder(.white.opacity(selected ? 0.9 : 0), lineWidth: 1.5).scaleEffect(selected ? 1 : 0.7))
-                .contentShape(Circle())
-        }
+        return Button { accentHex = hex } label: { dot(Color(hex: hex) ?? .white, selected: selected) }
         .buttonStyle(.plain)
         .help(name)
         .accessibilityLabel(name)
         .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-}
-
-struct AccentColorWell: NSViewRepresentable {
-    @Binding var hex: String
-
-    func makeCoordinator() -> Coordinator { Coordinator(hex: $hex) }
-
-    func makeNSView(context: Context) -> NSColorWell {
-        let well = NSColorWell()
-        well.color = NSColor(hex: hex) ?? .white
-        well.target = context.coordinator
-        well.action = #selector(Coordinator.changed(_:))
-        return well
-    }
-
-    func updateNSView(_ well: NSColorWell, context: Context) {
-        context.coordinator.hex = $hex
-        if well.color.hexString != hex { well.color = NSColor(hex: hex) ?? .white }
-    }
-
-    final class Coordinator: NSObject {
-        var hex: Binding<String>
-        init(hex: Binding<String>) { self.hex = hex }
-        @objc func changed(_ sender: NSColorWell) {
-            if let value = sender.color.hexString { hex.wrappedValue = value }
-        }
     }
 }
 
@@ -622,23 +608,5 @@ struct CustomSliceEditor: View {
             payload = url.path
             if title.isEmpty { title = url.deletingPathExtension().lastPathComponent }
         }
-    }
-}
-
-private extension NSColor {
-    convenience init?(hex: String) {
-        let digits = hex.hasPrefix("#") ? String(hex.dropFirst()) : hex
-        guard digits.count == 6, let number = UInt32(digits, radix: 16) else { return nil }
-        self.init(
-            srgbRed: CGFloat(number >> 16 & 255) / 255,
-            green: CGFloat(number >> 8 & 255) / 255,
-            blue: CGFloat(number & 255) / 255,
-            alpha: 1
-        )
-    }
-
-    var hexString: String? {
-        guard let rgb = usingColorSpace(.sRGB) else { return nil }
-        return String(format: "#%02X%02X%02X", Int((rgb.redComponent * 255).rounded()), Int((rgb.greenComponent * 255).rounded()), Int((rgb.blueComponent * 255).rounded()))
     }
 }

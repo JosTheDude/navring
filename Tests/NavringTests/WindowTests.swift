@@ -17,6 +17,19 @@ import Testing
         #expect(height >= FirstRunView.size.height && height < FirstRunView.size.height + 40)
     }
 
+    @Test func colourHandlesStayPutWhenAColourCannotDescribeThem() throws {
+        var hsb = HSB(hue: 0.6, saturation: 0.8, brightness: 0.5)
+        hsb.adopt(.white)
+        #expect(hsb.hex == "#FFFFFF" && hsb.hue == 0.6)
+        hsb.saturation = 0.8
+        hsb.adopt(.black)
+        #expect(hsb.hex == "#000000" && hsb.hue == 0.6 && hsb.saturation == 0.8)
+        for hex in ["#FFB340", "#A9DDF7", "#7A5CFF", "#010203"] {
+            hsb.adopt(try #require(HexColor.color(from: hex)))
+            #expect(hsb.hex == hex)
+        }
+    }
+
     @Test func automationNeedsEveryAppAndSurvivesAnIdleSystemEvents() {
         let permissions = Permissions()
         let finder = "com.apple.finder", events = "com.apple.systemevents"

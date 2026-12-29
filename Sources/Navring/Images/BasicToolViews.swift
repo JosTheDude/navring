@@ -349,9 +349,9 @@ struct BackgroundAddToolView: View {
         } controls: {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    ColorPicker("Background", selection: $color)
+                    LabeledColorButton(title: "Background", selection: $color)
                     Toggle("Gradient", isOn: $useGradient)
-                    ColorPicker("Gradient end", selection: $gradientColor).disabled(!useGradient)
+                    LabeledColorButton(title: "Gradient end", selection: $gradientColor).disabled(!useGradient)
                 }
                 HStack {
                     Text("Padding")
@@ -463,7 +463,7 @@ struct CollageToolView: View {
                     Slider(value: $spacing, in: 0...120).accessibilityLabel("Spacing")
                     Text("\(Int(spacing)) px").frame(width: 52, alignment: .trailing)
                 }
-                ColorPicker("Background", selection: $background)
+                LabeledColorButton(title: "Background", selection: $background)
                 Picker("Format", selection: $format) {
                     Text("JPG").tag(ImageFormat.jpg)
                     Text("PNG").tag(ImageFormat.png)
