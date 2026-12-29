@@ -19,18 +19,20 @@ import SwiftUI
         let window = makeWindow()
         let delegate = WindowDelegate {
             UserDefaults.standard.set(true, forKey: "ring.firstRunComplete")
+            UserDefaults.standard.removeObject(forKey: FirstRunView.pageKey)
             Self.window = nil
             Self.delegate = nil
         }
         window.delegate = delegate
         self.delegate = delegate
         self.window = window
+        Task { await Permissions.launchSystemEvents() }
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
     }
 
     static func makeWindow() -> NSWindow {
-        let window = ToolWindow.make("Welcome to Navring", size: FirstRunView.size, resizable: false, FirstRunView { Self.window?.close() })
+        let window = ToolWindow.make("Welcome to Navring", size: FirstRunView.size, resizable: false, FirstRunView(finish: { Self.window?.close() }))
         window.appearance = NSAppearance(named: .darkAqua) // the text is white
         return window
     }
@@ -44,7 +46,75 @@ import SwiftUI
 
 struct FirstRunView: View {
     static let size = CGSize(width: 720, height: 540)
+    /// Saved, because macOS can quit and reopen the app when Screen Recording is allowed.
+    static let pageKey = "ring.firstRunPage"
     let finish: () -> Void
+    @State private var page: Int
+
+    init(page: Int = UserDefaults.standard.integer(forKey: Self.pageKey), finish: @escaping () -> Void) {
+        self.finish = finish
+        _page = State(initialValue: page)
+    }
+
+    var body: some View {
+        Group {
+            if page == 0 {
+                FirstRunGestures { show(1) }
+            } else {
+                FirstRunPermissions(back: { show(0) }, finish: finish)
+            }
+        }
+        .foregroundStyle(.white.opacity(0.94))
+        .accessibilityElement(children: .contain)
+    }
+
+    private func show(_ page: Int) {
+        self.page = page
+        UserDefaults.standard.set(page, forKey: Self.pageKey)
+    }
+}
+
+private struct FirstRunPermissions: View {
+    let back: () -> Void
+    let finish: () -> Void
+    @State private var arrived = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Let Navring help")
+                .font(.system(size: 30, weight: .semibold))
+                .modifier(Arrival(arrived: arrived, order: 0))
+            Text("Allow what you want to use. The rings open without any of these, and you can change them later in Settings.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 6)
+                .modifier(Arrival(arrived: arrived, order: 0))
+            VStack(alignment: .leading, spacing: 24) { PermissionRows() }
+                .padding(20)
+                .background(.quaternary.opacity(0.28), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.09), lineWidth: 0.7))
+                .padding(.top, 26)
+                .modifier(Arrival(arrived: arrived, order: 1))
+            Spacer(minLength: 20)
+            HStack {
+                Button("Back", action: back)
+                Spacer()
+                Button("Start using Navring", action: finish)
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+            }
+            .modifier(Arrival(arrived: arrived, order: 2))
+        }
+        .padding(.horizontal, 28)
+        .padding(.top, 52)
+        .padding(.bottom, 18)
+        .onAppear { arrived = true }
+    }
+}
+
+private struct FirstRunGestures: View {
+    let next: () -> Void
     @State private var arrived = false
     @ObservedObject private var settings = RingSettings.shared
     private var dragKeys: String { settings.keys(for: .drag).title }
@@ -112,7 +182,7 @@ struct FirstRunView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button("Start using Navring", action: finish)
+                Button("Continue", action: next)
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
             }
@@ -121,8 +191,6 @@ struct FirstRunView: View {
             .modifier(Arrival(arrived: arrived, order: 3))
         }
         .onAppear { arrived = true }
-        .foregroundStyle(.white.opacity(0.94))
-        .accessibilityElement(children: .contain)
     }
 
     private func gesture(title: String, shortcut: RingShortcut, body: String) -> some View {

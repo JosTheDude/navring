@@ -16,6 +16,7 @@ import UniformTypeIdentifiers
         window.styleMask.insert(.miniaturizable)
         window.contentMinSize = CGSize(width: 760, height: 500)
         self.window = window
+        Task { await Permissions.launchSystemEvents() }
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
     }
@@ -86,7 +87,6 @@ struct GeneralSettingsView: View {
     @ObservedObject private var settings = RingSettings.shared
     @State private var launchAtLogin = LaunchAtLogin.isEnabled
     @State private var launchError: String?
-    @State private var accessibilityTrusted = PermissionStatus.accessibilityTrusted
 
     var body: some View {
         Form {
@@ -133,24 +133,7 @@ struct GeneralSettingsView: View {
             }
 
             Section("Permissions") {
-                HStack(spacing: 10) {
-                    Image(systemName: accessibilityTrusted ? "checkmark.shield" : "exclamationmark.shield")
-                        .foregroundStyle(accessibilityTrusted ? .green : .orange)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(accessibilityTrusted ? "Accessibility access is on" : "Accessibility access is off")
-                        Text("The ring works without it using a low-rate poll. Access makes modifier and key detection immediate.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    if !accessibilityTrusted {
-                        Button("Grant access") {
-                            PermissionStatus.promptForAccessibility()
-                            refreshPermissionSoon()
-                        }
-                    }
-                    Button("Refresh") { accessibilityTrusted = PermissionStatus.accessibilityTrusted }
-                }
+                PermissionRows()
             }
         }
         .formStyle(.grouped)
@@ -165,13 +148,6 @@ struct GeneralSettingsView: View {
             }
             Spacer()
             ShortcutButton(shortcut: shortcut)
-        }
-    }
-
-    private func refreshPermissionSoon() {
-        Task {
-            try? await Task.sleep(for: .seconds(1))
-            accessibilityTrusted = PermissionStatus.accessibilityTrusted
         }
     }
 }

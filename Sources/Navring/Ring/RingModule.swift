@@ -116,9 +116,11 @@ enum RingModule: Module {
         result.append(Snapshot(name: "settings-custom-slice-editor", size: CGSize(width: 560, height: 430)) {
             AnyView(CustomSliceEditor(slice: nil) { _ in }.frame(width: 560, height: 430))
         })
-        result.append(Snapshot(name: "first-run", size: FirstRunView.size) {
-            AnyView(FirstRunView(finish: {}).frame(width: FirstRunView.size.width, height: FirstRunView.size.height))
-        })
+        for (page, name) in ["first-run", "first-run-permissions"].enumerated() {
+            result.append(Snapshot(name: name, size: FirstRunView.size) {
+                AnyView(FirstRunView(page: page, finish: {}).frame(width: FirstRunView.size.width, height: FirstRunView.size.height))
+            })
+        }
         return result
     }
 

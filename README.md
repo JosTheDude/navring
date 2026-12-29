@@ -45,7 +45,7 @@ export SIGN_IDENTITY="My Code Signing"
 
 ## Permissions
 
-macOS asks for each of these when you first use the feature that needs it. If Music or Spotify is already open, it asks about that one when Navring starts.
+The welcome window offers each of these, and so does Settings, General. Skip any of them and macOS asks when you first use the feature that needs it. If Music or Spotify is already open, it asks about that one when Navring starts.
 
 | Permission | Used for |
 | --- | --- |
