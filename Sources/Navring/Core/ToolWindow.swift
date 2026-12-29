@@ -6,19 +6,10 @@ import SwiftUI
 
     @discardableResult
     static func show<V: View>(_ title: String, size: CGSize, resizable: Bool = true, onClose: @escaping () -> Void = {}, @ViewBuilder _ view: () -> V) -> NSWindow {
-        var mask: NSWindow.StyleMask = [.titled, .closable, .fullSizeContentView]
-        if resizable { mask.insert(.resizable) }
-        let window = EscapableWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: mask, backing: .buffered, defer: false)
-        window.title = title
-        window.isReleasedWhenClosed = false
-        window.titlebarAppearsTransparent = true
+        let box = WindowBox()
+        let window = make(title, size: size, resizable: resizable, view().environment(\.closeTool) { [box] in box.window?.close() })
+        box.window = window
         window.level = .floating
-        window.contentView = NSHostingView(rootView: view().environment(\.closeTool) { [weak window] in window?.close() }
-            .frame(minWidth: resizable ? nil : size.width, minHeight: resizable ? nil : size.height)
-            .background(.regularMaterial))
-        window.setContentSize(size)
-        if resizable { window.contentMinSize = CGSize(width: size.width * 0.7, height: size.height * 0.7) }
-        window.center()
         let delegate = WindowDelegate { [weak window] in
             onClose()
             if let window { open[window] = nil }
@@ -29,6 +20,33 @@ import SwiftUI
         window.makeKeyAndOrderFront(nil)
         return window
     }
+
+    /// Builds a centred window without showing it. `size` is the room the view gets below the title bar.
+    static func make<V: View>(_ title: String, size: CGSize, resizable: Bool, _ view: V) -> EscapableWindow {
+        var mask: NSWindow.StyleMask = [.titled, .closable, .fullSizeContentView]
+        if resizable { mask.insert(.resizable) }
+        let window = EscapableWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: mask, backing: .buffered, defer: false)
+        window.title = title
+        window.isReleasedWhenClosed = false
+        window.titlebarAppearsTransparent = true
+        // SwiftUI's smallest height is for text wrapped as narrow as it goes, which can be taller than the screen. So a
+        // resizable window ignores it, and a fixed one pins the width first and may only grow to fit its text.
+        let full = CGSize(width: size.width, height: size.height + window.frame.height - window.contentLayoutRect.height)
+        if resizable {
+            let host = NSHostingView(rootView: view.frame(maxWidth: .infinity, maxHeight: .infinity).background(.regularMaterial))
+            host.sizingOptions = []
+            window.contentView = host
+            window.contentMinSize = CGSize(width: size.width * 0.7, height: size.height * 0.7)
+        } else {
+            window.contentView = NSHostingView(rootView: view.frame(width: size.width).frame(minHeight: size.height).background(.regularMaterial))
+        }
+        window.setContentSize(full)
+        window.center()
+        return window
+    }
+
+    /// Lets a view close the window it is about to be put in.
+    private final class WindowBox { weak var window: NSWindow? }
 
     private final class WindowDelegate: NSObject, NSWindowDelegate {
         let onClose: () -> Void

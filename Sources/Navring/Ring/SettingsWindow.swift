@@ -12,19 +12,9 @@ import UniformTypeIdentifiers
             return
         }
         let size = CGSize(width: 900, height: 600)
-        let window = EscapableWindow(
-            contentRect: NSRect(origin: .zero, size: size),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
-        )
-        window.title = "Navring settings"
-        window.titlebarAppearsTransparent = true
-        window.isReleasedWhenClosed = false
+        let window = ToolWindow.make("Navring settings", size: size, resizable: true, SettingsRootView())
+        window.styleMask.insert(.miniaturizable)
         window.contentMinSize = CGSize(width: 760, height: 500)
-        window.contentView = NSHostingView(rootView: SettingsRootView().background(.regularMaterial))
-        window.setContentSize(size)
-        window.center()
         self.window = window
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)

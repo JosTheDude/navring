@@ -674,6 +674,8 @@ import CoreGraphics
         guard !closing else { return }
         closing = true
         hoverTask?.cancel()
+        // Before the slices are cleared, so there is still a ring to animate away.
+        if animated { updatePanel(presented: false) }
         machine.ringClosed()
         starterOpenedByGesture = false
         mode = .none
@@ -681,9 +683,6 @@ import CoreGraphics
         hoverTarget = nil
         levels.removeAll()
         urls.removeAll()
-        if animated {
-            panel.update(view: visualView(presented: false, empty: true))
-        }
         self.panel = nil
         panel.dismiss(animated: animated, completion: completion)
     }
@@ -753,9 +752,9 @@ import CoreGraphics
         panel?.update(view: visualView(presented: presented))
     }
 
-    private func visualView(presented: Bool, empty: Bool = false) -> RingOverlayView {
+    private func visualView(presented: Bool) -> RingOverlayView {
         let look = Look.shared
-        let items = empty ? [] : visibleItems()
+        let items = visibleItems()
         let slices = items.map { item in
             RingVisualSlice(
                 id: item.id,
@@ -768,9 +767,7 @@ import CoreGraphics
         }
         let level = levels.last
         let centreTitle: String
-        if empty {
-            centreTitle = ""
-        } else if let highlighted = item(id: highlightedID) {
+        if let highlighted = item(id: highlightedID) {
             centreTitle = highlighted.title
         } else if items.isEmpty {
             centreTitle = "No slices yet"

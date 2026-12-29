@@ -586,9 +586,9 @@ struct SignPDFView: View {
             return
         }
         let destination = Output.sibling(of: source, suffix: "signed")
-        let savedInk = ink
+        let savedInk = ink, filled = formValues
         Jobs.run("Signing PDF") { _ in
-            try PDFSignEngine.sign(source, destination: destination, placements: placements, ink: savedInk, password: password, formValues: formValues, opened: opened)
+            try PDFSignEngine.sign(source, destination: destination, placements: placements, ink: savedInk, password: password, formValues: filled, opened: opened)
             return JobResult(message: "Saved signed copy", urls: [destination])
         }
         close()
