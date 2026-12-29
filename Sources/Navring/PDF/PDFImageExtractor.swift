@@ -1,11 +1,9 @@
-import AppKit
 import CoreGraphics
 import PDFKit
 
 struct PDFEmbeddedImage {
     var pageIndex: Int
     var frame: CGRect
-    var image: NSImage
     var pixelSize: CGSize
 }
 
@@ -54,7 +52,9 @@ private func pdfScanDo(scanner: CGPDFScannerRef, info: UnsafeMutableRawPointer?)
     var subtypePointer: UnsafePointer<CChar>?
     guard CGPDFDictionaryGetName(dictionary, "Subtype", &subtypePointer), let subtypePointer,
           String(cString: subtypePointer) == "Image" else { return }
-    guard let image = decodePDFImageStream(stream) else { return }
+    var widthValue = CGPDFInteger(0), heightValue = CGPDFInteger(0)
+    guard CGPDFDictionaryGetInteger(dictionary, "Width", &widthValue),
+          CGPDFDictionaryGetInteger(dictionary, "Height", &heightValue), widthValue > 0, heightValue > 0 else { return }
 
     let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
     let points = [
@@ -68,87 +68,25 @@ private func pdfScanDo(scanner: CGPDFScannerRef, info: UnsafeMutableRawPointer?)
         maxX = max(maxX, point.x); maxY = max(maxY, point.y)
     }
     let frame = CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
-    let pixelSize = image.cgImage(forProposedRect: nil, context: nil, hints: nil).map {
-        CGSize(width: $0.width, height: $0.height)
-    } ?? image.size
-    state.images.append(PDFEmbeddedImage(pageIndex: state.pageIndex, frame: frame, image: image, pixelSize: pixelSize))
-}
-
-private func decodePDFImageStream(_ stream: CGPDFStreamRef) -> NSImage? {
-    guard let dictionary = CGPDFStreamGetDictionary(stream) else { return nil }
-    var widthValue = CGPDFInteger(0), heightValue = CGPDFInteger(0), bitsValue = CGPDFInteger(8)
-    guard CGPDFDictionaryGetInteger(dictionary, "Width", &widthValue),
-          CGPDFDictionaryGetInteger(dictionary, "Height", &heightValue) else { return nil }
-    _ = CGPDFDictionaryGetInteger(dictionary, "BitsPerComponent", &bitsValue)
-    let width = Int(widthValue), height = Int(heightValue), bits = Int(bitsValue)
-    // Sizes come from the file: absurd ones would overflow the arithmetic below
-    guard (1...65_535).contains(width), (1...65_535).contains(height), bits == 8 else { return nil }
-
-    var format = CGPDFDataFormat.raw
-    guard let cfData = CGPDFStreamCopyData(stream, &format) else { return nil }
-    let data = cfData as Data
-
-    if format != .raw, let image = NSImage(data: data) {
-        return image
-    }
-
-    let pixels = width * height
-    guard pixels > 0 else { return nil }
-    let components: Int
-    if data.count >= pixels * 4 { components = 4 }
-    else if data.count >= pixels * 3 { components = 3 }
-    else if data.count >= pixels { components = 1 }
-    else { return nil }
-
-    let colorSpace: CGColorSpace
-    let bitmapInfo: CGBitmapInfo
-    let bytesPerRow = width * components
-    if components == 1 {
-        colorSpace = CGColorSpaceCreateDeviceGray()
-        bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue)
-    } else if components == 3 {
-        colorSpace = CGColorSpaceCreateDeviceRGB()
-        bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue)
-    } else {
-        colorSpace = CGColorSpaceCreateDeviceRGB()
-        bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue)
-    }
-    guard let provider = CGDataProvider(data: data.prefix(bytesPerRow * height) as CFData),
-          let cg = CGImage(width: width, height: height, bitsPerComponent: 8,
-                           bitsPerPixel: components * 8, bytesPerRow: bytesPerRow,
-                           space: colorSpace, bitmapInfo: bitmapInfo, provider: provider,
-                           decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return nil }
-    return NSImage(cgImage: cg, size: NSSize(width: width, height: height))
+    state.images.append(PDFEmbeddedImage(pageIndex: state.pageIndex, frame: frame, pixelSize: CGSize(width: widthValue, height: heightValue)))
 }
 
 enum PDFImageExtractor {
     static func images(in document: PDFDocument) -> [PDFEmbeddedImage] {
         var result: [PDFEmbeddedImage] = []
         for pageIndex in 0..<document.pageCount {
-            guard let page = document.page(at: pageIndex), let pdfPage = page.pageRef else { continue }
-            let contentStream = CGPDFContentStreamCreateWithPage(pdfPage)
-            guard let table = CGPDFOperatorTableCreate() else { continue }
-            let state = PDFImageScanState()
-            state.pageIndex = pageIndex
-            CGPDFOperatorTableSetCallback(table, "cm", pdfScanCM)
-            CGPDFOperatorTableSetCallback(table, "q", pdfScanPush)
-            CGPDFOperatorTableSetCallback(table, "Q", pdfScanPop)
-            CGPDFOperatorTableSetCallback(table, "Do", pdfScanDo)
-            let opaque = Unmanaged.passUnretained(state).toOpaque()
-            let scanner = CGPDFScannerCreate(contentStream, table, opaque)
-            _ = CGPDFScannerScan(scanner)
-            result.append(contentsOf: state.images)
+            guard let page = document.page(at: pageIndex) else { continue }
+            result.append(contentsOf: images(on: page, pageIndex: pageIndex))
         }
         return result
     }
 
-    static func pageHasImages(_ page: PDFPage) -> Bool {
-        guard let document = page.document, let pdfPage = page.pageRef else { return false }
-        let index = document.index(for: page)
+    static func images(on page: PDFPage, pageIndex: Int) -> [PDFEmbeddedImage] {
+        guard let pdfPage = page.pageRef else { return [] }
         let contentStream = CGPDFContentStreamCreateWithPage(pdfPage)
-        guard let table = CGPDFOperatorTableCreate() else { return false }
+        guard let table = CGPDFOperatorTableCreate() else { return [] }
         let state = PDFImageScanState()
-        state.pageIndex = index
+        state.pageIndex = pageIndex
         CGPDFOperatorTableSetCallback(table, "cm", pdfScanCM)
         CGPDFOperatorTableSetCallback(table, "q", pdfScanPush)
         CGPDFOperatorTableSetCallback(table, "Q", pdfScanPop)
@@ -156,6 +94,11 @@ enum PDFImageExtractor {
         let opaque = Unmanaged.passUnretained(state).toOpaque()
         let scanner = CGPDFScannerCreate(contentStream, table, opaque)
         _ = CGPDFScannerScan(scanner)
-        return !state.images.isEmpty
+        return state.images
+    }
+
+    static func pageHasImages(_ page: PDFPage) -> Bool {
+        guard let document = page.document else { return false }
+        return !images(on: page, pageIndex: document.index(for: page)).isEmpty
     }
 }

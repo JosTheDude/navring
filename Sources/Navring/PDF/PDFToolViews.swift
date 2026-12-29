@@ -108,14 +108,18 @@ struct PDFOrganizePageModel: Identifiable, Equatable {
 struct OrganizePDFView: View {
     let source: URL
     let password: String?
+    let opened: PDFInput?
     @State var document: PDFDocument
     @Environment(\.closeTool) private var close
     @State private var pages: [PDFOrganizePageModel]
     @State private var selection: UUID?
     @State private var dragging: PDFOrganizePageModel?
+    @State private var gridWidth: CGFloat = 720
+    @FocusState private var focusedPage: UUID?
 
-    init(source: URL, password: String?, document: PDFDocument) {
+    init(source: URL, password: String?, document: PDFDocument, opened: PDFInput? = nil) {
         self.source = source
+        self.opened = opened
         self.password = password
         self.document = document
         _pages = State(initialValue: (0..<document.pageCount).map { index in
@@ -127,47 +131,68 @@ struct OrganizePDFView: View {
 
     var body: some View {
         ToolLayout {
-            ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 132), spacing: 14)], spacing: 14) {
-                    ForEach(pages) { page in
-                        VStack(spacing: 7) {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 8).fill(.white)
-                                if let image = page.thumbnail {
-                                    Image(nsImage: image)
-                                        .resizable()
-                                        .scaledToFit()
-                                        .rotationEffect(.degrees(Double(page.rotation)))
-                                        .padding(4)
+            GeometryReader { geometry in
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 132), spacing: 14)], spacing: 14) {
+                        ForEach(pages) { page in
+                            VStack(spacing: 7) {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 8).fill(.white)
+                                    if let image = page.thumbnail {
+                                        Image(nsImage: image)
+                                            .resizable()
+                                            .scaledToFit()
+                                            .rotationEffect(.degrees(Double(page.rotation)))
+                                            .padding(4)
+                                    }
+                                    if page.rotation != 0 {
+                                        Text("rotated").font(.caption2.weight(.medium)).padding(4)
+                                            .background(.black.opacity(0.62), in: Capsule()).foregroundStyle(.white)
+                                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                                            .padding(5)
+                                    }
                                 }
-                                if page.rotation != 0 {
-                                    Text("rotated").font(.caption2.weight(.medium)).padding(4)
-                                        .background(.black.opacity(0.62), in: Capsule()).foregroundStyle(.white)
-                                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                                        .padding(5)
+                                .frame(width: 124, height: 168)
+                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(
+                                    selection == page.id ? Color.accentColor : focusedPage == page.id ? Color.secondary : .black.opacity(0.15),
+                                    lineWidth: selection == page.id ? 3 : focusedPage == page.id ? 2 : 1
+                                ))
+                                Text("Page \(page.sourceIndex + 1)").font(.caption)
+                            }
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                selection = page.id
+                                focusedPage = page.id
+                            }
+                            .onAppear {
+                                if page.thumbnail == nil, let index = pages.firstIndex(of: page) {
+                                    pages[index].thumbnail = Self.thumbnail(document, page.sourceIndex)
                                 }
                             }
-                            .frame(width: 124, height: 168)
-                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(selection == page.id ? Color.accentColor : .black.opacity(0.15), lineWidth: selection == page.id ? 3 : 1))
-                            Text("Page \(page.sourceIndex + 1)").font(.caption)
-                        }
-                        .contentShape(Rectangle())
-                        .onTapGesture { selection = page.id }
-                        .onAppear {
-                            if page.thumbnail == nil, let index = pages.firstIndex(of: page) {
-                                pages[index].thumbnail = Self.thumbnail(document, page.sourceIndex)
+                            .onDrag {
+                                dragging = page
+                                return NSItemProvider(object: page.id.uuidString as NSString)
                             }
+                            .onDrop(of: [UTType.text], delegate: ReorderDropDelegate(items: $pages, dragging: $dragging, item: page))
+                            .focusable(true)
+                            .focused($focusedPage, equals: page.id)
+                            .onKeyPress(.space) {
+                                selection = page.id
+                                return .handled
+                            }
+                            .onKeyPress(.leftArrow) { moveSelection(.left); return .handled }
+                            .onKeyPress(.rightArrow) { moveSelection(.right); return .handled }
+                            .onKeyPress(.upArrow) { moveSelection(.up); return .handled }
+                            .onKeyPress(.downArrow) { moveSelection(.down); return .handled }
+                            .accessibilityLabel("Page \(page.sourceIndex + 1)")
+                            .accessibilityValue(accessibilityValue(for: page))
+                            .accessibilityHint("Press Space to select. Use arrow keys to move through the pages.")
                         }
-                        .onDrag {
-                            dragging = page
-                            return NSItemProvider(object: page.id.uuidString as NSString)
-                        }
-                        .onDrop(of: [UTType.text], delegate: ReorderDropDelegate(items: $pages, dragging: $dragging, item: page))
-                        .accessibilityLabel("Page \(page.sourceIndex + 1)")
-                        .accessibilityHint("Drag to reorder, or select and use the controls below")
                     }
+                    .padding(16)
                 }
-                .padding(16)
+                .onAppear { gridWidth = geometry.size.width }
+                .onChange(of: geometry.size.width) { _, newWidth in gridWidth = newWidth }
             }
         } controls: {
             VStack(alignment: .leading, spacing: 7) {
@@ -179,7 +204,7 @@ struct OrganizePDFView: View {
                     Button("Rotate right") { rotateSelected() }.keyboardShortcut("r", modifiers: .command).disabled(selection == nil)
                     Button("Delete page", role: .destructive) { deleteSelected() }.keyboardShortcut(.delete, modifiers: []).disabled(selection == nil || pages.count <= 1)
                 }
-                Text("Select a thumbnail, then drag it or use the buttons. Command-Left and Command-Right also reorder.")
+                Text("Select a thumbnail, then drag it or use the buttons. Arrow keys move through thumbnails; Command-Left and Command-Right reorder.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         } actions: {
@@ -193,9 +218,36 @@ struct OrganizePDFView: View {
         document.page(at: index)?.thumbnail(of: CGSize(width: 144, height: 188), for: .cropBox)
     }
 
+    private func accessibilityValue(for page: PDFOrganizePageModel) -> String {
+        let selected = selection == page.id ? "Selected" : "Not selected"
+        return page.rotation == 0 ? selected : "\(selected), rotated \(page.rotation) degrees"
+    }
+
     private func selectedIndex() -> Int? {
         guard let selection else { return nil }
         return pages.firstIndex { $0.id == selection }
+    }
+
+    private func moveSelection(_ direction: MoveCommandDirection) {
+        guard !pages.isEmpty else { return }
+        let columns = max(1, Int((gridWidth - 32 + 14) / 146))
+        let offset: Int
+        switch direction {
+        case .left: offset = -1
+        case .right: offset = 1
+        case .up: offset = -columns
+        case .down: offset = columns
+        default: return
+        }
+        guard let current = selectedIndex() ?? pages.firstIndex(where: { $0.id == focusedPage }) else {
+            selection = pages[0].id
+            focusedPage = pages[0].id
+            return
+        }
+        let target = min(pages.count - 1, max(0, current + offset))
+        guard target != current else { return }
+        selection = pages[target].id
+        focusedPage = pages[target].id
     }
 
     private func moveSelected(by offset: Int) {
@@ -214,13 +266,14 @@ struct OrganizePDFView: View {
         guard pages.count > 1, let index = selectedIndex() else { return }
         pages.remove(at: index)
         selection = pages.indices.contains(index) ? pages[index].id : pages.last?.id
+        focusedPage = selection
     }
 
     private func save() {
         let destination = Output.sibling(of: source, suffix: "organized")
         let edits = pages.map { PDFOrganizePage(sourceIndex: $0.sourceIndex, rotation: $0.rotation) }
         Jobs.run("Organizing PDF") { _ in
-            try PDFEngine.organize(source, pages: edits, destination: destination, password: password)
+            try PDFEngine.organize(source, pages: edits, destination: destination, password: password, opened: opened)
             return JobResult(message: "Saved organized copy", urls: [destination])
         }
         close()
@@ -236,6 +289,7 @@ struct SplitPDFView: View {
     @State private var everyN = 2
     @State private var ranges = ""
     @State private var chosen = ""
+    @State private var problem: String?
 
     var body: some View {
         ToolLayout {
@@ -271,8 +325,8 @@ struct SplitPDFView: View {
             }
             .padding(28)
         } controls: {
-            Text("The original stays untouched. Groups are written into a new folder next to it.")
-                .font(.callout).foregroundStyle(.secondary)
+            Text(problem ?? "The original stays untouched. Groups are written into a new folder next to it.")
+                .font(.callout).foregroundStyle(problem == nil ? Color.secondary : .orange)
         } actions: {
             Button("Cancel", role: .cancel) { close() }
             Button("Split copy") { split() }.keyboardShortcut(.defaultAction)
@@ -286,7 +340,9 @@ struct SplitPDFView: View {
         case 0: splitMode = .everyPage
         case 1: splitMode = .everyN(everyN)
         case 2: splitMode = .ranges(ranges)
-        default: splitMode = .choose(chosen.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) })
+        default:
+            do { splitMode = .choose(try PDFEngine.parseRanges(chosen, pageCount: pageCount).flatMap { $0.map { $0 + 1 } }) }
+            catch { problem = "Use pages from 1 to \(pageCount), such as 1, 3, 5-8"; return }
         }
         Jobs.run("Splitting PDF") { progress in
             let urls = try PDFEngine.split(source, mode: splitMode, password: password, progress: progress)
@@ -334,22 +390,11 @@ struct CompressPDFView: View {
     private func compress() {
         let selectedQuality = quality
         Jobs.run("Compressing PDFs") { progress in
-            var outputs: [URL] = []
-            var skipped: [String] = []
-            for (index, source) in sources.enumerated() {
+            try await Jobs.batch(sources, progress: progress, message: { "Compressed \($0) PDF\($0 == 1 ? "" : "s")" }) { source, step in
                 let destination = Output.sibling(of: source, suffix: "compressed")
-                do {
-                    try PDFEngine.compress(source, destination: destination, quality: selectedQuality, password: password) { value in
-                        progress((Double(index) + value) / Double(sources.count))
-                    }
-                    outputs.append(destination)
-                } catch let error as ToolError where error.errorDescription?.contains("already as small") == true {
-                    skipped.append(source.lastPathComponent)
-                }
+                try PDFEngine.compress(source, destination: destination, quality: selectedQuality, password: password, progress: step)
+                return destination
             }
-            if outputs.isEmpty, !skipped.isEmpty { throw ToolError("Already as small as this tool can make it") }
-            let detail = skipped.isEmpty ? nil : "Already small: \(skipped.joined(separator: ", "))"
-            return JobResult(message: "Compressed \(outputs.count) PDF\(outputs.count == 1 ? "" : "s")", detail: detail, urls: outputs)
         }
         close()
     }
@@ -417,15 +462,19 @@ struct SignPDFView: View {
     let password: String?
     let document: PDFDocument
     let useStaticPreview: Bool
+    let opened: PDFInput?
     @Environment(\.closeTool) private var close
     @StateObject private var controller = SignEditorController()
     @State private var ink: SignatureInk
     @State private var draft = SignatureInk(strokes: [])
     @State private var editingSignature: Bool
     @State private var customText = ""
+    @State private var typedName = ""
     @State private var problem: String?
+    @State private var saving = false
 
-    init(source: URL, password: String?, document: PDFDocument, initialInk: SignatureInk? = nil, useStaticPreview: Bool = false) {
+    init(source: URL, password: String?, document: PDFDocument, initialInk: SignatureInk? = nil, useStaticPreview: Bool = false, opened: PDFInput? = nil) {
+        self.opened = opened
         self.source = source
         self.password = password
         self.document = document
@@ -450,51 +499,56 @@ struct SignPDFView: View {
                             .frame(width: 280, height: 112)
                             .accessibilityLabel("Draw your signature")
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("Draw your signature once").font(.headline)
+                            Text("Draw or type your signature once").font(.headline)
                             Text("It is stored on this Mac with owner-only permissions.")
                                 .font(.caption).foregroundStyle(.secondary)
                             HStack {
-                                Button("Clear") { draft = SignatureInk(strokes: []) }
+                                TextField("Or type your name", text: $typedName)
+                                    .textFieldStyle(.roundedBorder).frame(width: 190)
+                                    .onChange(of: typedName) { draft = PDFSignEngine.typedInk(typedName) }
+                                Button("Clear") { typedName = ""; draft = SignatureInk(strokes: []) }
                                 Button("Keep signature") { keepSignature() }.disabled(draft.isEmpty)
+                                if !ink.isEmpty { Button("Keep the old one") { editingSignature = false } }
                             }
                         }
                         Spacer()
                     }
-                } else {
-                    HStack(spacing: 12) {
+                }
+                HStack(spacing: 12) {
+                    if !editingSignature {
                         Image(nsImage: PDFSignEngine.image(of: ink, size: CGSize(width: 126, height: 50)))
                             .resizable().scaledToFit().frame(width: 126, height: 50)
                             .background(.white, in: RoundedRectangle(cornerRadius: 6))
                         Button("Add signature") { controller.add(.signature, ink: ink) }
-                        Button("Redraw") { editingSignature = true; draft = SignatureInk(strokes: []) }
+                        Button("Redraw") { editingSignature = true; typedName = ""; draft = SignatureInk(strokes: []) }
                         Divider().frame(height: 22)
-                        TextField("Text to add", text: $customText)
-                            .textFieldStyle(.roundedBorder).frame(width: 150)
-                        Button("Add text") { controller.add(.text, ink: ink, text: customText) }.disabled(customText.trimmingCharacters(in: .whitespaces).isEmpty)
-                        Button("Add date") { controller.add(.date, ink: ink, text: Date().formatted(date: .abbreviated, time: .omitted)) }
-                        Button("Add tick") { controller.add(.tick, ink: ink) }
                     }
-                    HStack(spacing: 10) {
-                        Button { controller.movePage(by: -1) } label: { Image(systemName: "chevron.left") }
-                            .accessibilityLabel("Previous page")
-                            .disabled(!controller.canGoToPreviousPage)
-                        Text(controller.pageLabel).font(.caption).monospacedDigit()
-                        Button { controller.movePage(by: 1) } label: { Image(systemName: "chevron.right") }
-                            .accessibilityLabel("Next page")
-                            .disabled(!controller.canGoToNextPage)
-                        Divider().frame(height: 18)
-                        Button("Smaller") { controller.resizeSelection(factor: 0.85) }.disabled(!controller.canDeleteSelection)
-                        Button("Larger") { controller.resizeSelection(factor: 1.18) }.disabled(!controller.canDeleteSelection)
-                        Button("Delete selected") { controller.deleteSelection() }.disabled(!controller.canDeleteSelection)
-                        Text("Drag items to place them. Click form fields to fill them.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
+                    TextField("Text to add", text: $customText)
+                        .textFieldStyle(.roundedBorder).frame(width: 150)
+                    Button("Add text") { controller.add(.text, ink: ink, text: customText) }.disabled(customText.trimmingCharacters(in: .whitespaces).isEmpty)
+                    Button("Add date") { controller.add(.date, ink: ink, text: Date().formatted(date: .abbreviated, time: .omitted)) }
+                    Button("Add tick") { controller.add(.tick, ink: ink) }
+                }
+                HStack(spacing: 10) {
+                    Button { controller.movePage(by: -1) } label: { Image(systemName: "chevron.left") }
+                        .accessibilityLabel("Previous page")
+                        .disabled(!controller.canGoToPreviousPage)
+                    Text(controller.pageLabel).font(.caption).monospacedDigit()
+                    Button { controller.movePage(by: 1) } label: { Image(systemName: "chevron.right") }
+                        .accessibilityLabel("Next page")
+                        .disabled(!controller.canGoToNextPage)
+                    Divider().frame(height: 18)
+                    Button("Smaller") { controller.resizeSelection(factor: 0.85) }.disabled(!controller.canDeleteSelection)
+                    Button("Larger") { controller.resizeSelection(factor: 1.18) }.disabled(!controller.canDeleteSelection)
+                    Button("Delete selected") { controller.deleteSelection() }.disabled(!controller.canDeleteSelection)
+                    Text("Drag items to place them. Click form fields to fill them.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 if let problem { Text(problem).font(.caption).foregroundStyle(.orange) }
             }
         } actions: {
             Button("Cancel", role: .cancel) { close() }
-            Button("Save signed copy") { save() }.keyboardShortcut(.defaultAction)
+            Button("Save signed copy") { Task { await save() } }.keyboardShortcut(.defaultAction).disabled(saving)
         }
         .onExitCommand { close() }
         .onAppear {
@@ -517,24 +571,24 @@ struct SignPDFView: View {
         }
     }
 
-    private func save() {
+    private func save() async {
+        saving = true
+        defer { saving = false }
         let placements = controller.placements()
-        let hasForm = (0..<document.pageCount).contains { index in
-            document.page(at: index)?.annotations.contains { $0.type == "Widget" } == true
+        // The open document belongs to the main thread, so its fields are read there, a page at a time to keep the window alive
+        var formValues: [PDFFormFieldValue] = []
+        for page in 0..<document.pageCount {
+            formValues += PDFSignEngine.formValues(in: document, pages: page..<page + 1)
+            await Task.yield()
         }
-        guard !placements.isEmpty || hasForm else {
+        guard !placements.isEmpty || !formValues.isEmpty else {
             problem = "Place a signature, text, date or tick first."
-            return
-        }
-        guard let editedData = document.dataRepresentation() else {
-            problem = "The edited PDF could not be prepared."
             return
         }
         let destination = Output.sibling(of: source, suffix: "signed")
         let savedInk = ink
         Jobs.run("Signing PDF") { _ in
-            let editedDocument = PDFDocument(data: editedData)
-            try PDFSignEngine.sign(source, destination: destination, placements: placements, ink: savedInk, password: password, liveDocument: editedDocument)
+            try PDFSignEngine.sign(source, destination: destination, placements: placements, ink: savedInk, password: password, formValues: formValues, opened: opened)
             return JobResult(message: "Saved signed copy", urls: [destination])
         }
         close()
@@ -583,7 +637,7 @@ struct PasswordPDFView: View {
         switch mode {
         case .lock: "The password encrypts a copy of \(fileName). It is never stored by Navring."
         case .unlock: "Enter the password for \(fileName). An unlocked copy is saved next to it."
-        case .openLocked: "\(fileName) is locked. Enter its password once for this action."
+        case .openLocked: "\(fileName) is protected. Enter its password once for this action. If it restricts copying or editing, use the owner password."
         }
     }
 

@@ -2,19 +2,21 @@ import AppKit
 import PDFKit
 
 enum PDFSignEngine {
-    static func sign(_ source: URL, destination: URL, placements: [SignPlacement], ink: SignatureInk, password: String? = nil, liveDocument: PDFDocument? = nil) throws {
-        guard !placements.isEmpty || liveDocument != nil else { throw ToolError("Place a signature, text, date or tick first") }
-        if liveDocument?.isLocked == true, liveDocument?.unlock(withPassword: password ?? "") != true {
-            throw ToolError("That password did not unlock \(source.lastPathComponent)")
-        }
-        let document = if let liveDocument { liveDocument } else { try PDFOpen.document(at: source, password: password) }
+    /// `opened` is what the person saw while signing. The file itself may have changed since.
+    static func sign(_ source: URL, destination: URL, placements: [SignPlacement], ink: SignatureInk, password: String? = nil, formValues: [PDFFormFieldValue] = [], opened: PDFInput? = nil) throws {
+        guard !placements.isEmpty || !formValues.isEmpty else { throw ToolError("Place a signature, text, date or tick first") }
+        let input = try opened ?? PDFInput(source)
+        let document = try input.document(password: password)
+        apply(formValues, to: document)
         for placement in placements {
+            if Task.isCancelled { throw CancellationError() }
             guard placement.pageIndex >= 0, placement.pageIndex < document.pageCount,
                   let page = document.page(at: placement.pageIndex), placement.rect.width > 1, placement.rect.height > 1 else { continue }
             switch placement.kind {
             case .signature:
-                guard !ink.isEmpty else { throw ToolError("Draw a signature first") }
-                page.addAnnotation(inkAnnotation(ink: ink, in: placement.rect, on: page))
+                let placedInk = placement.ink ?? ink
+                guard !placedInk.isEmpty else { throw ToolError("Draw a signature first") }
+                page.addAnnotation(inkAnnotation(ink: placedInk, in: placement.rect, on: page))
             case .text, .date:
                 let text = placement.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !text.isEmpty else { continue }
@@ -23,7 +25,48 @@ enum PDFSignEngine {
                 page.addAnnotation(textAnnotation("✓", in: placement.rect, on: page))
             }
         }
-        try PDFEngine.write(document, to: destination, options: [.burnInAnnotationsOption: true])
+        var options: [PDFDocumentWriteOption: Any] = [.burnInAnnotationsOption: true]
+        if let protection = try PDFEngine.protectionOptions(for: [input], password: password) {
+            options.merge(protection) { _, new in new }
+        }
+        if Task.isCancelled { throw CancellationError() }
+        try PDFEngine.write(document, to: destination, options: options)
+    }
+
+    static func formValues(in document: PDFDocument, pages: Range<Int>? = nil) -> [PDFFormFieldValue] {
+        (pages ?? 0..<document.pageCount).flatMap { pageIndex in
+            guard let page = document.page(at: pageIndex) else { return [PDFFormFieldValue]() }
+            return page.annotations.enumerated().compactMap { annotationIndex, annotation in
+                guard annotation.type == "Widget" else { return nil }
+                return PDFFormFieldValue(
+                    pageIndex: pageIndex,
+                    annotationIndex: annotationIndex,
+                    fieldType: annotation.widgetFieldType.rawValue,
+                    stringValue: annotation.widgetStringValue,
+                    buttonState: annotation.buttonWidgetState.rawValue,
+                    buttonStateString: annotation.buttonWidgetStateString
+                )
+            }
+        }
+    }
+
+    private static func apply(_ values: [PDFFormFieldValue], to document: PDFDocument) {
+        for value in values {
+            guard let page = document.page(at: value.pageIndex), page.annotations.indices.contains(value.annotationIndex) else { continue }
+            let annotation = page.annotations[value.annotationIndex]
+            guard annotation.type == "Widget" else { continue }
+            switch PDFAnnotationWidgetSubtype(rawValue: value.fieldType) {
+            case .text, .choice:
+                annotation.widgetStringValue = value.stringValue
+            case .button:
+                annotation.buttonWidgetStateString = value.buttonStateString
+                if let state = PDFWidgetCellState(rawValue: value.buttonState) {
+                    annotation.buttonWidgetState = state
+                }
+            default:
+                annotation.widgetStringValue = value.stringValue
+            }
+        }
     }
 
     static func inkAnnotation(ink: SignatureInk, in rect: CGRect, on page: PDFPage) -> PDFAnnotation {
@@ -65,6 +108,48 @@ enum PDFSignEngine {
         annotation.color = NSColor.clear
         annotation.alignment = .center
         return annotation
+    }
+
+    /// A signature for people who cannot draw one: the outlines of a handwriting font, thin enough to read as pen strokes.
+    static func typedInk(_ name: String) -> SignatureInk {
+        let font = CTFontCreateWithName("SnellRoundhand" as CFString, 100, nil)
+        let text = NSAttributedString(string: name.trimmingCharacters(in: .whitespacesAndNewlines), attributes: [.font: font])
+        let outline = CGMutablePath()
+        for run in CTLineGetGlyphRuns(CTLineCreateWithAttributedString(text)) as? [CTRun] ?? [] {
+            let count = CTRunGetGlyphCount(run), all = CFRange(location: 0, length: 0)
+            var glyphs = [CGGlyph](repeating: 0, count: count), positions = [CGPoint](repeating: .zero, count: count)
+            CTRunGetGlyphs(run, all, &glyphs)
+            CTRunGetPositions(run, all, &positions)
+            // The run's own font, which is another one for letters the handwriting font lacks
+            let attributes = CTRunGetAttributes(run) as? [NSAttributedString.Key: Any]
+            let runFont = attributes?[.font] as? NSFont ?? font as NSFont
+            for (glyph, position) in zip(glyphs, positions) {
+                guard let shape = CTFontCreatePathForGlyph(runFont, glyph, nil) else { continue }
+                outline.addPath(shape, transform: CGAffineTransform(translationX: position.x, y: position.y))
+            }
+        }
+        let box = outline.boundingBoxOfPath
+        guard !box.isNull, box.width > 0, box.height > 0 else { return SignatureInk(strokes: []) }
+        // Placed signatures start at 170 by 70 points
+        let scale = min(170 * 0.94 / box.width, 70 * 0.86 / box.height)
+        func unit(_ point: CGPoint) -> CGPoint {
+            CGPoint(x: 0.5 + (point.x - box.midX) * scale / 170, y: 0.5 + (point.y - box.midY) * scale / 70)
+        }
+        var strokes: [SignatureStroke] = [], points: [CGPoint] = []
+        func finish() {
+            if points.count > 1 { strokes.append(SignatureStroke(points: points, width: 0.006)) }
+            points = []
+        }
+        outline.flattened(threshold: 0.5).applyWithBlock { element in
+            switch element.pointee.type {
+            case .moveToPoint: finish(); points = [unit(element.pointee.points[0])]
+            case .addLineToPoint: points.append(unit(element.pointee.points[0]))
+            case .closeSubpath: if let first = points.first { points.append(first) }; finish()
+            default: break
+            }
+        }
+        finish()
+        return SignatureInk(strokes: strokes)
     }
 
     static func image(of ink: SignatureInk, size: CGSize, color: NSColor = .black) -> NSImage {

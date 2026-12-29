@@ -7,28 +7,28 @@ import SwiftUI
         [
             RingItem(id: "pdf.convert", title: "Convert", symbol: "doc", rings: [.pdf], children: [
                 RingItem(id: "pdf.convert.jpg", title: "JPG", symbol: "photo", rings: [.pdf], run: { context in
-                    withPassword(for: context.urls) { convertImages(context.urls, format: .jpg, password: $0) }
+                    withPassword(for: context.urls, when: { !$0.allowsCopying }) { convertImages(context.urls, format: .jpg, password: $0) }
                 }),
                 RingItem(id: "pdf.convert.png", title: "PNG", symbol: "photo", rings: [.pdf], run: { context in
-                    withPassword(for: context.urls) { convertImages(context.urls, format: .png, password: $0) }
+                    withPassword(for: context.urls, when: { !$0.allowsCopying }) { convertImages(context.urls, format: .png, password: $0) }
                 }),
                 RingItem(id: "pdf.convert.word", title: "Word", symbol: "doc.text", rings: [.pdf], run: { context in
-                    withPassword(for: context.urls) { convertOffice(context.urls, kind: .word, password: $0) }
+                    withPassword(for: context.urls, when: { !$0.allowsCopying }) { convertOffice(context.urls, kind: .word, password: $0) }
                 }),
                 RingItem(id: "pdf.convert.excel", title: "Excel", symbol: "tablecells", rings: [.pdf], run: { context in
-                    withPassword(for: context.urls) { convertOffice(context.urls, kind: .excel, password: $0) }
+                    withPassword(for: context.urls, when: { !$0.allowsCopying }) { convertOffice(context.urls, kind: .excel, password: $0) }
                 }),
                 RingItem(id: "pdf.convert.powerpoint", title: "PowerPoint", symbol: "rectangle.on.rectangle", rings: [.pdf], run: { context in
-                    withPassword(for: context.urls) { convertOffice(context.urls, kind: .powerpoint, password: $0) }
+                    withPassword(for: context.urls, when: { !$0.allowsCopying }) { convertOffice(context.urls, kind: .powerpoint, password: $0) }
                 }),
                 RingItem(id: "pdf.convert.text", title: "Text", symbol: "doc.plaintext", rings: [.pdf], run: { context in
-                    withPassword(for: context.urls) { convertText(context.urls, password: $0) }
+                    withPassword(for: context.urls, when: { !$0.allowsCopying }) { convertText(context.urls, password: $0) }
                 }),
             ], accepts: pdfsOnly),
             RingItem(id: "pdf.merge", title: "Merge", symbol: "doc.on.doc", rings: [.pdf], accepts: { urls in
                 urls.count >= 2 && pdfsOnly(urls)
             }) { context in
-                withPassword(for: context.urls) { password in
+                withEditingPassword(for: context.urls) { password in
                     ToolWindow.show("Merge PDFs", size: CGSize(width: 620, height: 380)) {
                         MergePDFView(urls: context.urls, password: password)
                     }
@@ -36,7 +36,7 @@ import SwiftUI
             },
             RingItem(id: "pdf.split", title: "Split", symbol: "scissors", rings: [.pdf], accepts: singlePDF, run: { context in
                 guard let source = context.urls.first else { return }
-                withPassword(for: context.urls) { password in
+                withEditingPassword(for: context.urls) { password in
                     do {
                         let document = try PDFOpen.document(at: source, password: password)
                         ToolWindow.show("Split PDF", size: CGSize(width: 560, height: 265), resizable: false) {
@@ -47,22 +47,24 @@ import SwiftUI
             }),
             RingItem(id: "pdf.organize", title: "Organize", symbol: "rectangle.grid.2x2", rings: [.pdf], accepts: singlePDF, run: { context in
                 guard let source = context.urls.first else { return }
-                withPassword(for: context.urls) { password in
+                withEditingPassword(for: context.urls) { password in
                     do {
-                        let document = try PDFOpen.document(at: source, password: password)
+                        let opened = try PDFInput(source)
+                        let document = try opened.document(password: password)
                         ToolWindow.show("Organize PDF", size: CGSize(width: 720, height: 500)) {
-                            OrganizePDFView(source: source, password: password, document: document)
+                            OrganizePDFView(source: source, password: password, document: document, opened: opened)
                         }
                     } catch { Jobs.fail(error.localizedDescription) }
                 }
             }),
             RingItem(id: "pdf.sign", title: "Sign", symbol: "signature", rings: [.pdf], accepts: singlePDF, run: { context in
                 guard let source = context.urls.first else { return }
-                withPassword(for: context.urls) { password in
+                withEditingPassword(for: context.urls) { password in
                     do {
-                        let document = try PDFOpen.document(at: source, password: password)
+                        let opened = try PDFInput(source)
+                        let document = try opened.document(password: password)
                         ToolWindow.show("Sign PDF", size: CGSize(width: 860, height: 720)) {
-                            SignPDFView(source: source, password: password, document: document)
+                            SignPDFView(source: source, password: password, document: document, opened: opened)
                         }
                     } catch { Jobs.fail(error.localizedDescription) }
                 }
@@ -75,7 +77,7 @@ import SwiftUI
                 }
             }),
             RingItem(id: "pdf.password", title: "Password", symbol: "lock", rings: [.pdf], accepts: { urls in
-                singlePDF(urls) && urls.first.map { !PDFOpen.isLocked($0) } == true
+                singlePDF(urls) && urls.first.map { !PDFOpen.isEncrypted($0) } == true
             }) { context in
                 guard let source = context.urls.first else { return }
                 ToolWindow.show("Password protect PDF", size: CGSize(width: 390, height: 245), resizable: false) {
@@ -89,7 +91,7 @@ import SwiftUI
                 }
             },
             RingItem(id: "pdf.unlock", title: "Unlock", symbol: "lock.open", rings: [.pdf], accepts: { urls in
-                singlePDF(urls) && urls.first.map(PDFOpen.isLocked) == true
+                singlePDF(urls) && urls.first.map(PDFOpen.isEncrypted) == true
             }) { context in
                 guard let source = context.urls.first else { return }
                 ToolWindow.show("Unlock PDF", size: CGSize(width: 390, height: 220), resizable: false) {
@@ -107,14 +109,14 @@ import SwiftUI
             }),
             RingItem(id: "pdf.pageNumbers", title: "Page numbers", symbol: "number", rings: [.pdf], accepts: singlePDF, run: { context in
                 guard let source = context.urls.first else { return }
-                withPassword(for: context.urls) { password in
+                withEditingPassword(for: context.urls) { password in
                     ToolWindow.show("Add page numbers", size: CGSize(width: 450, height: 260), resizable: false) {
                         PageNumbersPDFView(source: source, password: password)
                     }
                 }
             }),
             RingItem(id: "pdf.copyText", title: "Copy text", symbol: "text.alignleft", rings: [.pdf], accepts: singlePDF, run: { context in
-                withPassword(for: context.urls) { password in copyText(context.urls, password: password) }
+                withPassword(for: context.urls, when: { !$0.allowsCopying }) { password in copyText(context.urls, password: password) }
             }),
         ]
     }
@@ -166,14 +168,32 @@ import SwiftUI
         urls.count == 1 && urls.first.map(PDFOpen.isPDF) == true
     }
 
-    private static func withPassword(for urls: [URL], action: @escaping @MainActor (String?) -> Void) {
-        guard let locked = urls.first(where: PDFOpen.isLocked) else {
-            action(nil)
-            return
+    /// Looks through the files off the main thread: with many or large PDFs that takes a while.
+    private static func withPassword(for urls: [URL], when needsPassword: @escaping @Sendable (PDFDocument) -> Bool = { $0.isLocked || PDFEngine.isRestricted($0) },
+                                     action: @escaping @MainActor (String?) -> Void) {
+        Task {
+            let protected = await Task.detached(priority: .userInitiated) {
+                urls.first { PDFDocument(url: $0).map(needsPassword) == true }
+            }.value
+            guard let protected else { return action(nil) }
+            ToolWindow.show("PDF password", size: CGSize(width: 390, height: 230), resizable: false) {
+                PasswordPDFView(mode: .openLocked, fileName: protected.lastPathComponent) { password in
+                    action(password)
+                }
+            }
         }
-        ToolWindow.show("PDF password", size: CGSize(width: 390, height: 210), resizable: false) {
-            PasswordPDFView(mode: .openLocked, fileName: locked.lastPathComponent) { password in
-                action(password)
+    }
+
+    /// For tools that save a changed copy: says at once when the password cannot keep the protection, not after the work is done.
+    private static func withEditingPassword(for urls: [URL], action: @escaping @MainActor (String?) -> Void) {
+        withPassword(for: urls) { password in
+            Task {
+                do {
+                    try await Task.detached(priority: .userInitiated) {
+                        _ = try PDFEngine.protectionOptions(for: urls.map(PDFInput.init), password: password)
+                    }.value
+                    action(password)
+                } catch { Jobs.fail(error.localizedDescription) }
             }
         }
     }
@@ -198,60 +218,45 @@ import SwiftUI
         }
     }
 
+    private static func batch(_ sources: [URL], title: String, singular: String, plural: String,
+                              work: @Sendable @escaping (URL, @escaping @Sendable (Double) -> Void) async throws -> [URL]) {
+        Jobs.run(title) { progress in
+            try await Jobs.batchMany(sources, progress: progress, message: { $0 == 1 ? "Saved \(singular)" : "Saved \($0) \(plural)" }, work)
+        }
+    }
+
     private static func convertImages(_ sources: [URL], format: PDFImageFormat, password: String?) {
-        Jobs.run("Converting PDFs") { progress in
-            var outputs: [URL] = []
-            for (index, source) in sources.enumerated() {
-                let made = try PDFEngine.convertToImages(source, format: format, password: password) { value in
-                    progress((Double(index) + value) / Double(sources.count))
-                }
-                outputs.append(contentsOf: made)
-            }
-            return JobResult(message: "Converted \(sources.count) PDF\(sources.count == 1 ? "" : "s")", urls: outputs)
+        batch(sources, title: "Converting PDFs", singular: "image copy", plural: "image copies") { source, step in
+            try PDFEngine.convertToImages(source, format: format, password: password, progress: step)
         }
     }
 
     private static func convertOffice(_ sources: [URL], kind: OfficeKind, password: String?) {
-        Jobs.run("Converting to \(kind.noun)") { progress in
-            var outputs: [URL] = []
-            for (index, source) in sources.enumerated() {
-                let destination = Output.sibling(of: source, ext: kind.fileExtension)
-                let step: (Double) -> Void = { value in progress((Double(index) + value) / Double(sources.count)) }
-                switch kind {
-                case .word: try PDFOfficeEngine.convertToWord(source, destination: destination, password: password, progress: step)
-                case .excel: try PDFOfficeEngine.convertToExcel(source, destination: destination, password: password, progress: step)
-                case .powerpoint: try PDFOfficeEngine.convertToPowerPoint(source, destination: destination, password: password, progress: step)
-                }
-                outputs.append(destination)
+        batch(sources, title: "Converting to \(kind.noun)", singular: "\(kind.noun) copy", plural: "\(kind.noun) copies") { source, step in
+            let destination = Output.sibling(of: source, ext: kind.fileExtension)
+            switch kind {
+            case .word: try PDFOfficeEngine.convertToWord(source, destination: destination, password: password, progress: step)
+            case .excel: try PDFOfficeEngine.convertToExcel(source, destination: destination, password: password, progress: step)
+            case .powerpoint: try PDFOfficeEngine.convertToPowerPoint(source, destination: destination, password: password, progress: step)
             }
-            return JobResult(message: "Converted to \(kind.noun)", urls: outputs)
+            return [destination]
         }
     }
 
     private static func convertText(_ sources: [URL], password: String?) {
-        Jobs.run("Converting to text") { progress in
-            var outputs: [URL] = []
-            for (index, source) in sources.enumerated() {
-                let destination = Output.sibling(of: source, ext: "txt")
-                try PDFEngine.saveText(from: source, destination: destination, password: password)
-                outputs.append(destination)
-                progress(Double(index + 1) / Double(sources.count))
-            }
-            return JobResult(message: "Saved text", urls: outputs)
+        batch(sources, title: "Converting to text", singular: "text copy", plural: "text copies") { source, step in
+            let destination = Output.sibling(of: source, ext: "txt")
+            try PDFEngine.saveText(from: source, destination: destination, password: password)
+            step(1)
+            return [destination]
         }
     }
 
     private static func makeSearchable(_ sources: [URL], password: String?) {
-        Jobs.run("Making PDFs searchable") { progress in
-            var outputs: [URL] = []
-            for (index, source) in sources.enumerated() {
-                let destination = Output.sibling(of: source, suffix: "searchable")
-                try PDFEngine.makeSearchable(source, destination: destination, password: password) { value in
-                    progress((Double(index) + value) / Double(sources.count))
-                }
-                outputs.append(destination)
-            }
-            return JobResult(message: "Made \(outputs.count) PDF\(outputs.count == 1 ? "" : "s") searchable", urls: outputs)
+        batch(sources, title: "Making PDFs searchable", singular: "searchable copy", plural: "searchable copies") { source, step in
+            let destination = Output.sibling(of: source, suffix: "searchable")
+            try PDFEngine.makeSearchable(source, destination: destination, password: password, progress: step)
+            return [destination]
         }
     }
 
@@ -259,6 +264,7 @@ import SwiftUI
         guard let source = sources.first else { return }
         Jobs.run("Copying PDF text") { _ in
             let text = try PDFEngine.copyText(from: source, password: password)
+            try Task.checkCancellation()
             await MainActor.run {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(text, forType: .string)

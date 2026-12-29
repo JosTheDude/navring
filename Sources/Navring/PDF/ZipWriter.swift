@@ -5,6 +5,112 @@ struct ZipEntry {
     var data: Data
 }
 
+final class ZipArchiveWriter {
+    private let destination: URL
+    private let temp: URL
+    private var handle: FileHandle?
+    private var central = Data()
+    private var offset: UInt64 = 0
+    private var count = 0
+    private var finished = false
+
+    init(destination: URL) throws {
+        guard !FileManager.default.fileExists(atPath: destination.path) else { throw ToolError("A file with that name already exists") }
+        self.destination = destination
+        temp = Output.temporary(ext: destination.pathExtension)
+        guard FileManager.default.createFile(atPath: temp.path, contents: nil) else { throw ToolError("The Office file could not be written") }
+        do {
+            handle = try FileHandle(forWritingTo: temp)
+        } catch {
+            try? FileManager.default.removeItem(at: temp)
+            throw error
+        }
+    }
+
+    deinit {
+        try? handle?.close()
+        if !finished { try? FileManager.default.removeItem(at: temp) }
+    }
+
+    func add(_ entry: ZipEntry) throws {
+        guard let handle, let name = entry.path.data(using: .utf8) else { throw ToolError("The Office file could not be written") }
+        let entryBytes = UInt64(entry.data.count) + UInt64(name.count) + 30
+        guard entry.data.count <= UInt32.max, entryBytes <= UInt64(UInt32.max), offset <= UInt64(UInt32.max) - entryBytes, count < Int(UInt16.max) else {
+            throw ToolError("The Office file is too large")
+        }
+        let crc = ZipWriter.crc32(entry.data)
+        let size = UInt32(entry.data.count)
+        let entryOffset = UInt32(offset)
+        var local = Data()
+        appendUInt32(0x04034b50, to: &local)
+        appendUInt16(20, to: &local)
+        appendUInt16(0, to: &local)
+        appendUInt16(0, to: &local)
+        appendUInt16(0, to: &local)
+        appendUInt16(0x21, to: &local)
+        appendUInt32(crc, to: &local)
+        appendUInt32(size, to: &local)
+        appendUInt32(size, to: &local)
+        appendUInt16(UInt16(name.count), to: &local)
+        appendUInt16(0, to: &local)
+        local.append(name)
+        try handle.write(contentsOf: local)
+        try handle.write(contentsOf: entry.data)
+
+        appendUInt32(0x02014b50, to: &central)
+        appendUInt16(20, to: &central)
+        appendUInt16(20, to: &central)
+        appendUInt16(0, to: &central)
+        appendUInt16(0, to: &central)
+        appendUInt16(0, to: &central)
+        appendUInt16(0x21, to: &central)
+        appendUInt32(crc, to: &central)
+        appendUInt32(size, to: &central)
+        appendUInt32(size, to: &central)
+        appendUInt16(UInt16(name.count), to: &central)
+        appendUInt16(0, to: &central)
+        appendUInt16(0, to: &central)
+        appendUInt16(0, to: &central)
+        appendUInt16(0, to: &central)
+        appendUInt32(0, to: &central)
+        appendUInt32(entryOffset, to: &central)
+        central.append(name)
+
+        offset += UInt64(local.count + entry.data.count)
+        count += 1
+    }
+
+    func finish() throws {
+        guard let handle else { throw ToolError("The Office file could not be written") }
+        guard offset <= UInt32.max, central.count <= UInt32.max else { throw ToolError("The Office file is too large") }
+        let centralOffset = UInt32(offset)
+        try handle.write(contentsOf: central)
+        var end = Data()
+        appendUInt32(0x06054b50, to: &end)
+        appendUInt16(0, to: &end)
+        appendUInt16(0, to: &end)
+        appendUInt16(UInt16(count), to: &end)
+        appendUInt16(UInt16(count), to: &end)
+        appendUInt32(UInt32(central.count), to: &end)
+        appendUInt32(centralOffset, to: &end)
+        appendUInt16(0, to: &end)
+        try handle.write(contentsOf: end)
+        try handle.close()
+        self.handle = nil
+        try Task.checkCancellation()
+        try FileManager.default.moveItem(at: temp, to: destination)
+        finished = true
+    }
+
+    private func appendUInt16(_ value: UInt16, to data: inout Data) {
+        ZipWriter.appendUInt16(value, to: &data)
+    }
+
+    private func appendUInt32(_ value: UInt32, to data: inout Data) {
+        ZipWriter.appendUInt32(value, to: &data)
+    }
+}
+
 enum ZipWriter {
     private static let crcTable: [UInt32] = (0...255).map { value in
         var crc = UInt32(value)
@@ -15,80 +121,17 @@ enum ZipWriter {
     }
 
     static func write(_ entries: [ZipEntry], to destination: URL) throws {
-        guard !FileManager.default.fileExists(atPath: destination.path) else { throw ToolError("A file with that name already exists") }
-        let temp = Output.temporary(ext: destination.pathExtension)
-        defer { try? FileManager.default.removeItem(at: temp) }
-
-        var zip = Data()
-        var central = Data()
-        central.reserveCapacity(entries.count * 128)
-        var written: [(path: String, crc: UInt32, size: UInt32, offset: UInt32)] = []
-
-        for entry in entries {
-            guard let name = entry.path.data(using: .utf8), entry.data.count <= UInt32.max, zip.count <= UInt32.max else {
-                throw ToolError("The Office file is too large")
-            }
-            let offset = UInt32(zip.count)
-            let crc = crc32(entry.data)
-            let size = UInt32(entry.data.count)
-            appendUInt32(0x04034b50, to: &zip)
-            appendUInt16(20, to: &zip)
-            appendUInt16(0, to: &zip)
-            appendUInt16(0, to: &zip)
-            appendUInt16(0, to: &zip)
-            appendUInt16(0x21, to: &zip)
-            appendUInt32(crc, to: &zip)
-            appendUInt32(size, to: &zip)
-            appendUInt32(size, to: &zip)
-            appendUInt16(UInt16(name.count), to: &zip)
-            appendUInt16(0, to: &zip)
-            zip.append(name)
-            zip.append(entry.data)
-            written.append((entry.path, crc, size, offset))
-        }
-
-        let centralOffset = UInt32(zip.count)
-        for item in written {
-            guard let name = item.path.data(using: .utf8) else { continue }
-            appendUInt32(0x02014b50, to: &central)
-            appendUInt16(20, to: &central)
-            appendUInt16(20, to: &central)
-            appendUInt16(0, to: &central)
-            appendUInt16(0, to: &central)
-            appendUInt16(0, to: &central)
-            appendUInt16(0x21, to: &central)
-            appendUInt32(item.crc, to: &central)
-            appendUInt32(item.size, to: &central)
-            appendUInt32(item.size, to: &central)
-            appendUInt16(UInt16(name.count), to: &central)
-            appendUInt16(0, to: &central)
-            appendUInt16(0, to: &central)
-            appendUInt16(0, to: &central)
-            appendUInt16(0, to: &central)
-            appendUInt32(0, to: &central)
-            appendUInt32(item.offset, to: &central)
-            central.append(name)
-        }
-        zip.append(central)
-        appendUInt32(0x06054b50, to: &zip)
-        appendUInt16(0, to: &zip)
-        appendUInt16(0, to: &zip)
-        appendUInt16(UInt16(written.count), to: &zip)
-        appendUInt16(UInt16(written.count), to: &zip)
-        appendUInt32(UInt32(central.count), to: &zip)
-        appendUInt32(centralOffset, to: &zip)
-        appendUInt16(0, to: &zip)
-
-        try zip.write(to: temp)
-        try FileManager.default.moveItem(at: temp, to: destination)
+        let writer = try ZipArchiveWriter(destination: destination)
+        for entry in entries { try writer.add(entry) }
+        try writer.finish()
     }
 
-    private static func appendUInt16(_ value: UInt16, to data: inout Data) {
+    static func appendUInt16(_ value: UInt16, to data: inout Data) {
         var little = value.littleEndian
         withUnsafeBytes(of: &little) { data.append(contentsOf: $0) }
     }
 
-    private static func appendUInt32(_ value: UInt32, to data: inout Data) {
+    static func appendUInt32(_ value: UInt32, to data: inout Data) {
         var little = value.littleEndian
         withUnsafeBytes(of: &little) { data.append(contentsOf: $0) }
     }

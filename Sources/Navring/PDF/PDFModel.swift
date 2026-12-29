@@ -39,6 +39,16 @@ struct SignPlacement {
     var pageIndex: Int
     var rect: CGRect
     var text: String = ""
+    var ink: SignatureInk?
+}
+
+struct PDFFormFieldValue: Sendable {
+    var pageIndex: Int
+    var annotationIndex: Int
+    var fieldType: String
+    var stringValue: String?
+    var buttonState: Int
+    var buttonStateString: String
 }
 
 enum PDFImageFormat: String {
@@ -67,19 +77,45 @@ enum PDFKitError {
     static func unreadable(_ url: URL) -> ToolError { ToolError("\(url.lastPathComponent) could not be opened as a PDF") }
 }
 
-enum PDFOpen {
-    static func document(at url: URL, password: String? = nil) throws -> PDFDocument {
-        guard let document = PDFDocument(url: url) else { throw PDFKitError.unreadable(url) }
+/// One reading of a PDF. The password check, the restrictions, the pages and what the person saw all come from the same bytes,
+/// so a file that is replaced halfway cannot mix two documents.
+struct PDFInput: Sendable {
+    let url: URL
+    let data: Data
+
+    init(_ url: URL) throws {
+        self.url = url
+        // shortcut: the whole file sits in memory, move to a private copy on disk if multi-gigabyte PDFs matter
+        do { data = try Data(contentsOf: url) } catch { throw PDFKitError.unreadable(url) }
+    }
+
+    func document() throws -> PDFDocument {
+        guard let document = PDFDocument(data: data) else { throw PDFKitError.unreadable(url) }
+        return document
+    }
+
+    func document(password: String?) throws -> PDFDocument {
+        let document = try document()
+        // The owner password also counts on a file that opens without one
+        if document.isEncrypted, let password, !password.isEmpty { document.unlock(withPassword: password) }
         if document.isLocked {
-            guard let password, !password.isEmpty, document.unlock(withPassword: password) else {
-                throw ToolError(password == nil ? "\(url.lastPathComponent) is locked" : "That password did not unlock \(url.lastPathComponent)")
-            }
+            throw ToolError(password == nil ? "\(url.lastPathComponent) is locked" : "That password did not unlock \(url.lastPathComponent)")
         }
         return document
+    }
+}
+
+enum PDFOpen {
+    static func document(at url: URL, password: String? = nil) throws -> PDFDocument {
+        try PDFInput(url).document(password: password)
     }
 
     static func isLocked(_ url: URL) -> Bool {
         PDFDocument(url: url)?.isLocked ?? false
+    }
+
+    static func isEncrypted(_ url: URL) -> Bool {
+        PDFDocument(url: url)?.isEncrypted ?? false
     }
 
     static func isPDF(_ url: URL) -> Bool {
@@ -134,6 +170,17 @@ enum PDFRenderer {
 
     static func cgImage(of page: PDFPage, dpi: CGFloat = 200) -> CGImage? {
         image(of: page, dpi: dpi)?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+    }
+
+    /// Cuts `displayRect` out of a picture of the whole page.
+    static func crop(_ full: CGImage, of page: PDFPage, to displayRect: CGRect) -> CGImage? {
+        let size = PDFGeometry.displaySize(for: page)
+        guard size.width > 0, size.height > 0 else { return nil }
+        let scaleX = CGFloat(full.width) / size.width
+        let scaleY = CGFloat(full.height) / size.height
+        let pixels = CGRect(x: displayRect.minX * scaleX, y: (size.height - displayRect.maxY) * scaleY,
+                            width: displayRect.width * scaleX, height: displayRect.height * scaleY)
+        return full.cropping(to: pixels.integral.intersection(CGRect(x: 0, y: 0, width: full.width, height: full.height)))
     }
 
     static func bitmapData(of page: PDFPage, format: PDFImageFormat, dpi: CGFloat = 200, jpegQuality: Double = 0.9) -> Data? {

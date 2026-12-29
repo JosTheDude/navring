@@ -22,17 +22,17 @@ enum PDFOfficeEngine {
     private static let emuPerPoint = 12_700
 
     static func convertToWord(_ source: URL, destination: URL, password: String? = nil, progress: (Double) -> Void = { _ in }) throws {
-        let pages = try officePages(source: source, password: password, includeImages: true, progress: progress)
-        var entries: [ZipEntry] = []
+        let writer = try ZipArchiveWriter(destination: destination)
         var relationships: [String] = [relationship(id: 1, type: "styles", target: "styles.xml")]
         var imageID = 2
         var body = ""
         var pictureNumber = 1
 
-        for (pageIndex, page) in pages.enumerated() {
+        let pageSize = try forEachOfficePage(source: source, password: password, includeImages: true, progress: progress) { page, pageIndex, _ in
             if pageIndex > 0 { body += "<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>" }
 
             if let scan = page.scanImage {
+                try writer.add(ZipEntry(path: "word/media/\(scan.name)", data: scan.data))
                 relationships.append(imageRelationship(id: imageID, name: scan.name))
                 body += wordPicture(id: pictureNumber, relationshipID: imageID, image: scan)
                 imageID += 1
@@ -47,6 +47,7 @@ enum PDFOfficeEngine {
             }
 
             for image in page.images {
+                try writer.add(ZipEntry(path: "word/media/\(image.name)", data: image.data))
                 relationships.append(imageRelationship(id: imageID, name: image.name))
                 body += wordPicture(id: pictureNumber, relationshipID: imageID, image: image)
                 imageID += 1
@@ -54,8 +55,8 @@ enum PDFOfficeEngine {
             }
         }
 
-        let widthTwips = Int(((pages.first?.size.width ?? 612) * 20).rounded())
-        let heightTwips = Int(((pages.first?.size.height ?? 792) * 20).rounded())
+        let widthTwips = Int((pageSize.width * 20).rounded())
+        let heightTwips = Int((pageSize.height * 20).rounded())
         let documentXML = """
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
         <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>\(body)<w:sectPr><w:pgSz w:w="\(widthTwips)" w:h="\(heightTwips)"/><w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720" w:header="360" w:footer="360" w:gutter="0"/></w:sectPr></w:body></w:document>
@@ -64,64 +65,57 @@ enum PDFOfficeEngine {
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
         <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\(relationships.joined())</Relationships>
         """
-        let imageOverrides = pages.flatMap(\.images).map { image in image.name.hasSuffix(".png") ? "<Default Extension=\"png\" ContentType=\"image/png\"/>" : "<Default Extension=\"jpeg\" ContentType=\"image/jpeg\"/>" }
-        entries.append(ZipEntry(path: "[Content_Types].xml", data: xmlData(contentTypes(overrides: [
+        try writer.add(ZipEntry(path: "[Content_Types].xml", data: xmlData(contentTypes(overrides: [
             ("/word/document.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"),
             ("/word/styles.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"),
-        ], extraDefaults: imageOverrides))))
-        entries.append(ZipEntry(path: "_rels/.rels", data: xmlData(rootRelationship(target: "word/document.xml"))))
-        entries.append(ZipEntry(path: "word/document.xml", data: xmlData(documentXML)))
-        entries.append(ZipEntry(path: "word/_rels/document.xml.rels", data: xmlData(documentRels)))
-        entries.append(ZipEntry(path: "word/styles.xml", data: xmlData(wordStylesXML())))
-        for page in pages {
-            for image in page.images + (page.scanImage.map { [$0] } ?? []) {
-                entries.append(ZipEntry(path: "word/media/\(image.name)", data: image.data))
-            }
-        }
-        try ZipWriter.write(entries, to: destination)
+        ]))))
+        try writer.add(ZipEntry(path: "_rels/.rels", data: xmlData(rootRelationship(target: "word/document.xml"))))
+        try writer.add(ZipEntry(path: "word/document.xml", data: xmlData(documentXML)))
+        try writer.add(ZipEntry(path: "word/_rels/document.xml.rels", data: xmlData(documentRels)))
+        try writer.add(ZipEntry(path: "word/styles.xml", data: xmlData(wordStylesXML())))
+        try throwOfficeCancelled()
+        try writer.finish()
     }
 
     static func convertToExcel(_ source: URL, destination: URL, password: String? = nil, progress: (Double) -> Void = { _ in }) throws {
-        let pages = try officePages(source: source, password: password, includeImages: false, progress: progress)
-        var entries: [ZipEntry] = []
+        let writer = try ZipArchiveWriter(destination: destination)
         var sheets = ""
         var workbookRels = ""
         var overrides: [(String, String)] = [
             ("/xl/workbook.xml", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"),
             ("/xl/styles.xml", "application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"),
         ]
+        var pageCount = 0
 
-        for (index, page) in pages.enumerated() {
+        _ = try forEachOfficePage(source: source, password: password, includeImages: false, progress: progress) { page, index, _ in
             let number = index + 1
+            pageCount = number
             sheets += "<sheet name=\"Page \(number)\" sheetId=\"\(number)\" r:id=\"rId\(number)\"/>"
             workbookRels += relationship(id: number, type: "worksheet", target: "worksheets/sheet\(number).xml")
             overrides.append(("/xl/worksheets/sheet\(number).xml", "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"))
-            entries.append(ZipEntry(path: "xl/worksheets/sheet\(number).xml", data: xmlData(worksheetXML(for: page))))
+            try writer.add(ZipEntry(path: "xl/worksheets/sheet\(number).xml", data: xmlData(worksheetXML(for: page))))
         }
 
         let workbook = """
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
         <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>\(sheets)</sheets></workbook>
         """
-        workbookRels += relationship(id: pages.count + 1, type: "styles", target: "styles.xml")
+        workbookRels += relationship(id: pageCount + 1, type: "styles", target: "styles.xml")
         let rels = """
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
         <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\(workbookRels)</Relationships>
         """
-        entries.insert(ZipEntry(path: "[Content_Types].xml", data: xmlData(contentTypes(overrides: overrides))), at: 0)
-        entries.insert(ZipEntry(path: "_rels/.rels", data: xmlData(rootRelationship(target: "xl/workbook.xml"))), at: 1)
-        entries.append(ZipEntry(path: "xl/workbook.xml", data: xmlData(workbook)))
-        entries.append(ZipEntry(path: "xl/_rels/workbook.xml.rels", data: xmlData(rels)))
-        entries.append(ZipEntry(path: "xl/styles.xml", data: xmlData(excelStylesXML())))
-        try ZipWriter.write(entries, to: destination)
+        try writer.add(ZipEntry(path: "[Content_Types].xml", data: xmlData(contentTypes(overrides: overrides))))
+        try writer.add(ZipEntry(path: "_rels/.rels", data: xmlData(rootRelationship(target: "xl/workbook.xml"))))
+        try writer.add(ZipEntry(path: "xl/workbook.xml", data: xmlData(workbook)))
+        try writer.add(ZipEntry(path: "xl/_rels/workbook.xml.rels", data: xmlData(rels)))
+        try writer.add(ZipEntry(path: "xl/styles.xml", data: xmlData(excelStylesXML())))
+        try throwOfficeCancelled()
+        try writer.finish()
     }
 
     static func convertToPowerPoint(_ source: URL, destination: URL, password: String? = nil, progress: (Double) -> Void = { _ in }) throws {
-        let pages = try officePages(source: source, password: password, includeImages: true, progress: progress)
-        guard let first = pages.first else { throw ToolError("That PDF has no pages") }
-        let slideWidth = Int((first.size.width * CGFloat(emuPerPoint)).rounded())
-        let slideHeight = Int((first.size.height * CGFloat(emuPerPoint)).rounded())
-        var entries: [ZipEntry] = []
+        let writer = try ZipArchiveWriter(destination: destination)
         var slideIDs = ""
         var presentationRels = relationship(id: 1, type: "slideMaster", target: "slideMasters/slideMaster1.xml")
         var overrides: [(String, String)] = [
@@ -131,19 +125,21 @@ enum PDFOfficeEngine {
             ("/ppt/theme/theme1.xml", "application/vnd.openxmlformats-officedocument.theme+xml"),
         ]
 
-        for (index, page) in pages.enumerated() {
+        let pageSize = try forEachOfficePage(source: source, password: password, includeImages: true, progress: progress) { page, index, _ in
             let slideNumber = index + 1
             let relationshipNumber = slideNumber + 1
             slideIDs += "<p:sldId id=\"\(255 + slideNumber)\" r:id=\"rId\(relationshipNumber)\"/>"
             presentationRels += relationship(id: relationshipNumber, type: "slide", target: "slides/slide\(slideNumber).xml")
             overrides.append(("/ppt/slides/slide\(slideNumber).xml", "application/vnd.openxmlformats-officedocument.presentationml.slide+xml"))
             let slide = powerPointSlideXML(for: page)
-            entries.append(ZipEntry(path: "ppt/slides/slide\(slideNumber).xml", data: xmlData(slide.xml)))
-            entries.append(ZipEntry(path: "ppt/slides/_rels/slide\(slideNumber).xml.rels", data: xmlData(slide.relationships)))
+            try writer.add(ZipEntry(path: "ppt/slides/slide\(slideNumber).xml", data: xmlData(slide.xml)))
+            try writer.add(ZipEntry(path: "ppt/slides/_rels/slide\(slideNumber).xml.rels", data: xmlData(slide.relationships)))
             for image in slide.images {
-                entries.append(ZipEntry(path: "ppt/media/\(image.name)", data: image.data))
+                try writer.add(ZipEntry(path: "ppt/media/\(image.name)", data: image.data))
             }
         }
+        let slideWidth = Int((pageSize.width * CGFloat(emuPerPoint)).rounded())
+        let slideHeight = Int((pageSize.height * CGFloat(emuPerPoint)).rounded())
 
         let presentation = """
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -153,60 +149,80 @@ enum PDFOfficeEngine {
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
         <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\(presentationRels)</Relationships>
         """
-        entries.insert(ZipEntry(path: "[Content_Types].xml", data: xmlData(contentTypes(overrides: overrides))), at: 0)
-        entries.insert(ZipEntry(path: "_rels/.rels", data: xmlData(rootRelationship(target: "ppt/presentation.xml"))), at: 1)
-        entries.append(ZipEntry(path: "ppt/presentation.xml", data: xmlData(presentation)))
-        entries.append(ZipEntry(path: "ppt/_rels/presentation.xml.rels", data: xmlData(presRels)))
-        entries.append(ZipEntry(path: "ppt/slideMasters/slideMaster1.xml", data: xmlData(slideMasterXML())))
-        entries.append(ZipEntry(path: "ppt/slideMasters/_rels/slideMaster1.xml.rels", data: xmlData("""
+        try writer.add(ZipEntry(path: "[Content_Types].xml", data: xmlData(contentTypes(overrides: overrides))))
+        try writer.add(ZipEntry(path: "_rels/.rels", data: xmlData(rootRelationship(target: "ppt/presentation.xml"))))
+        try writer.add(ZipEntry(path: "ppt/presentation.xml", data: xmlData(presentation)))
+        try writer.add(ZipEntry(path: "ppt/_rels/presentation.xml.rels", data: xmlData(presRels)))
+        try writer.add(ZipEntry(path: "ppt/slideMasters/slideMaster1.xml", data: xmlData(slideMasterXML())))
+        try writer.add(ZipEntry(path: "ppt/slideMasters/_rels/slideMaster1.xml.rels", data: xmlData("""
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
         <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\(relationship(id: 1, type: "slideLayout", target: "../slideLayouts/slideLayout1.xml"))\(relationship(id: 2, type: "theme", target: "../theme/theme1.xml"))</Relationships>
         """)))
-        entries.append(ZipEntry(path: "ppt/slideLayouts/slideLayout1.xml", data: xmlData(slideLayoutXML())))
-        entries.append(ZipEntry(path: "ppt/slideLayouts/_rels/slideLayout1.xml.rels", data: xmlData("""
+        try writer.add(ZipEntry(path: "ppt/slideLayouts/slideLayout1.xml", data: xmlData(slideLayoutXML())))
+        try writer.add(ZipEntry(path: "ppt/slideLayouts/_rels/slideLayout1.xml.rels", data: xmlData("""
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
         <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\(relationship(id: 1, type: "slideMaster", target: "../slideMasters/slideMaster1.xml"))</Relationships>
         """)))
-        entries.append(ZipEntry(path: "ppt/theme/theme1.xml", data: xmlData(themeXML())))
-        try ZipWriter.write(entries, to: destination)
+        try writer.add(ZipEntry(path: "ppt/theme/theme1.xml", data: xmlData(themeXML())))
+        try throwOfficeCancelled()
+        try writer.finish()
     }
 
-    private static func officePages(source: URL, password: String?, includeImages: Bool, progress: (Double) -> Void) throws -> [OfficePage] {
+    private static func forEachOfficePage(source: URL, password: String?, includeImages: Bool, progress: (Double) -> Void,
+                                          body: (OfficePage, Int, Int) throws -> Void) throws -> CGSize {
         let document = try PDFOpen.document(at: source, password: password)
+        try PDFEngine.requireCopyingAllowed(document, source: source)
         guard document.pageCount > 0 else { throw ToolError("That PDF has no pages") }
-        let extracted = includeImages ? PDFImageExtractor.images(in: document) : []
-        var result: [OfficePage] = []
+        var firstSize: CGSize?
         for index in 0..<document.pageCount {
             try throwOfficeCancelled()
-            guard let page = document.page(at: index) else { continue }
-            let size = PDFGeometry.displaySize(for: page)
-            let lines = PDFTextExtraction.lines(on: page)
-            var images: [OfficeImage] = []
-            var imageNumber = 1
-            for embedded in extracted where embedded.pageIndex == index {
-                guard let data = embedded.image.pngData() else { continue }
+            try autoreleasepool {
+                guard let page = document.page(at: index) else { return }
+                let officePage = makeOfficePage(page: page, index: index, includeImages: includeImages)
+                if firstSize == nil { firstSize = officePage.size }
+                try body(officePage, index, document.pageCount)
+                progress(Double(index + 1) / Double(document.pageCount))
+            }
+        }
+        guard let firstSize else { throw ToolError("That PDF has no pages") }
+        return firstSize
+    }
+
+    private static func makeOfficePage(page: PDFPage, index: Int, includeImages: Bool) -> OfficePage {
+        let size = PDFGeometry.displaySize(for: page)
+        let lines = PDFTextExtraction.lines(on: page)
+        var images: [OfficeImage] = []
+        var imageNumber = 1
+        let visiblePage = CGRect(origin: .zero, size: size)
+        if includeImages, !lines.isEmpty {
+            // The rendered page, not the stored picture: that can hold parts the page never shows
+            var rendered: CGImage?
+            for embedded in PDFImageExtractor.images(on: page, pageIndex: index) {
                 let displayFrame = PDFGeometry.displayRect(embedded.frame, on: page)
-                let width = max(1, Int((displayFrame.width * CGFloat(emuPerPoint)).rounded()))
-                let height = max(1, Int((displayFrame.height * CGFloat(emuPerPoint)).rounded()))
-                images.append(OfficeImage(name: "image\(index + 1)-\(imageNumber).png", data: data, widthEMU: width, heightEMU: height, frame: displayFrame))
+                let visibleFrame = displayFrame.intersection(visiblePage)
+                guard visibleFrame.width > 0.5, visibleFrame.height > 0.5 else { continue }
+                if rendered == nil { rendered = PDFRenderer.cgImage(of: page, dpi: 160) }
+                guard let cropped = rendered.flatMap({ PDFRenderer.crop($0, of: page, to: visibleFrame) }),
+                      let data = NSBitmapImageRep(cgImage: cropped).representation(using: .png, properties: [:]) else { continue }
+                let width = max(1, Int((visibleFrame.width * CGFloat(emuPerPoint)).rounded()))
+                let height = max(1, Int((visibleFrame.height * CGFloat(emuPerPoint)).rounded()))
+                images.append(OfficeImage(name: "image\(index + 1)-\(imageNumber).png", data: data, widthEMU: width, heightEMU: height, frame: visibleFrame))
                 imageNumber += 1
             }
-            var scanImage: OfficeImage?
-            var ocr: [OCRTextLine] = []
-            if lines.isEmpty {
-                images = [] // the whole-page scan below already shows them
-                ocr = PDFTextExtraction.ocrLines(on: page)
-                if let rendered = PDFRenderer.image(of: page, dpi: 160), let data = rendered.jpegData(compression: 0.82) {
-                    scanImage = OfficeImage(name: "scan\(index + 1).jpeg", data: data,
-                                            widthEMU: Int((size.width * CGFloat(emuPerPoint)).rounded()),
-                                            heightEMU: Int((size.height * CGFloat(emuPerPoint)).rounded()),
-                                            frame: CGRect(origin: .zero, size: size))
-                }
-            }
-            result.append(OfficePage(size: size, lines: lines, words: PDFTextExtraction.words(on: page), ocrLines: ocr, images: images, scanImage: scanImage))
-            progress(Double(index + 1) / Double(document.pageCount))
         }
-        return result
+        var scanImage: OfficeImage?
+        var ocr: [OCRTextLine] = []
+        if lines.isEmpty {
+            images = [] // the whole-page scan below already shows them
+            ocr = PDFTextExtraction.ocrLines(on: page)
+            if let rendered = PDFRenderer.image(of: page, dpi: 160), let data = rendered.jpegData(compression: 0.82) {
+                scanImage = OfficeImage(name: "scan\(index + 1).jpeg", data: data,
+                                        widthEMU: Int((size.width * CGFloat(emuPerPoint)).rounded()),
+                                        heightEMU: Int((size.height * CGFloat(emuPerPoint)).rounded()),
+                                        frame: CGRect(origin: .zero, size: size))
+            }
+        }
+        return OfficePage(size: size, lines: lines, words: PDFTextExtraction.words(on: page), ocrLines: ocr, images: images, scanImage: scanImage)
     }
 
     private static func joinedParagraphs(_ lines: [PDFTextLine]) -> [[PDFTextRun]] {
@@ -378,9 +394,9 @@ enum PDFOfficeEngine {
         """
     }
 
-    private static func contentTypes(overrides: [(String, String)], extraDefaults: [String] = []) -> String {
+    private static func contentTypes(overrides: [(String, String)]) -> String {
         let defaults = ["<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>", "<Default Extension=\"xml\" ContentType=\"application/xml\"/>", "<Default Extension=\"png\" ContentType=\"image/png\"/>", "<Default Extension=\"jpeg\" ContentType=\"image/jpeg\"/>"]
-        let defaultXML = Array(Set(defaults + extraDefaults)).sorted().joined()
+        let defaultXML = Array(Set(defaults)).sorted().joined()
         let overrideXML = overrides.map { "<Override PartName=\"\($0.0)\" ContentType=\"\($0.1)\"/>" }.joined()
         return """
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>

@@ -108,21 +108,47 @@ final class PDFPlacementEditorView: NSView {
         size = CGSize(width: size.width * pdfView.scaleFactor, height: size.height * pdfView.scaleFactor)
         let frame = CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2, width: size.width, height: size.height)
         let overlay = PDFOverlayItemView(frame: frame, kind: kind, page: page, ink: ink, text: text)
-        overlay.pageRect = pageRect(of: overlay)
         overlay.onMove = { [weak self] item in if let self { item.pageRect = self.pageRect(of: item) } }
+        overlay.pageFrame = { [weak self, weak overlay] in
+            guard let self, let overlay else { return .zero }
+            return self.convert(self.pdfView.convert(overlay.page.bounds(for: .cropBox), from: overlay.page), from: self.pdfView)
+        }
+        overlay.place(frame)
+        overlay.pageRect = pageRect(of: overlay)
         overlay.onSelect = { [weak self] item in self?.select(item) }
+        overlay.onDelete = { [weak self] item in self?.delete(item) }
+        overlay.onCycle = { [weak self] item, backwards in self?.cycleSelection(from: item, backwards: backwards) }
         addSubview(overlay)
         overlays.append(overlay)
         select(overlay)
+        window?.makeFirstResponder(overlay)
         updateOverlayVisibility()
     }
 
     func deleteSelected() {
         guard let selected else { return }
-        selected.removeFromSuperview()
-        overlays.removeAll { $0 === selected }
-        self.selected = nil
+        delete(selected)
+    }
+
+    private func delete(_ item: PDFOverlayItemView) {
+        item.removeFromSuperview()
+        overlays.removeAll { $0 === item }
+        if selected === item { deselect() }
+    }
+
+    private func deselect() {
+        selected?.isSelected = false
+        selected = nil
         onSelectionChanged?(false)
+    }
+
+    private func cycleSelection(from item: PDFOverlayItemView, backwards: Bool) {
+        let visible = overlays.filter { $0.page == pdfView.currentPage && !$0.isHidden }
+        guard !visible.isEmpty else { return }
+        let current = visible.firstIndex { $0 === item } ?? 0
+        let next = backwards ? (current - 1 + visible.count) % visible.count : (current + 1) % visible.count
+        select(visible[next])
+        window?.makeFirstResponder(visible[next])
     }
 
     func resizeSelected(factor: CGFloat) {
@@ -130,8 +156,9 @@ final class PDFPlacementEditorView: NSView {
         let old = selected.frame
         let width = old.width * factor, height = old.height * factor
         guard min(width, height) >= 8 else { return }
-        selected.frame = CGRect(x: old.midX - width / 2, y: old.midY - height / 2, width: width, height: height)
+        selected.place(CGRect(x: old.midX - width / 2, y: old.midY - height / 2, width: width, height: height))
         selected.pageRect = pageRect(of: selected)
+        selected.updateAccessibilityValue()
         selected.needsDisplay = true
     }
 
@@ -140,7 +167,7 @@ final class PDFPlacementEditorView: NSView {
         return overlays.compactMap { overlay in
             guard overlay.pageRect.width > 1, overlay.pageRect.height > 1 else { return nil }
             let index = document.index(for: overlay.page)
-            return SignPlacement(kind: overlay.kind, pageIndex: index, rect: overlay.pageRect, text: overlay.text)
+            return SignPlacement(kind: overlay.kind, pageIndex: index, rect: overlay.pageRect, text: overlay.text, ink: overlay.ink)
         }
     }
 
@@ -176,6 +203,11 @@ final class PDFPlacementEditorView: NSView {
     private func updateOverlayVisibility() {
         let current = pdfView.currentPage
         for overlay in overlays { overlay.isHidden = current != nil && overlay.page != current }
+        // Smaller, Larger and Delete must not reach an item on a page that is out of sight
+        if let selected, selected.isHidden {
+            if window?.firstResponder === selected { window?.makeFirstResponder(pdfView) }
+            deselect()
+        }
     }
 }
 
@@ -187,8 +219,12 @@ final class PDFOverlayItemView: NSView {
     var isSelected = false { didSet { needsDisplay = true } }
     /// Where the item sits on its page, in page space.
     var pageRect = CGRect.zero
+    /// The page as it lies in the editor. Items stay on it: anything beside the page would vanish from the saved copy.
+    var pageFrame: () -> CGRect = { .zero }
     var onSelect: (PDFOverlayItemView) -> Void = { _ in }
     var onMove: (PDFOverlayItemView) -> Void = { _ in }
+    var onDelete: (PDFOverlayItemView) -> Void = { _ in }
+    var onCycle: (PDFOverlayItemView, Bool) -> Void = { _, _ in }
     private var dragOffset = CGPoint.zero
 
     init(frame frameRect: NSRect, kind: SignElementKind, page: PDFPage, ink: SignatureInk, text: String) {
@@ -199,10 +235,11 @@ final class PDFOverlayItemView: NSView {
         super.init(frame: frameRect)
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
-        setAccessibilityLabel(kind == .signature ? "Placed signature" : kind == .tick ? "Placed tick" : "Placed text")
-        setAccessibilityHelp("Use arrow keys to move it; use the toolbar buttons to resize or delete it")
+        setAccessibilityLabel(kind == .signature ? "Placed signature" : kind == .tick ? "Placed tick" : kind == .date ? "Placed date" : "Placed text")
+        setAccessibilityHelp("Use arrow keys to move it, Option arrow keys to resize it, Delete to remove it, and [ or ] for the previous or next item")
         wantsLayer = true
         layer?.masksToBounds = false
+        updateAccessibilityValue()
     }
 
     required init?(coder: NSCoder) { nil }
@@ -240,16 +277,22 @@ final class PDFOverlayItemView: NSView {
     override func mouseDragged(with event: NSEvent) {
         guard let superview else { return }
         let point = superview.convert(event.locationInWindow, from: nil)
-        var origin = CGPoint(x: point.x - dragOffset.x, y: point.y - dragOffset.y)
-        origin.x = min(max(0, origin.x), max(0, superview.bounds.width - frame.width))
-        origin.y = min(max(0, origin.y), max(0, superview.bounds.height - frame.height))
-        frame.origin = origin
+        move(to: CGPoint(x: point.x - dragOffset.x, y: point.y - dragOffset.y))
+        updateAccessibilityValue()
         onMove(self)
     }
 
     override var acceptsFirstResponder: Bool { true }
 
     override func keyDown(with event: NSEvent) {
+        if event.keyCode == 51 || event.keyCode == 117 {
+            onDelete(self)
+            return
+        }
+        if let bracket = event.charactersIgnoringModifiers, bracket == "[" || bracket == "]" {
+            onCycle(self, bracket == "[")
+            return
+        }
         let step: CGFloat = event.modifierFlags.contains(.shift) ? 10 : 1
         var delta = CGPoint.zero
         switch event.keyCode {
@@ -261,12 +304,39 @@ final class PDFOverlayItemView: NSView {
             super.keyDown(with: event)
             return
         }
-        guard let superview else { return }
-        frame.origin = CGPoint(
-            x: min(max(0, frame.minX + delta.x), max(0, superview.bounds.width - frame.width)),
-            y: min(max(0, frame.minY + delta.y), max(0, superview.bounds.height - frame.height))
-        )
+        if event.modifierFlags.contains(.option) {
+            resize(widthBy: delta.x, heightBy: delta.y)
+        } else {
+            move(to: CGPoint(x: frame.minX + delta.x, y: frame.minY + delta.y))
+        }
+        updateAccessibilityValue()
         onMove(self)
+    }
+
+    func move(to origin: CGPoint) {
+        let page = pageFrame()
+        frame.origin = CGPoint(x: min(max(page.minX, origin.x), max(page.minX, page.maxX - frame.width)),
+                               y: min(max(page.minY, origin.y), max(page.minY, page.maxY - frame.height)))
+    }
+
+    /// Fits the item to its page: first the size, keeping its shape, then the position.
+    func place(_ rect: CGRect) {
+        let page = pageFrame()
+        let scale = page.isEmpty ? 1 : min(1, page.width / rect.width, page.height / rect.height)
+        frame.size = CGSize(width: rect.width * scale, height: rect.height * scale)
+        move(to: CGPoint(x: rect.midX - frame.width / 2, y: rect.midY - frame.height / 2))
+    }
+
+    private func resize(widthBy widthDelta: CGFloat, heightBy heightDelta: CGFloat) {
+        let page = pageFrame()
+        let width = min(frame.width + widthDelta, page.width)
+        let height = min(frame.height + heightDelta, page.height)
+        guard width >= 8, height >= 8 else { return }
+        place(CGRect(x: frame.midX - width / 2, y: frame.midY - height / 2, width: width, height: height))
+    }
+
+    func updateAccessibilityValue() {
+        setAccessibilityValue("x \(Int(frame.minX.rounded())), y \(Int(frame.minY.rounded())), width \(Int(frame.width.rounded())), height \(Int(frame.height.rounded()))")
     }
 }
 
@@ -276,7 +346,6 @@ struct PDFPlacementEditor: NSViewRepresentable {
 
     func makeNSView(context: Context) -> PDFPlacementEditorView {
         let view = PDFPlacementEditorView(frame: .zero)
-        view.document = document
         view.onSelectionChanged = { [weak controller] canDelete in
             Task { @MainActor in controller?.canDeleteSelection = canDelete }
         }
@@ -287,6 +356,7 @@ struct PDFPlacementEditor: NSViewRepresentable {
                 controller?.canGoToNextPage = page < count
             }
         }
+        view.document = document
         Task { @MainActor in controller.editor = view }
         return view
     }
