@@ -28,6 +28,7 @@ enum ZipArchive {
         try stage(urls, in: staging)
         try runDitto(staging: staging, archive: temporaryArchive)
         guard FileManager.default.fileExists(atPath: temporaryArchive.path) else { throw ToolError("The archive was not created.") }
+        try Task.checkCancellation()
         try FileManager.default.moveItem(at: temporaryArchive, to: destination)
     }
 
@@ -45,21 +46,36 @@ enum ZipArchive {
             }
         }
         try validateExtractionSpace(for: records, in: folder)
-        let isNew = !FileManager.default.fileExists(atPath: folder.path)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        do { return try extract(records, from: archive, to: folder) } catch {
-            if isNew { try? FileManager.default.removeItem(at: folder) }
-            throw error
+        try Output.writeFolder(to: folder) { try extract(records, from: archive, to: $0) }
+        return try withoutMacMetadata(records).map { try safeTarget(for: $0.name, in: folder) }
+    }
+
+    /// macOS puts "._" companions into a "__MACOSX" folder. Ordinary files in a folder of that name are the person's own.
+    static func withoutMacMetadata(_ records: [ZipEntryRecord]) -> [ZipEntryRecord] {
+        func isCompanion(_ record: ZipEntryRecord) -> Bool {
+            record.name.split(separator: "/").last?.hasPrefix("._") == true
+        }
+        var foldersInUse = Set<String>()
+        for record in records where record.name.hasPrefix("__MACOSX/") && !record.isDirectory && !isCompanion(record) {
+            var path = record.name[...]
+            while let slash = path.lastIndex(of: "/") {
+                path = path[..<slash]
+                guard foldersInUse.insert(path + "/").inserted else { break }
+            }
+        }
+        return records.filter { record in
+            guard record.name.hasPrefix("__MACOSX/") else { return true }
+            return record.isDirectory ? foldersInUse.contains(record.name) : !isCompanion(record)
         }
     }
 
-    private static func extract(_ records: [ZipEntryRecord], from archive: URL, to folder: URL) throws -> [URL] {
+    private static func extract(_ records: [ZipEntryRecord], from archive: URL, to folder: URL) throws {
         // A download's mark goes onto everything inside it, or macOS would skip its safety check on an unzipped app
         let quarantine = quarantineMark(of: archive)
         let input = try FileHandle(forReadingFrom: archive)
         defer { try? input.close() }
         var outputs: [URL] = []
-        for record in records where !record.name.hasPrefix("__MACOSX/") {
+        for record in withoutMacMetadata(records) {
             try Task.checkCancellation()
             let target = try safeTarget(for: record.name, in: folder)
             if record.isDirectory {
@@ -97,7 +113,6 @@ enum ZipArchive {
             let permissions = Int((record.externalAttributes >> 16) & 0o777)
             if permissions != 0 { try? FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: output.path) }
         }
-        return outputs
     }
 
     private static func quarantineMark(of url: URL) -> Data? {
@@ -345,6 +360,7 @@ enum ZipArchive {
         var crc = CRC32()
         var written: UInt64 = 0
         while remaining > 0 {
+            try Task.checkCancellation()
             let amount = Int(min(remaining, 64 * 1024))
             let data = try input.read(upToCount: amount) ?? Data()
             if data.isEmpty { throw ToolError("The archive is truncated.") }
@@ -417,6 +433,7 @@ private enum Deflate {
         var compressed: UInt64 = 0
         var remaining = compressedCount
         while true {
+            try Task.checkCancellation()
             let amount = Int(min(remaining, UInt64(capacity)))
             let data = amount == 0 ? Data() : (try input.read(upToCount: amount) ?? Data())
             if amount > 0 && data.isEmpty { throw ToolError("The archive is truncated.") }

@@ -31,7 +31,7 @@ import UniformTypeIdentifiers
 @MainActor final class FloatController {
     static let shared = FloatController()
     private let model = FloatModel()
-    private var panel: NSPanel?
+    private var panel: KeyPanel?
 
     private init() {
         model.onExpandedChange = { [weak self] expanded in
@@ -62,16 +62,30 @@ import UniformTypeIdentifiers
         panel?.orderFrontRegardless()
     }
 
+    var hasFiles: Bool { !model.urls.isEmpty }
+
+    /// Opens the thumbnails with the keyboard on them. Escape folds them, then gives the keyboard back.
+    func takeKeyboard() {
+        guard hasFiles else { return }
+        if panel == nil { panel = makePanel() }
+        model.setExpanded(true)
+        panel?.makeKeyAndOrderFront(nil)
+    }
+
     func close() {
         panel?.close()
         panel = nil
     }
 
-    private func makePanel() -> NSPanel {
-        let panel = NSPanel(contentRect: .zero,
+    private func makePanel() -> KeyPanel {
+        let panel = KeyPanel(contentRect: .zero,
                             styleMask: [.borderless, .nonactivatingPanel],
                             backing: .buffered,
                             defer: false)
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.onEscape = { [model] panel in
+            if model.expanded { model.setExpanded(false) } else { panel.releaseKeyboard() }
+        }
         panel.level = .statusBar
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -112,9 +126,6 @@ struct FloatView: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: model.expanded ? 22 : 20, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: model.expanded ? 22 : 20, style: .continuous).strokeBorder(.white.opacity(0.16)))
         .shadow(color: .black.opacity(0.22), radius: 18, y: 8)
-        .onExitCommand {
-            if model.expanded { model.setExpanded(false) }
-        }
         .onDrop(of: [UTType.fileURL.identifier], isTargeted: $dropping) { providers in
             receive(providers)
             return true

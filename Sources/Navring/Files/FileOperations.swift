@@ -5,7 +5,7 @@ import ImageIO
 import PDFKit
 import UniformTypeIdentifiers
 
-struct FileIdentity: Equatable, Sendable {
+struct FileIdentity: Hashable, Sendable {
     var system: UInt64
     var file: UInt64
 
@@ -23,12 +23,33 @@ struct UndoEntry: Sendable {
     var result: URL
     var kind: Kind
     var identity: FileIdentity?
+    var originalFolder: FileIdentity?
+    var originalFolderPath: URL?
 
     init(original: URL, result: URL, kind: Kind) {
         self.original = original
         self.result = result
         self.kind = kind
         identity = FileIdentity.at(result)
+        // The folder behind the path: when the path is a link, the link itself says nothing about where it leads
+        originalFolderPath = FileSystem.realPathURL(for: original.deletingLastPathComponent())
+        originalFolder = originalFolderPath.flatMap(FileIdentity.at)
+    }
+
+    /// False when the old folder, or a folder above it, was swapped for another one or for a link:
+    /// putting the file back would send it somewhere unexpected.
+    func originalFolderStillMatches() -> Bool {
+        var folder = original.deletingLastPathComponent()
+        guard var expected = originalFolderPath else { return false }
+        if FileIdentity.at(folder) != nil {
+            guard let now = FileSystem.realPathURL(for: folder) else { return false }
+            return now.path == expected.path && FileIdentity.at(now) == originalFolder
+        }
+        while FileIdentity.at(folder) == nil, folder.pathComponents.count > 1, expected.pathComponents.count > 1 {
+            folder.deleteLastPathComponent()
+            expected.deleteLastPathComponent()
+        }
+        return FileSystem.realPathURL(for: folder)?.path == expected.path
     }
 
     func resultStillMatches() -> Bool {
@@ -146,12 +167,15 @@ struct UndoReport: Sendable {
 }
 
 enum Undoer {
-    static func closure(for entries: [UndoEntry], trasher: @escaping Trasher = FileTransfer.systemTrasher) -> @Sendable () throws -> Void {
+    static func closure(for entries: [UndoEntry], trasher: @escaping Trasher = FileTransfer.systemTrasher) -> @Sendable () throws -> JobResult {
         {
             let report = try perform(entries, trasher: trasher)
+            let renamed = report.relocated.isEmpty ? nil
+                : "Restored under a new name, because the old one was taken: " + report.relocated.map(\.lastPathComponent).joined(separator: ", ")
             if !report.failures.isEmpty {
-                throw ToolError("Some items could not be restored: " + report.failures.joined(separator: " "))
+                throw ToolError((["Some items could not be restored:"] + report.failures + [renamed].compactMap { $0 }).joined(separator: " "))
             }
+            return JobResult(message: "Undone", detail: renamed, urls: report.relocated)
         }
     }
 
@@ -173,6 +197,10 @@ enum Undoer {
                     continue
                 }
                 let parent = entry.original.deletingLastPathComponent()
+                guard entry.originalFolderStillMatches() else {
+                    report.failures.append("\(entry.original.lastPathComponent): its old folder was replaced. The file is still at \(entry.result.path).")
+                    continue
+                }
                 do {
                     try manager.createDirectory(at: parent, withIntermediateDirectories: true)
                     var target = entry.original
@@ -180,10 +208,10 @@ enum Undoer {
                         target = Output.free(in: parent,
                                              base: entry.original.deletingPathExtension().lastPathComponent,
                                              ext: entry.original.pathExtension)
-                        report.relocated.append(target)
                     }
                     try manager.moveItem(at: entry.result, to: target)
                     report.restored.append(target)
+                    if target != entry.original { report.relocated.append(target) }
                 } catch {
                     report.failures.append("\(entry.original.lastPathComponent): \(error.localizedDescription)")
                 }

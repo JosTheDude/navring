@@ -23,6 +23,8 @@ struct OrganizeMove: Equatable, Sendable {
     var source: URL
     var target: URL
     var category: OrganizeCategory
+    /// What was at `source` when the plan was shown.
+    var identity: FileIdentity?
 }
 
 enum OrganizeEngine {
@@ -68,7 +70,11 @@ enum OrganizeEngine {
                 existing[category.rawValue] = Set(names)
             }
         }
-        return plan(items: listing, folder: folder, existingNames: existing)
+        return plan(items: listing, folder: folder, existingNames: existing).map { move in
+            var move = move
+            move.identity = FileIdentity.at(move.source)
+            return move
+        }
     }
 
     static func validateFolder(_ folder: URL, home: URL) throws {
@@ -110,11 +116,12 @@ enum OrganizeEngine {
                 guard move.source.deletingLastPathComponent().standardizedFileURL == folder.standardizedFileURL else {
                     throw ToolError("The file is no longer loose in the folder.")
                 }
-                guard manager.fileExists(atPath: move.source.path) else { throw ToolError("The file is no longer there.") }
                 let categoryFolder = folder.appendingPathComponent(move.category.rawValue, isDirectory: true)
                 guard move.target.deletingLastPathComponent().standardizedFileURL == categoryFolder.standardizedFileURL else {
                     throw ToolError("The move does not stay in its category folder.")
                 }
+                guard let now = FileIdentity.at(move.source) else { throw ToolError("The file is no longer there.") }
+                guard now == move.identity else { throw ToolError("It changed after the plan was made, so it stayed where it is.") }
                 try manager.createDirectory(at: categoryFolder, withIntermediateDirectories: true)
                 var target = move.target
                 if manager.fileExists(atPath: target.path) {

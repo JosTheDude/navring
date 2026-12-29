@@ -205,21 +205,9 @@ enum FilesModule: Module {
 
     private static func convert(_ urls: [URL], to target: DocumentTarget) {
         Jobs.run("Convert to \(target.title)") { progress in
-            var outputs: [URL] = []
-            var failures: [String] = []
-            for (index, url) in urls.enumerated() {
-                try Task.checkCancellation()
-                do {
-                    outputs.append(try await DocumentConverter.convert(url, to: target))
-                } catch {
-                    failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
-                }
-                progress(Double(index + 1) / Double(urls.count))
+            try await Jobs.batch(urls, progress: progress, message: { $0 == 1 ? "Converted 1 file" : "Converted \($0) files" }) { url, _ in
+                try await DocumentConverter.convert(url, to: target)
             }
-            if outputs.isEmpty { throw ToolError(failures.first ?? "Nothing was converted.") }
-            return JobResult(message: outputs.count == 1 ? "Converted 1 file" : "Converted \(outputs.count) files",
-                             detail: failures.isEmpty ? nil : failures.joined(separator: " "),
-                             urls: outputs)
         }
     }
 
@@ -305,7 +293,7 @@ enum FilesModule: Module {
     private static func zip(_ urls: [URL]) {
         guard let first = urls.first else { Jobs.fail("Choose a file first."); return }
         let base = urls.count == 1 ? first.deletingPathExtension().lastPathComponent : "Archive"
-        let destination = Output.free(in: first.deletingLastPathComponent(), base: base, ext: "zip")
+        let destination = Output.free(in: Output.folder(for: first), base: base, ext: "zip")
         Jobs.run("Zip files") { progress in
             try ZipArchive.zip(urls, to: destination)
             progress(1)
@@ -315,25 +303,11 @@ enum FilesModule: Module {
 
     private static func unzip(_ urls: [URL]) {
         Jobs.run("Unzip files") { progress in
-            var outputs: [URL] = []
-            var failures: [String] = []
-            for (index, archive) in urls.enumerated() {
-                try Task.checkCancellation()
-                do {
-                    let folder = Output.free(in: archive.deletingLastPathComponent(),
-                                             base: archive.deletingPathExtension().lastPathComponent,
-                                             ext: "")
-                    _ = try ZipArchive.unzip(archive, to: folder)
-                    outputs.append(folder)
-                } catch {
-                    failures.append("\(archive.lastPathComponent): \(error.localizedDescription)")
-                }
-                progress(Double(index + 1) / Double(urls.count))
+            try await Jobs.batch(urls, progress: progress, message: { $0 == 1 ? "Unzipped 1 archive" : "Unzipped \($0) archives" }) { archive, _ in
+                let folder = Output.free(in: Output.folder(for: archive), base: archive.deletingPathExtension().lastPathComponent, ext: "")
+                _ = try ZipArchive.unzip(archive, to: folder)
+                return folder
             }
-            if outputs.isEmpty { throw ToolError(failures.first ?? "Nothing was unzipped.") }
-            return JobResult(message: urls.count == 1 ? "Unzipped archive" : "Unzipped \(urls.count) archives",
-                             detail: failures.isEmpty ? nil : failures.joined(separator: " "),
-                             urls: outputs)
         }
     }
 

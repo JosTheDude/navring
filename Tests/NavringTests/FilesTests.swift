@@ -465,7 +465,7 @@ private func write(_ text: String, to url: URL) throws {
             let archive = root.appendingPathComponent("a.zip"), out = root.appendingPathComponent("a", isDirectory: true)
             try makeStoredZip(at: archive, entries: [
                 TestZipEntry(name: "Tool.app/Contents/MacOS/tool", data: Data("run".utf8)),
-                TestZipEntry(name: "__MACOSX/junk", data: Data("x".utf8)),
+                TestZipEntry(name: "__MACOSX/._Tool.app", data: Data("x".utf8)),
             ])
             let mark = Data("0083;00000000;Test;".utf8)
             #expect(mark.withUnsafeBytes { setxattr(archive.path, "com.apple.quarantine", $0.baseAddress, $0.count, 0, 0) } == 0)
@@ -480,6 +480,96 @@ private func write(_ text: String, to url: URL) throws {
             try bytes.write(to: bad)
             expectThrows("damaged") { _ = try ZipArchive.unzip(bad, to: badOut) }
             #expect(!FileManager.default.fileExists(atPath: badOut.path))
+        }
+    }
+
+    @Test func failedUnzipLeavesTheVisibleFolderAlone() async throws {
+        try await inTempAsync { root in
+            let source = root.appendingPathComponent("note.txt")
+            try write("hello", to: source)
+            let archive = root.appendingPathComponent("note.zip")
+            try ZipArchive.zip([source], to: archive)
+            // Damage the stored checksum in the central directory, so it fails after extraction has begun
+            var data = try Data(contentsOf: archive)
+            let header = try #require(data.range(of: Data([0x50, 0x4b, 0x01, 0x02])))
+            data[header.lowerBound + 16] ^= 0xff
+            let bad = root.appendingPathComponent("bad.zip")
+            try data.write(to: bad)
+            let folder = root.appendingPathComponent("existing", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let before = FileIdentity.at(folder)
+            expectThrows("damaged") { _ = try ZipArchive.unzip(bad, to: folder) }
+            #expect(FileIdentity.at(folder) == before)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+
+            let good = try await Jobs.batch([bad, archive], progress: { _ in }, message: { "\($0)" }) { url, _ in
+                let target = root.appendingPathComponent("out-" + url.lastPathComponent, isDirectory: true)
+                _ = try ZipArchive.unzip(url, to: target)
+                return target
+            }
+            #expect(good.message == "1")
+            #expect(good.detail?.contains("bad.zip") == true)
+            #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("out-bad.zip").path))
+        }
+    }
+
+    @Test func cancelledBatchKeepsFinishedResults() async throws {
+        let urls = ["a", "b"].map { URL(fileURLWithPath: "/nowhere/\($0)") }
+        let result = try await Task {
+            try await Jobs.batch(urls, progress: { _ in }, message: { "\($0) done" }) { url, _ in
+                if url.lastPathComponent == "b" { try Task.checkCancellation() }
+                withUnsafeCurrentTask { $0?.cancel() }
+                return url
+            }
+        }.value
+        #expect(result.message == "1 done")
+        #expect(result.detail == "Stopped early.")
+        await #expect(throws: CancellationError.self) {
+            try await Task {
+                try await Jobs.batch(urls, progress: { _ in }, message: { "\($0)" }) { _, _ in
+                    withUnsafeCurrentTask { $0?.cancel() }
+                    throw CancellationError()
+                }
+            }.value
+        }
+    }
+
+    @Test func undoRefusesAReplacedFolderAndReportsNewNames() throws {
+        try inTemp { root in
+            let old = root.appendingPathComponent("old", isDirectory: true)
+            let elsewhere = root.appendingPathComponent("elsewhere", isDirectory: true)
+            let target = root.appendingPathComponent("target", isDirectory: true)
+            for folder in [elsewhere, target] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+            let source = old.appendingPathComponent("a.txt")
+            try write("original", to: source)
+            let moved = try FileTransfer.move([source], to: target)
+            try FileManager.default.moveItem(at: old, to: root.appendingPathComponent("renamed"))
+            try FileManager.default.createSymbolicLink(at: old, withDestinationURL: elsewhere)
+            expectThrows("replaced folder") { _ = try Undoer.closure(for: moved.undoEntries)() }
+            #expect(try FileManager.default.contentsOfDirectory(atPath: elsewhere.path).isEmpty)
+            #expect(FileManager.default.fileExists(atPath: moved.outputs[0].path))
+
+            try FileManager.default.removeItem(at: old)
+            try FileManager.default.moveItem(at: root.appendingPathComponent("renamed"), to: old)
+            try write("someone else", to: source)
+            let result = try Undoer.closure(for: moved.undoEntries)()
+            #expect(result.urls.map(\.lastPathComponent) == ["a 2.txt"])
+            #expect(result.detail?.contains("a 2.txt") == true)
+        }
+    }
+
+    @Test func groupContainersNamedAfterTheAppStayUnticked() throws {
+        try inTemp { root in
+            let app = try makeFakeApp(in: root, name: "Browser", bundleID: "com.foo.Browser")
+            let home = try makeFakeHome(root)
+            for name in ["com.foo.Browser.shared", "com.foo.Browser.other"] {
+                try write("x", to: home.appendingPathComponent("Library/Group Containers/\(name)"))
+            }
+            let scan = try UninstallEngine.inspect(appAt: app, home: home, runningBundleIDs: [], groupIDs: ["com.foo.Browser.shared"])
+            let support = scan.candidates.filter { $0.kind != .app }
+            #expect(support.map(\.url.lastPathComponent) == ["com.foo.Browser.shared"])
+            #expect(support.first?.kind == .groupContainer)
+            #expect(support.first?.included == false)
         }
     }
 
@@ -799,4 +889,162 @@ private func testCRC32(_ data: Data) -> UInt32 {
         }
     }
     return value ^ 0xffff_ffff
+}
+
+extension FilesTests {
+    @Test func undoRefusesAFolderAboveThatBecameALink() throws {
+        try inTemp { root in
+            let manager = FileManager.default
+            let parent = root.appendingPathComponent("parent"), nested = parent.appendingPathComponent("nested")
+            let other = root.appendingPathComponent("other"), destination = root.appendingPathComponent("destination")
+            for folder in [nested, other, destination] { try manager.createDirectory(at: folder, withIntermediateDirectories: true) }
+            let source = nested.appendingPathComponent("letter.txt")
+            try write("hello", to: source)
+            let entries = try FileTransfer.move([source], to: destination).undoEntries
+            try manager.moveItem(at: parent, to: root.appendingPathComponent("moved away"))
+            try manager.createSymbolicLink(at: parent, withDestinationURL: other)
+            #expect(try Undoer.perform(entries).failures.count == 1)
+            #expect(!manager.fileExists(atPath: other.appendingPathComponent("nested").path))
+            // A folder that is simply gone is made again
+            try manager.removeItem(at: parent)
+            #expect(try Undoer.perform(entries).failures.isEmpty)
+            #expect(manager.fileExists(atPath: source.path))
+        }
+    }
+
+    @Test func uninstallFollowsALinkAndSparesARunningNeighbour() throws {
+        try inTemp { root in
+            let home = try makeFakeHome(root)
+            let app = try makeFakeApp(in: root, name: "One", bundleID: "com.example.editor")
+            try write("other", to: home.appendingPathComponent("Library/Application Support/com.example.editor.beta"))
+            let link = root.appendingPathComponent("linked.app")
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: app)
+            let scan = try UninstallEngine.inspect(appAt: link, home: home, runningBundleIDs: ["com.example.editor.beta"], groupIDs: [])
+            #expect(!scan.candidates.contains { $0.url.lastPathComponent == "com.example.editor.beta" })
+            _ = try UninstallEngine.trash(scan, candidates: scan.candidates, home: home, trasher: fakeTrasher(home: home))
+            #expect(!FileManager.default.fileExists(atPath: app.path))
+        }
+    }
+}
+
+extension FilesTests {
+    private func trashed(_ outcome: TransferOutcome) -> [String] { outcome.outputs.map(\.lastPathComponent) }
+
+    @Test func undoNoticesALinkThatNowLeadsElsewhere() throws {
+        try inTemp { root in
+            let manager = FileManager.default
+            let first = root.appendingPathComponent("first", isDirectory: true), second = root.appendingPathComponent("second", isDirectory: true)
+            let link = root.appendingPathComponent("link"), to = root.appendingPathComponent("to", isDirectory: true)
+            for folder in [first, second, to] { try manager.createDirectory(at: folder, withIntermediateDirectories: true) }
+            try write("x", to: first.appendingPathComponent("a.txt"))
+            try write("y", to: first.appendingPathComponent("b.txt"))
+            try manager.createSymbolicLink(at: link, withDestinationURL: first)
+            let one = try FileTransfer.move([link.appendingPathComponent("a.txt")], to: to)
+            #expect(try Undoer.perform(one.undoEntries).failures.isEmpty)
+            let two = try FileTransfer.move([link.appendingPathComponent("b.txt")], to: to)
+            // The same link, turned towards another folder
+            try manager.removeItem(at: link)
+            try manager.createSymbolicLink(at: link, withDestinationURL: second)
+            #expect(try Undoer.perform(two.undoEntries).failures.count == 1)
+            #expect(manager.fileExists(atPath: to.appendingPathComponent("b.txt").path))
+        }
+    }
+
+    @Test func undoRestoresTheLongestNameBesideAnother() throws {
+        try inTemp { root in
+            let to = root.appendingPathComponent("to", isDirectory: true)
+            try FileManager.default.createDirectory(at: to, withIntermediateDirectories: true)
+            let file = root.appendingPathComponent(String(repeating: "n", count: 251) + ".txt")
+            try write("old", to: file)
+            let moved = try FileTransfer.move([file], to: to)
+            try write("new", to: file)
+            let report = try Undoer.perform(moved.undoEntries)
+            #expect(report.failures.isEmpty)
+            #expect(try String(contentsOf: #require(report.relocated.first), encoding: .utf8) == "old")
+            #expect(try String(contentsOf: file, encoding: .utf8) == "new")
+        }
+    }
+
+    @Test func uninstallSparesDataAnotherCopyUses() throws {
+        try inTemp { root in
+            let apps = root.appendingPathComponent("Applications", isDirectory: true), more = root.appendingPathComponent("More", isDirectory: true)
+            for folder in [apps, more] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+            let home = try makeFakeHome(root)
+            let app = try makeFakeApp(in: apps, name: "Browser", bundleID: "com.foo.Browser")
+            let copy = try makeFakeApp(in: more, name: "Browser", bundleID: "com.foo.Browser")
+            let cache = home.appendingPathComponent("Library/Caches/com.foo.Browser")
+            try write("x", to: cache)
+            func scan(_ copies: [URL]) throws -> UninstallScan {
+                try UninstallEngine.inspect(appAt: app, home: home, runningBundleIDs: [], installedCopies: copies, groupIDs: [])
+            }
+            #expect(try scan([app, copy]).candidates.filter(\.included).map(\.kind) == [.app])
+            let alone = try scan([app])
+            #expect(alone.candidates.filter(\.included).count == 2)
+
+            // The app starts again after its own bundle went, so its data stays
+            var asked = 0
+            let whileRunning = try UninstallEngine.trash(alone, candidates: alone.candidates, home: home, runningBundleIDs: {
+                asked += 1
+                return asked > 1 ? ["com.foo.Browser"] : []
+            }, trasher: fakeTrasher(home: home))
+            #expect(trashed(whileRunning) == ["Browser.app"])
+            #expect(FileManager.default.fileExists(atPath: cache.path))
+        }
+    }
+
+    @Test func itemsSwappedAfterThePreviewStay() throws {
+        try inTemp { root in
+            let home = try makeFakeHome(root)
+            let app = try makeFakeApp(in: root, name: "Browser", bundleID: "com.foo.Browser")
+            let cache = home.appendingPathComponent("Library/Caches/com.foo.Browser")
+            try write("x", to: cache)
+            let scan = try UninstallEngine.inspect(appAt: app, home: home, runningBundleIDs: [], groupIDs: [])
+            let aside = root.appendingPathComponent("aside")
+            try FileManager.default.moveItem(at: cache, to: aside)
+            try write("someone else's", to: cache)
+            let outcome = try UninstallEngine.trash(scan, candidates: scan.candidates, home: home, trasher: fakeTrasher(home: home))
+            #expect(trashed(outcome) == ["Browser.app"])
+            #expect(outcome.failures.count == 1)
+
+            let desk = root.appendingPathComponent("desk", isDirectory: true)
+            try FileManager.default.createDirectory(at: desk, withIntermediateDirectories: true)
+            for name in ["a.txt", "b.txt"] { try write(name, to: desk.appendingPathComponent(name)) }
+            let moves = try OrganizeEngine.scan(folder: desk, home: home)
+            let swapped = desk.appendingPathComponent("a.txt")
+            try FileManager.default.moveItem(at: swapped, to: root.appendingPathComponent("a-aside"))
+            try write("other", to: swapped)
+            #expect(trashed(try OrganizeEngine.apply(moves, folder: desk, home: home)) == ["b.txt"])
+            #expect(FileManager.default.fileExists(atPath: swapped.path))
+        }
+    }
+
+    @Test func theShelfOnlyTrashesItsOwnCopies() throws {
+        try inTemp { root in
+            let store = try ShelfStore(folder: root.appendingPathComponent("store", isDirectory: true))
+            let kept = store.folder.appendingPathComponent("Shelf", isDirectory: true)
+            try FileManager.default.createDirectory(at: kept, withIntermediateDirectories: true)
+            // The person's own file, even though it lies in the shelf's folder
+            let own = kept.appendingPathComponent("own.txt")
+            try write("mine", to: own)
+            #expect(try store.add([own]).first?.keptFile == nil)
+            try store.clear()
+            #expect(FileManager.default.fileExists(atPath: own.path))
+            // Shelves saved before copies were marked still open
+            try store.add([own])
+            var saved = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: store.fileURL)) as? [[String: Any]])
+            saved[0]["keptFile"] = nil
+            try JSONSerialization.data(withJSONObject: saved).write(to: store.fileURL)
+            #expect(store.load().count == 1)
+        }
+    }
+
+    @Test func ordinaryFilesInAMacOSXFolderAreUnzipped() throws {
+        try inTemp { root in
+            let archive = root.appendingPathComponent("a.zip"), out = root.appendingPathComponent("a", isDirectory: true)
+            try makeStoredZip(at: archive, entries: ["__MACOSX/mine/notes.txt", "__MACOSX/._photo.jpg", "photo.jpg"].map {
+                TestZipEntry(name: $0, data: Data("x".utf8))
+            })
+            #expect(Set(try ZipArchive.unzip(archive, to: out).map(\.lastPathComponent)) == ["notes.txt", "photo.jpg"])
+        }
+    }
 }

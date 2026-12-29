@@ -7,12 +7,22 @@ struct SupportCandidate: Identifiable, Hashable, Sendable {
     var size: Int64
     var included: Bool
     var kind: MatchKind
+    /// What was at `url` when the person saw it in the list.
+    var identity: FileIdentity?
     var id: String { url.path }
+
+    /// Something else may have taken the path since the list was made. That must not go to the Trash in its place.
+    func requireUnchanged() throws {
+        guard let identity, FileIdentity.at(url) == identity else {
+            throw ToolError("It changed after the list was made. Scan again to see what is there now.")
+        }
+    }
 }
 
 struct AppIdentity: Sendable {
     var bundleID: String
     var name: String
+    var url: URL?
 }
 
 struct UninstallScan: Sendable {
@@ -34,7 +44,7 @@ enum AppIdentityReader {
         let name = (info["CFBundleDisplayName"] as? String)
             ?? (info["CFBundleName"] as? String)
             ?? app.deletingPathExtension().lastPathComponent
-        return AppIdentity(bundleID: bundleID, name: name)
+        return AppIdentity(bundleID: bundleID, name: name, url: app)
     }
 }
 
@@ -44,11 +54,15 @@ enum UninstallEngine {
         "WebKit", "HTTPStorages", "Saved Application State", "LaunchAgents",
     ]
 
-    static func inspect(appAt app: URL,
+    static func inspect(appAt chosen: URL,
                         home: URL,
                         runningBundleIDs: Set<String>,
                         installedBundleIDs: Set<String> = [],
+                        installedCopies: [URL] = [],
                         groupIDs explicitGroupIDs: Set<String>? = nil) throws -> UninstallScan {
+        // Through a link, only the link would go to the Trash while the app stays without its data
+        let isLink = (try? FileManager.default.destinationOfSymbolicLink(atPath: chosen.path)) != nil
+        let app = isLink ? chosen.resolvingSymlinksInPath() : chosen
         let identity = try AppIdentityReader.identity(for: app)
         if let refusal = refusal(for: app, identity: identity) { throw ToolError(refusal) }
         if runningBundleIDs.contains(identity.bundleID) {
@@ -56,14 +70,17 @@ enum UninstallEngine {
         }
         let groupIDs = explicitGroupIDs ?? entitlementGroupIDs(for: app)
         // "com.maker.App.beta" may be an app of its own, with its own data
-        let otherApps = installedBundleIDs.filter { $0.hasPrefix(identity.bundleID + ".") }
+        let otherApps = installedBundleIDs.union(runningBundleIDs).filter { $0.hasPrefix(identity.bundleID + ".") }
+        // A second copy of the same app reads the same data, so removing one copy must not take it away
+        let otherCopy = installedCopies.first { !FileSystem.sameLocation($0, app) }
         // "com.maker" would claim everything that maker ships
         let isSpecific = identity.bundleID.split(separator: ".").count >= 3
         var candidates = [SupportCandidate(url: app,
                                            reason: "Application",
                                            size: diskSize(at: app),
                                            included: true,
-                                           kind: .app)]
+                                           kind: .app,
+                                           identity: FileIdentity.at(app))]
         let library = home.appendingPathComponent("Library", isDirectory: true)
         let scanFolders = libraryFolders.map { ($0, library.appendingPathComponent($0, isDirectory: true)) }
             + [("Preferences", library.appendingPathComponent("Preferences/ByHost", isDirectory: true))]
@@ -72,23 +89,27 @@ enum UninstallEngine {
             for child in children.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
                 let fileName = child.lastPathComponent
                 if otherApps.contains(where: { matchesBundleID(fileName, bundleID: $0) }) { continue }
-                let bundleMatch = matchesBundleID(fileName, bundleID: identity.bundleID)
-                let groupMatch = folderName == "Group Containers" && groupIDs.contains(fileName)
+                // Group data may belong to several apps, so it counts as shared even when it is named after this one
+                let groupMatch = ["Group Containers", "Application Scripts"].contains(folderName) && groupIDs.contains(fileName)
+                if folderName == "Group Containers", !groupMatch { continue }
+                let bundleMatch = !groupMatch && matchesBundleID(fileName, bundleID: identity.bundleID)
                 let nameMatch = allowsNameMatching(identity.name) && matchesExactName(fileName, appName: identity.name)
                 guard bundleMatch || groupMatch || nameMatch else { continue }
                 let kind: SupportCandidate.MatchKind = bundleMatch ? .bundleID : groupMatch ? .groupContainer : .exactName
-                let reason: String
+                var reason: String
                 switch kind {
                 case .bundleID: reason = "Bundle id in \(folderName)"
                 case .groupContainer: reason = "May be shared with other apps by this maker — check before deleting"
                 case .exactName: reason = "Exact name in \(folderName) — check before deleting"
                 case .app, .leftover: reason = folderName
                 }
+                if let otherCopy { reason = "Also used by the copy at \(otherCopy.path)" }
                 candidates.append(SupportCandidate(url: child,
                                                    reason: reason,
                                                    size: diskSize(at: child),
-                                                   included: bundleMatch && (isSpecific || fileName == identity.bundleID),
-                                                   kind: kind))
+                                                   included: otherCopy == nil && bundleMatch && (isSpecific || fileName == identity.bundleID),
+                                                   kind: kind,
+                                                   identity: FileIdentity.at(child)))
             }
         }
         return UninstallScan(app: app, identity: identity, candidates: candidates)
@@ -97,9 +118,9 @@ enum UninstallEngine {
     static func trash(_ scan: UninstallScan,
                       candidates: [SupportCandidate],
                       home: URL,
-                      runningBundleIDs: Set<String> = [],
+                      runningBundleIDs: () -> Set<String> = { [] },
                       trasher: Trasher = FileTransfer.systemTrasher) throws -> TransferOutcome {
-        if runningBundleIDs.contains(scan.identity.bundleID) { throw ToolError("Quit \(scan.identity.name) before uninstalling it.") }
+        if runningBundleIDs().contains(scan.identity.bundleID) { throw ToolError("Quit \(scan.identity.name) before uninstalling it.") }
         let selected = candidates.filter { $0.included && $0.kind == .app } + candidates.filter { $0.included && $0.kind != .app }
         guard !selected.isEmpty else { throw ToolError("Tick at least one item first.") }
         var outcome = TransferOutcome()
@@ -110,7 +131,14 @@ enum UninstallEngine {
                     try validateApplicationStillSafe(candidate.url, expected: scan.identity)
                 } else {
                     try validateSupportPath(candidate.url, home: home)
+                    // Asked again for every item: the app, or a helper that shares its data, may have started meanwhile
+                    let inUse = runningBundleIDs().contains { id in
+                        id == scan.identity.bundleID
+                            || id.hasPrefix(scan.identity.bundleID + ".") && matchesBundleID(candidate.url.lastPathComponent, bundleID: id)
+                    }
+                    if inUse { throw ToolError("\(scan.identity.name) is running, so its data was left alone.") }
                 }
+                try candidate.requireUnchanged()
                 let result = try trasher(candidate.url)
                 outcome.outputs.append(result)
                 outcome.undoEntries.append(UndoEntry(original: candidate.url, result: result, kind: .trash))
@@ -260,7 +288,8 @@ enum LeftoversEngine {
                                                    reason: "No matching app in \(folderName)",
                                                    size: UninstallEngine.diskSize(at: child),
                                                    included: false,
-                                                   kind: .leftover))
+                                                   kind: .leftover,
+                                                   identity: FileIdentity.at(child)))
             }
         }
         return candidates
@@ -274,6 +303,7 @@ enum LeftoversEngine {
             if outcome.stopIfCancelled() { break }
             do {
                 try UninstallEngine.validateSupportPath(candidate.url, home: home)
+                try candidate.requireUnchanged()
                 let result = try trasher(candidate.url)
                 outcome.outputs.append(result)
                 outcome.undoEntries.append(UndoEntry(original: candidate.url, result: result, kind: .trash))

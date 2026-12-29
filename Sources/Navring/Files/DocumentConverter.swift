@@ -42,8 +42,7 @@ enum DocumentConverter {
         let destination = Output.sibling(of: source, ext: target.fileExtension)
         switch target {
         case .pdf:
-            // Reading HTML starts WebKit, which crashes unless that happens on the main thread
-            let html = try await MainActor.run { try htmlForPDF(source) }
+            let html = try htmlForPDF(source)
             let page = ["html", "htm"].contains(source.pathExtension.lowercased()) ? source : nil
             let data = try await WebPDFRenderer().render(html: html, page: page)
             try await Output.write(to: destination) { temp in try data.write(to: temp, options: [.atomic]) }
@@ -54,8 +53,8 @@ enum DocumentConverter {
         return destination
     }
 
-    @MainActor private static func officeData(_ source: URL, target: DocumentTarget) throws -> Data {
-        let attributed = try loadAttributedString(source)
+    private static func officeData(_ source: URL, target: DocumentTarget) async throws -> Data {
+        let attributed = try await loadAttributedString(source)
         let data: Data
         switch target {
         case .word:
@@ -76,13 +75,20 @@ enum DocumentConverter {
         return data
     }
 
-    static func loadAttributedString(_ source: URL) throws -> NSAttributedString {
+    private static func loadAttributedString(_ source: URL) async throws -> NSAttributedString {
+        switch source.pathExtension.lowercased() {
+        case "html", "htm":
+            return try await attributedHTML(stringContents(of: source), baseURL: source)
+        case "webarchive":
+            return try await attributedHTML(webArchiveHTML(at: source), baseURL: nil)
+        default:
+            return try loadDocument(source)
+        }
+    }
+
+    private static func loadDocument(_ source: URL) throws -> NSAttributedString {
         let ext = source.pathExtension.lowercased()
         switch ext {
-        case "html", "htm":
-            return try attributedHTML(stringContents(of: source), baseURL: source)
-        case "webarchive":
-            return try attributedHTML(webArchiveHTML(at: source), baseURL: nil)
         case "doc", "docx", "rtf", "rtfd", "txt", "md", "markdown":
             let type: NSAttributedString.DocumentType
             switch ext {
@@ -100,7 +106,8 @@ enum DocumentConverter {
         }
     }
 
-    private static func attributedHTML(_ html: String, baseURL: URL?) throws -> NSAttributedString {
+    /// Reading HTML starts WebKit, which crashes unless that happens on the main thread.
+    @MainActor private static func attributedHTML(_ html: String, baseURL: URL?) throws -> NSAttributedString {
         guard let data = html.data(using: .utf8) else { throw ToolError("The HTML could not be read.") }
         var options: [NSAttributedString.DocumentReadingOptionKey: Any] = [
             .documentType: NSAttributedString.DocumentType.html,
@@ -127,7 +134,7 @@ enum DocumentConverter {
         case "txt":
             return wrappedHTML("<pre>" + escapeHTML(try stringContents(of: source)) + "</pre>", title: source.deletingPathExtension().lastPathComponent)
         case "doc", "docx", "rtf", "rtfd":
-            let attributed = try loadAttributedString(source)
+            let attributed = try loadDocument(source)
             let data = try attributed.data(from: NSRange(location: 0, length: attributed.length),
                                            documentAttributes: [.documentType: NSAttributedString.DocumentType.html])
             guard let html = String(data: data, encoding: .utf8) else { throw ToolError("The document could not be read.") }

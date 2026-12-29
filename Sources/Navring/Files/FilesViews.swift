@@ -313,11 +313,14 @@ struct OrganizeView: View {
             }
             let home = FileManager.default.homeDirectoryForCurrentUser
             let runningIDs = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+            let registered = NSWorkspace.shared.urlsForApplications(withBundleIdentifier: identity.bundleID).filter { !$0.path.contains("/.Trash/") }
             let result = try await Task.detached {
-                try UninstallEngine.inspect(appAt: app,
-                                            home: home,
-                                            runningBundleIDs: runningIDs,
-                                            installedBundleIDs: Set(LeftoversEngine.installedIdentities(applicationsRoots: LeftoversEngine.applicationsRoots(home: home)).map(\.bundleID)))
+                let installed = LeftoversEngine.installedIdentities(applicationsRoots: LeftoversEngine.applicationsRoots(home: home))
+                return try UninstallEngine.inspect(appAt: app,
+                                                   home: home,
+                                                   runningBundleIDs: runningIDs,
+                                                   installedBundleIDs: Set(installed.map(\.bundleID)),
+                                                   installedCopies: registered + installed.filter { $0.bundleID == identity.bundleID }.compactMap(\.url))
             }.value
             scan = result
             candidates = result.candidates
@@ -403,13 +406,12 @@ struct UninstallView: View {
     private func trash() {
         guard let scan = model.scan else { return }
         let candidates = model.candidates
-        let runningBundleIDs = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
         close()
         Jobs.run("Uninstall \(scan.identity.name)") { _ in
             let outcome = try UninstallEngine.trash(scan,
                                                     candidates: candidates,
                                                     home: FileManager.default.homeDirectoryForCurrentUser,
-                                                    runningBundleIDs: runningBundleIDs)
+                                                    runningBundleIDs: { Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)) })
             return JobResult(message: "Moved \(outcome.outputs.count) items to the Trash",
                              detail: outcome.detail,
                              urls: outcome.outputs,
