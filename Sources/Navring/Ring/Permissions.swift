@@ -134,20 +134,22 @@ enum Permission: String, CaseIterable {
 
 /// One row per permission, kept up to date while visible.
 struct PermissionRows: View {
+    /// Matches the other rows in Settings.
+    var compact = false
     @ObservedObject private var permissions = Permissions.shared
 
     var body: some View {
         ForEach(Permission.allCases, id: \.self) { permission in
             let granted = permissions.granted.contains(permission)
-            HStack(spacing: 14) {
+            HStack(spacing: compact ? 10 : 14) {
                 Image(systemName: permission.symbol)
-                    .font(.system(size: 18))
-                    .frame(width: 28)
+                    .font(.system(size: compact ? 14 : 18))
+                    .frame(width: compact ? 22 : 28)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(permission.title).font(.headline)
+                    Text(permission.title).font(compact ? .body : .headline)
                     Text(permission.reason)
-                        .font(.callout)
+                        .font(compact ? .caption : .callout)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -155,6 +157,7 @@ struct PermissionRows: View {
                 if granted {
                     Label("Allowed", systemImage: "checkmark.circle.fill")
                         .foregroundStyle(.green)
+                        .transition(.opacity.combined(with: .scale(scale: 0.8, anchor: .trailing)))
                         .accessibilityLabel("\(permission.title) allowed")
                 } else {
                     Button("Allow…") { Task { await permissions.request(permission) } }
@@ -162,6 +165,7 @@ struct PermissionRows: View {
                         .accessibilityLabel("Allow \(permission.title)")
                 }
             }
+            .animation(.snappy(duration: 0.3), value: granted)
         }
         .task {
             while !Task.isCancelled {

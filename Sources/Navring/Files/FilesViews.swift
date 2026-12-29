@@ -542,7 +542,6 @@ struct FilesSettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .padding()
         .onAppear {
             if let previewFavorites { favorites = previewFavorites }
             else { favorites = FolderMemory.favorites() }

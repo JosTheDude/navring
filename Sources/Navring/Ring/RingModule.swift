@@ -101,9 +101,11 @@ enum RingModule: Module {
             failed.title = "That didn't work"; failed.detail = "The file is locked."; failed.state = .failed
             return AnyView(VStack(spacing: 8) { ToastCard(toast: working); ToastCard(toast: done); ToastCard(toast: failed) }.padding(8))
         })
-        result.append(Snapshot(name: "settings-window", size: CGSize(width: 900, height: 600)) {
-            AnyView(SettingsRootView().frame(width: 900, height: 600))
-        })
+        for pane in ["ring.general", "ring.look", "ring.rings", "files", "music", "clean-keyboard"] {
+            result.append(Snapshot(name: "settings-window-\(pane)", size: CGSize(width: 900, height: 600)) {
+                AnyView(SettingsRootView(selection: pane).frame(width: 900, height: 600))
+            })
+        }
         result.append(Snapshot(name: "settings-general", size: CGSize(width: 760, height: 520)) {
             AnyView(GeneralSettingsView().frame(width: 760, height: 520))
         })

@@ -57,11 +57,11 @@ struct FirstRunView: View {
     }
 
     var body: some View {
-        Group {
+        ZStack {
             if page == 0 {
-                FirstRunGestures { show(1) }
+                FirstRunGestures { show(1) }.transition(.opacity)
             } else {
-                FirstRunPermissions(back: { show(0) }, finish: finish)
+                FirstRunPermissions(back: { show(0) }, finish: finish).transition(.opacity)
             }
         }
         .foregroundStyle(.white.opacity(0.94))
@@ -69,7 +69,7 @@ struct FirstRunView: View {
     }
 
     private func show(_ page: Int) {
-        self.page = page
+        withAnimation(.easeInOut(duration: 0.2)) { self.page = page }
         UserDefaults.standard.set(page, forKey: Self.pageKey)
     }
 }

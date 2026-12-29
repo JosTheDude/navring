@@ -52,6 +52,7 @@ import SwiftUI
     static let shared = ToastCenter()
     @Published private(set) var toasts: [Toast] = []
     private var panel: KeyPanel?
+    fileprivate static let leaving = 0.3
 
     @discardableResult func add(_ title: String) -> Toast {
         let toast = Toast(title)
@@ -62,7 +63,8 @@ import SwiftUI
 
     func remove(_ toast: Toast) {
         toasts.removeAll { $0.id == toast.id }
-        layout()
+        // The panel keeps its size until the card has slid out of it.
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.leaving) { self.layout() }
     }
 
     /// Cards never take the keyboard by themselves. The menu bar item asks for it, and Escape gives it back.
@@ -90,7 +92,9 @@ import SwiftUI
         panel.hidesOnDeactivate = false
         panel.becomesKeyOnlyIfNeeded = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        panel.contentView = NSHostingView(rootView: ToastStack(center: self))
+        let host = NSHostingView(rootView: ToastStack(center: self))
+        host.sizingOptions = [] // or the panel collapses with its last card, before the card has slid away
+        panel.contentView = host
         return panel
     }
 }
@@ -100,9 +104,31 @@ struct ToastStack: View {
     var body: some View {
         VStack(spacing: 8) {
             Spacer(minLength: 0)
-            ForEach(center.toasts) { ToastCard(toast: $0) }
+            ForEach(center.toasts) { toast in
+                ToastCard(toast: toast)
+                    .modifier(ToastArrival())
+                    .transition(.asymmetric(insertion: .identity, removal: ToastArrival.away))
+            }
         }
+        .frame(maxWidth: .infinity)
         .padding(8)
+        .animation(.snappy(duration: ToastCenter.leaving), value: center.toasts.count)
+    }
+}
+
+/// Slides a card in from the screen edge. A transition would miss the first card, which is there before its panel is.
+private struct ToastArrival: ViewModifier {
+    @MainActor static var away: AnyTransition {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .opacity : .opacity.combined(with: .move(edge: .trailing))
+    }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var arrived = false
+
+    func body(content: Content) -> some View {
+        content
+            .offset(x: arrived || reduceMotion ? 0 : 360)
+            .opacity(arrived ? 1 : 0)
+            .onAppear { withAnimation(.snappy(duration: 0.4)) { arrived = true } }
     }
 }
 
@@ -142,6 +168,7 @@ struct ToastCard: View {
                 Button("Cancel") { toast.cancel?() }
             }
         }
+        .animation(.snappy(duration: 0.25), value: toast.state)
         .controlSize(.small)
         .padding(12)
         .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)

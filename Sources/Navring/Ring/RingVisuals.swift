@@ -156,6 +156,9 @@ struct RingOverlayView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// Changes when a second level or another page takes the ring over.
+    private var level: String { "\(state.levelTitle ?? "").\(state.pageIndex)" }
+
     private var highlightIndex: Int? {
         state.slices.firstIndex { $0.id == state.highlightedID }
     }
@@ -183,13 +186,20 @@ struct RingOverlayView: View {
 
     var body: some View {
         ZStack {
-            switch style {
-            case .ring: classicRing
-            case .solar: solarRing
-            case .glass: glassRing
-            case .liquid: liquidRing
-            case .mono: monoRing
+            Group {
+                switch style {
+                case .ring: classicRing
+                case .solar: solarRing
+                case .glass: glassRing
+                case .liquid: liquidRing
+                case .mono: monoRing
+                }
             }
+            .id(level)
+            .transition(reduceMotion ? .opacity : .asymmetric(
+                insertion: .opacity.combined(with: .scale(scale: 0.86)),
+                removal: .opacity.animation(.easeOut(duration: 0.1))
+            ))
             centreContent
             pageIndicator
         }
@@ -199,6 +209,7 @@ struct RingOverlayView: View {
         .opacity(presented ? 1 : 0)
         .blur(radius: presented || reduceMotion ? 0 : 8)
         .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.76), value: presented)
+        .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8), value: level)
         .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.82), value: state.highlightedID)
     }
 

@@ -14,6 +14,7 @@ import UniformTypeIdentifiers
         let size = CGSize(width: 900, height: 600)
         let window = ToolWindow.make("Navring settings", size: size, resizable: true, SettingsRootView())
         window.styleMask.insert(.miniaturizable)
+        window.titleVisibility = .hidden // each pane shows its own title
         window.contentMinSize = CGSize(width: 760, height: 500)
         self.window = window
         Task { await Permissions.launchSystemEvents() }
@@ -23,63 +24,109 @@ import UniformTypeIdentifiers
 }
 
 struct SettingsRootView: View {
+    private static let titleBar: CGFloat = 52
     private let panes = Registry.modules.flatMap { $0.settings }
     @State private var selection: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init() {
-        let first = Registry.modules.flatMap { $0.settings }.first?.id
-        _selection = State(initialValue: first)
+    init(selection: String? = nil) {
+        _selection = State(initialValue: selection ?? Registry.modules.flatMap { $0.settings }.first?.id)
     }
 
     var body: some View {
         HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Navring")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.9))
-                    .padding(.horizontal, 10)
-                    .padding(.bottom, 10)
+            VStack(spacing: 2) {
                 ForEach(panes) { pane in
-                    Button {
-                        selection = pane.id
-                    } label: {
-                        Label(pane.title, systemImage: pane.symbol)
-                            .font(.system(size: 13, weight: selection == pane.id ? .semibold : .regular))
-                            .foregroundStyle(.white.opacity(selection == pane.id ? 0.95 : 0.72))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            .background(
-                                selection == pane.id ? Color.white.opacity(0.13) : Color.clear,
-                                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(pane.title)
+                    SettingsSidebarRow(pane: pane, selected: selection == pane.id) { select(pane) }
                 }
                 Spacer()
             }
-            .padding(12)
-            .frame(width: 205)
+            // One highlight behind every row, so it never slides over a title.
+            .background(alignment: .top) {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(.white.opacity(0.13))
+                    .frame(height: SettingsSidebarRow.height)
+                    .offset(y: CGFloat(position(of: selection)) * (SettingsSidebarRow.height + 2))
+            }
+            .padding(.horizontal, 10)
+            .padding(.top, Self.titleBar)
+            .frame(width: 196)
             .background(Color(white: 0.105))
 
             Rectangle()
                 .fill(.white.opacity(0.08))
                 .frame(width: 0.7)
 
-            Group {
+            ZStack {
                 if let pane = panes.first(where: { $0.id == selection }) {
-                    pane.view()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(pane.title)
+                            .font(.system(size: 17, weight: .semibold))
+                            .accessibilityAddTraits(.isHeader)
+                            .padding(.leading, 30)
+                            .frame(height: Self.titleBar)
+                        pane.view()
+                            .formStyle(.grouped)
+                            .scrollContentBackground(.hidden)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                            .padding(.top, -10) // a grouped form brings its own gap
+                    }
+                    .id(pane.id)
+                    .transition(.asymmetric(
+                        // The old text is gone before the new text shows. Always upwards: a form isn't drawn while it
+                        // is offset above its place.
+                        insertion: .opacity.combined(with: .offset(y: reduceMotion ? 0 : 14))
+                            .animation(.smooth(duration: 0.28).delay(0.07)),
+                        removal: .opacity.animation(.easeOut(duration: 0.07))
+                    ))
                 } else {
                     ContentUnavailableView("No settings", systemImage: "slider.horizontal.3", description: Text("Modules can add settings panes here."))
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
             .background(Color(white: 0.13))
         }
+        .ignoresSafeArea(.container, edges: .top)
         .foregroundStyle(.white.opacity(0.92))
         .preferredColorScheme(.dark)
+    }
+
+    private func position(of id: String?) -> Int { panes.firstIndex { $0.id == id } ?? 0 }
+
+    private func select(_ pane: SettingsPane) {
+        withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.3)) { selection = pane.id }
+    }
+}
+
+private struct SettingsSidebarRow: View {
+    static let height: CGFloat = 32
+    let pane: SettingsPane
+    let selected: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                // Symbols differ in width, so each gets the same box and the titles line up.
+                Image(systemName: pane.symbol)
+                    .font(.system(size: 13, weight: .medium))
+                    .frame(width: 22)
+                Text(pane.title)
+                    .font(.system(size: 13, weight: .medium))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(.white.opacity(selected ? 0.96 : hovering ? 0.86 : 0.66))
+            .padding(.horizontal, 8)
+            .frame(height: Self.height)
+            .background(.white.opacity(hovering && !selected ? 0.05 : 0), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in withAnimation(.easeOut(duration: 0.12)) { hovering = inside } }
+        .accessibilityLabel(pane.title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -90,7 +137,7 @@ struct GeneralSettingsView: View {
 
     var body: some View {
         Form {
-            Section("General") {
+            Section {
                 Toggle("Launch at login", isOn: Binding(
                     get: { launchAtLogin },
                     set: { newValue in
@@ -124,7 +171,11 @@ struct GeneralSettingsView: View {
                     }
                     HStack {
                         Text("0.3").font(.caption).foregroundStyle(.secondary)
-                        Slider(value: $settings.holdDelay, in: 0.3...1.2, step: 0.05)
+                        Slider(value: Binding(
+                            get: { settings.holdDelay },
+                            set: { settings.holdDelay = ($0 * 20).rounded() / 20 }
+                        ), in: 0.3...1.2)
+                            .labelsHidden()
                             .accessibilityLabel("Hold delay")
                             .accessibilityValue("\(settings.holdDelay.formatted(.number.precision(.fractionLength(2)))) seconds")
                         Text("1.2").font(.caption).foregroundStyle(.secondary)
@@ -133,11 +184,10 @@ struct GeneralSettingsView: View {
             }
 
             Section("Permissions") {
-                PermissionRows()
+                PermissionRows(compact: true)
             }
         }
         .formStyle(.grouped)
-        .padding()
     }
 
     private func shortcutRow(_ title: String, _ shortcut: RingShortcut, _ text: String) -> some View {
@@ -157,68 +207,93 @@ struct LookSettingsView: View {
     @AppStorage("look.material") private var material = RingMaterial.frosted
     @AppStorage("look.accent") private var accentHex = "#F5F5F7"
     @ObservedObject private var settings = RingSettings.shared
+    @State private var highlighted: Int? = 1
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let previewScale: CGFloat = 0.68
+    private static let previewSide = RingOverlayView.diameter * previewScale
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                HStack(alignment: .top, spacing: 24) {
-                    VStack(alignment: .leading, spacing: 16) {
-                        Picker("Style", selection: $style) {
-                            ForEach(RingStyle.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+        Form {
+            Section {
+                preview
+                    .frame(maxWidth: .infinity)
+            }
+            Section {
+                Picker("Style", selection: $style) {
+                    ForEach(RingStyle.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                Picker("Material", selection: $material) {
+                    ForEach(RingMaterial.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                LabeledContent("Accent") {
+                    HStack(spacing: 10) {
+                        ForEach(Look.accents, id: \.hex) { accent in
+                            swatch(accent.name, accent.hex)
                         }
-                        .pickerStyle(.segmented)
-
-                        Picker("Material", selection: $material) {
-                            ForEach(RingMaterial.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
-                        }
-                        .pickerStyle(.segmented)
-
-                        Toggle("Show slice labels", isOn: $settings.showsLabels)
-
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Accent")
-                            HStack(spacing: 8) {
-                                ForEach(Look.accents, id: \.hex) { accent in
-                                    Button {
-                                        accentHex = accent.hex
-                                    } label: {
-                                        Circle()
-                                            .fill(Color(hex: accent.hex) ?? .white)
-                                            .frame(width: 24, height: 24)
-                                            .overlay(Circle().strokeBorder(.white.opacity(accentHex == accent.hex ? 0.95 : 0.18), lineWidth: accentHex == accent.hex ? 2 : 0.7))
-                                    }
-                                    .buttonStyle(.plain)
-                                    .help(accent.name)
-                                    .accessibilityLabel(accent.name)
-                                }
-                                AccentColorWell(hex: $accentHex)
-                                    .frame(width: 34, height: 24)
-                                    .accessibilityLabel("Custom accent colour")
-                            }
-                        }
-                    }
-                    .frame(width: 310)
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Live preview")
-                            .font(.headline)
-                        RingOverlayView(
-                            state: RingSampleData.state(),
-                            style: style,
-                            material: material,
-                            accent: Color(hex: accentHex) ?? .white,
-                            showsLabels: settings.showsLabels,
-                            presented: true
-                        )
-                        .scaleEffect(0.73)
-                        .frame(width: 322, height: 322)
-                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.white.opacity(0.10)))
+                        AccentColorWell(hex: $accentHex)
+                            .frame(width: 44, height: 24)
+                            .accessibilityLabel("Custom accent colour")
                     }
                 }
+                Toggle("Show slice labels", isOn: $settings.showsLabels)
             }
-            .padding(24)
         }
+        .formStyle(.grouped)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: style)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: material)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: accentHex)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: settings.showsLabels)
+    }
+
+    /// Follows the pointer like the real ring.
+    private var preview: some View {
+        ZStack {
+            RingOverlayView(
+                state: RingSampleData.state(highlighted: highlighted),
+                style: style,
+                material: material,
+                accent: Color(hex: accentHex) ?? .white,
+                showsLabels: settings.showsLabels,
+                presented: true
+            )
+            .scaleEffect(Self.previewScale)
+            .frame(width: Self.previewSide, height: Self.previewSide)
+            .id(style)
+            .transition(.opacity.combined(with: .scale(scale: 0.9)))
+        }
+        .frame(width: Self.previewSide, height: Self.previewSide)
+        .contentShape(Rectangle())
+        .onContinuousHover { phase in
+            guard case let .active(point) = phase else { return }
+            let hit = RingGeometry.hit(
+                at: CGPoint(x: point.x / Self.previewScale, y: point.y / Self.previewScale),
+                centre: RingOverlayView.centre,
+                count: RingSampleData.slices().count,
+                innerRadius: RingOverlayView.hitInnerRadius(for: style),
+                outerRadius: RingOverlayView.hitOuterRadius
+            )
+            if case let .slice(index) = hit, index != highlighted { highlighted = index }
+        }
+        .accessibilityLabel("Preview")
+    }
+
+    private func swatch(_ name: String, _ hex: String) -> some View {
+        let selected = accentHex == hex
+        return Button { accentHex = hex } label: {
+            Circle()
+                .fill(Color(hex: hex) ?? .white)
+                .frame(width: 18, height: 18)
+                .padding(3)
+                .overlay(Circle().strokeBorder(.white.opacity(selected ? 0.9 : 0), lineWidth: 1.5).scaleEffect(selected ? 1 : 0.7))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(name)
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -254,6 +329,11 @@ struct RingsSettingsView: View {
     @State private var kind = RingKind.starter
     @State private var editingSlice: CustomSlice?
     @State private var editorIsPresented = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private func animated(_ change: () -> Void) {
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.3), change)
+    }
 
     private var defaultIDs: [String] { Registry.defaultLayout[kind] ?? [] }
     private var ids: [String] { settings.effectiveLayout(for: kind, defaultIDs: defaultIDs) }
@@ -262,84 +342,79 @@ struct RingsSettingsView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
+        Form {
+            Section {
+                Picker("Ring", selection: $kind) {
+                    ForEach(RingKind.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+
+            Section {
+                SliceLayoutList(ids: Binding(
+                    get: { ids },
+                    set: { settings.setLayout($0, for: kind) }
+                ), catalogue: catalogue)
+                .listRowInsets(EdgeInsets())
+            } header: {
                 HStack {
-                    Picker("Ring", selection: $kind) {
-                        ForEach(RingKind.allCases) { Text($0.title).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
+                    Text("Top-level slices")
                     Spacer()
-                    Button("Reset ring") { settings.resetLayout(for: kind) }
+                    Button("Reset ring") { animated { settings.resetLayout(for: kind) } }
                         .disabled(settings.layout(for: kind) == nil)
+                    addSliceMenu.fixedSize()
                 }
+                .controlSize(.small)
+            }
 
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("Top-level slices")
-                            .font(.headline)
-                        Spacer()
-                        addSliceMenu
-                    }
-                    SliceLayoutList(ids: Binding(
-                        get: { ids },
-                        set: { settings.setLayout($0, for: kind) }
-                    ), catalogue: catalogue)
+            Section {
+                if settings.customSlices.isEmpty {
+                    Text("Add an app, website, folder or Shortcut. Custom slices can be placed on any ring.")
+                        .foregroundStyle(.secondary)
                 }
-
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("Custom slices")
-                            .font(.headline)
+                ForEach(settings.customSlices) { slice in
+                    HStack(spacing: 10) {
+                        Group {
+                            if let image = CustomIconProvider.image(for: slice) {
+                                Image(nsImage: image).resizable()
+                            } else {
+                                Image(systemName: slice.kind.symbol)
+                            }
+                        }
+                        .frame(width: 20, height: 20)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(slice.title)
+                            Text(slice.payload)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
                         Spacer()
-                        Button("Add custom slice") {
-                            editingSlice = nil
+                        Text(slice.rings.map(\.rawValue).sorted().joined(separator: ", "))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Button("Edit") {
+                            editingSlice = slice
                             editorIsPresented = true
                         }
-                    }
-                    if settings.customSlices.isEmpty {
-                        Text("Add an app, website, folder or Shortcut. Custom slices can be placed on any ring.")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .padding(12)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    } else {
-                        ForEach(settings.customSlices) { slice in
-                            HStack(spacing: 10) {
-                                if let image = CustomIconProvider.image(for: slice) {
-                                    Image(nsImage: image)
-                                        .resizable()
-                                        .frame(width: 20, height: 20)
-                                } else {
-                                    Image(systemName: slice.kind.symbol)
-                                        .frame(width: 20, height: 20)
-                                }
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(slice.title)
-                                    Text(slice.payload)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
-                                Spacer()
-                                Text(slice.rings.map(\.rawValue).sorted().joined(separator: ", "))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                Button("Edit") {
-                                    editingSlice = slice
-                                    editorIsPresented = true
-                                }
-                                Button("Delete", role: .destructive) { settings.deleteCustomSlice(slice) }
-                            }
-                            .padding(10)
-                            .background(.quaternary.opacity(0.32), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        }
+                        Button("Delete", role: .destructive) { animated { settings.deleteCustomSlice(slice) } }
                     }
                 }
+            } header: {
+                HStack {
+                    Text("Custom slices")
+                    Spacer()
+                    Button("Add custom slice") {
+                        editingSlice = nil
+                        editorIsPresented = true
+                    }
+                    .controlSize(.small)
+                }
             }
-            .padding(24)
         }
+        .formStyle(.grouped)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: kind)
         .sheet(isPresented: $editorIsPresented) {
             CustomSliceEditor(slice: editingSlice) { slice in
                 if settings.customSlices.contains(where: { $0.id == slice.id }) {
@@ -367,7 +442,7 @@ struct RingsSettingsView: View {
                     Button(item.title) {
                         var next = ids
                         next.append(item.id)
-                        settings.setLayout(next, for: kind)
+                        animated { settings.setLayout(next, for: kind) }
                     }
                 }
             }
@@ -376,53 +451,61 @@ struct RingsSettingsView: View {
 }
 
 struct SliceLayoutList: View {
+    private static let rowHeight: CGFloat = 38
     @Binding var ids: [String]
     let catalogue: [RingItem]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         List {
-            ForEach(Array(ids.enumerated()), id: \.offset) { index, id in
+            ForEach(ids, id: \.self) { id in
+                let item = catalogue.first { $0.id == id }
                 HStack(spacing: 10) {
-                    Image(systemName: item(for: id)?.symbol ?? "questionmark.circle")
-                        .frame(width: 20)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(item(for: id)?.title ?? id)
-                        if item(for: id) == nil {
-                            Text("Not available yet")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
+                    Image(systemName: item?.symbol ?? "questionmark.circle")
+                        .frame(width: 22)
+                    Text(item?.title ?? id)
+                    if item == nil {
+                        Text("Not available yet")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button { move(index, by: -1) } label: { Image(systemName: "chevron.up") }
-                        .buttonStyle(.borderless)
-                        .disabled(index == 0)
-                        .accessibilityLabel("Move up")
-                    Button { move(index, by: 1) } label: { Image(systemName: "chevron.down") }
-                        .buttonStyle(.borderless)
-                        .disabled(index >= ids.count - 1)
-                        .accessibilityLabel("Move down")
-                    Button("Remove") { ids.remove(at: index) }
-                        .controlSize(.small)
+                    button("chevron.up", "Move up") { move(id, by: -1) }
+                        .disabled(id == ids.first)
+                    button("chevron.down", "Move down") { move(id, by: 1) }
+                        .disabled(id == ids.last)
+                    button("minus.circle", "Remove") { animated { ids.removeAll { $0 == id } } }
                 }
+                .frame(height: Self.rowHeight)
+                .listRowInsets(EdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 10))
+                .listRowBackground(Color.clear)
                 .accessibilityElement(children: .contain)
             }
             .onMove { source, destination in
                 ids.move(fromOffsets: source, toOffset: destination)
             }
         }
-        .frame(minHeight: 220, maxHeight: 300)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .scrollDisabled(true)
+        .environment(\.defaultMinListRowHeight, Self.rowHeight)
+        .frame(height: max(1, CGFloat(ids.count)) * Self.rowHeight)
     }
 
-    private func move(_ index: Int, by delta: Int) {
-        let destination = index + delta
-        guard ids.indices.contains(index), ids.indices.contains(destination) else { return }
-        ids.swapAt(index, destination)
+    private func button(_ symbol: String, _ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: symbol).frame(width: 20, height: 20).contentShape(Rectangle()) }
+            .buttonStyle(.borderless)
+            .help(title)
+            .accessibilityLabel(title)
     }
 
-    private func item(for id: String) -> RingItem? {
-        catalogue.first { $0.id == id }
+    private func animated(_ change: () -> Void) {
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.25), change)
+    }
+
+    private func move(_ id: String, by delta: Int) {
+        guard let index = ids.firstIndex(of: id), ids.indices.contains(index + delta) else { return }
+        animated { ids.swapAt(index, index + delta) }
     }
 }
 

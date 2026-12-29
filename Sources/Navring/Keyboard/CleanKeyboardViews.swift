@@ -159,7 +159,7 @@ struct KeyboardSettingsView: View {
 
     var body: some View {
         Form {
-            Section("Clean keyboard") {
+            Section {
                 Picker("Lock keyboard for", selection: $duration) {
                     Text("1 minute").tag(60.0)
                     Text("5 minutes").tag(300.0)
@@ -191,6 +191,5 @@ struct KeyboardSettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .padding()
     }
 }

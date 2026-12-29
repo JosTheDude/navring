@@ -461,6 +461,5 @@ struct MusicSettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .padding()
     }
 }
