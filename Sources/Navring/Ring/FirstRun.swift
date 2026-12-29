@@ -230,13 +230,14 @@ struct FirstRunDemo: View {
     @ObservedObject private var settings = RingSettings.shared
     @State private var open = false
     @State private var highlighted: Int?
+    @State private var chosen = false
     @State private var file = Self.start
     @State private var fileShown = false
 
     var body: some View {
         ZStack {
             RingOverlayView(
-                state: RingSampleData.state(highlighted: reduceMotion ? 1 : highlighted),
+                state: RingSampleData.state(highlighted: reduceMotion ? 1 : highlighted, chosen: chosen),
                 style: look.style,
                 material: look.material,
                 accent: look.accent,
@@ -283,9 +284,10 @@ struct FirstRunDemo: View {
             try await Task.sleep(for: .seconds(0.75))
         }
         withAnimation(.easeIn(duration: 0.18)) { fileShown = false }
-        try await Task.sleep(for: .seconds(0.3))
-        withAnimation(.easeOut(duration: 0.2)) { open = false }
-        try await Task.sleep(for: .seconds(0.4))
+        chosen = true
+        open = false
+        try await Task.sleep(for: .seconds(0.6))
+        chosen = false
         highlighted = nil
         try await Task.sleep(for: .seconds(0.6))
     }

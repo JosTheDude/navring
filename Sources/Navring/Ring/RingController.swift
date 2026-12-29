@@ -55,7 +55,12 @@ import CoreGraphics
     private var kind: RingKind = .starter
     private var contextPoint: CGPoint = .zero
     private var frontApp: NSRunningApplication?
-    private var highlightedID: String?
+    private var highlightedID: String? {
+        didSet { if highlightedID != oldValue { pull = 0 } }
+    }
+    private var pull: CGFloat = 0
+    private var hoveredSince: TimeInterval = 0
+    private var chosenID: String?
     private var starterOpenedByGesture = false
     private var machine = RingGestureMachine()
     private var monitors: [Any] = []
@@ -77,6 +82,9 @@ import CoreGraphics
 
     /// Tests replace this, so that no ring appears on screen.
     var showPanel: (RingPanel, CGPoint, Bool) -> Void = { $0.show(centredAt: $1, takesKeyboard: $2) }
+
+    /// Tests replace this too, so that choosing a slice does nothing real.
+    var catalogue: () -> [RingItem] = { Registry.items }
 
     var isOpen: Bool { panel != nil }
     var depth: Int { levels.count }
@@ -381,7 +389,7 @@ import CoreGraphics
 
         let plan = RingLayoutEngine.plan(
             kind: kind,
-            catalogue: Registry.items,
+            catalogue: catalogue(),
             defaultIDs: Registry.defaultLayout[kind] ?? [],
             userIDs: RingSettings.shared.layout(for: kind),
             urls: urls
@@ -468,8 +476,9 @@ import CoreGraphics
         guard mode != .none, !closing else { return }
         let target = hoverTarget(at: point)
         // A drag held still reports the same place many times a second, which must not restart the hover delay.
-        guard target != hoverTarget else { return }
+        guard target != hoverTarget else { return updatePull(point) }
         hoverTask?.cancel()
+        hoveredSince = ProcessInfo.processInfo.systemUptime
         hoverTarget = target
         highlightedID = nil
         switch target {
@@ -490,6 +499,22 @@ import CoreGraphics
         }
         updatePanel(presented: true)
     }
+
+    private func updatePull(_ point: CGPoint) {
+        guard case let .slice(id) = hoverTarget, id == highlightedID, let item = item(id: id), canBePulled(item),
+              !aim.isTooSoon(now: ProcessInfo.processInfo.systemUptime) else { return }
+        let new = RingSettings.shared.pull.progress(at: point, centre: RingOverlayView.centre)
+        guard new != pull else { return }
+        pull = new
+        // A drag still has to be dropped, and a pressed button to be released.
+        if pull == 1, mode == .starter, !pressedInRing {
+            activateHighlighted()
+        } else {
+            updatePanel(presented: true)
+        }
+    }
+
+    private func canBePulled(_ item: RingItem) -> Bool { item.run != nil && !hasChildren(item) }
 
     private func hoverTarget(at point: CGPoint) -> HoverTarget {
         if let control = pageControl(at: point) { return .page(control) }
@@ -577,13 +602,24 @@ import CoreGraphics
     }
 
     private func hit(at point: CGPoint) -> RingHit {
-        RingGeometry.hit(
-            at: point,
-            centre: RingOverlayView.centre,
-            count: visibleItems().count,
-            innerRadius: RingOverlayView.hitInnerRadius(for: Look.shared.style),
-            outerRadius: RingOverlayView.hitOuterRadius
-        )
+        let items = visibleItems()
+        func hit(outerRadius: CGFloat) -> RingHit {
+            RingGeometry.hit(
+                at: point,
+                centre: RingOverlayView.centre,
+                count: items.count,
+                innerRadius: RingOverlayView.hitInnerRadius(for: Look.shared.style),
+                outerRadius: outerRadius
+            )
+        }
+        let near = hit(outerRadius: RingOverlayView.hitOuterRadius)
+        // A slice being pulled out reaches further than the others.
+        let settings = RingSettings.shared
+        guard near == .outside, settings.pull != .off, case let .slice(id) = hoverTarget, id == highlightedID,
+              ProcessInfo.processInfo.systemUptime - hoveredSince >= RingPull.dwell,
+              case let .slice(index) = hit(outerRadius: settings.pull.reach),
+              items[index].id == id, canBePulled(items[index]) else { return near }
+        return .slice(index)
     }
 
     private func handleKey(_ event: NSEvent) -> Bool {
@@ -686,6 +722,7 @@ import CoreGraphics
         }
         guard item.run != nil else { return }
         let context = context()
+        chosenID = item.id
         // Run once the ring is gone: it holds the keyboard, and it would show in a screenshot.
         closeRing { item.run?(context) }
     }
@@ -699,17 +736,19 @@ import CoreGraphics
         guard !closing else { return }
         closing = true
         hoverTask?.cancel()
+        let chosen = chosenID != nil
         // Before the slices are cleared, so there is still a ring to animate away.
         if animated { updatePanel(presented: false) }
         machine.ringClosed()
         starterOpenedByGesture = false
         mode = .none
         highlightedID = nil
+        chosenID = nil
         hoverTarget = nil
         levels.removeAll()
         urls.removeAll()
         self.panel = nil
-        panel.dismiss(animated: animated, completion: completion)
+        panel.dismiss(animated: animated, chosen: chosen, completion: completion)
     }
 
     // MARK: Drop destination
@@ -730,6 +769,7 @@ import CoreGraphics
             self?.finishDrops()
         }
         pendingDrops.append(PendingDrop(item: item, context: context(), resolution: resolution))
+        chosenID = item.id
         return true
     }
 
@@ -807,7 +847,9 @@ import CoreGraphics
                 pageIndex: level?.pageIndex ?? 0,
                 pageCount: level?.pageCount ?? 1,
                 levelTitle: level?.parentTitle,
-                backHighlighted: pointsAtBack
+                backHighlighted: pointsAtBack,
+                pull: pull,
+                chosenID: chosenID
             ),
             style: look.style,
             material: look.material,

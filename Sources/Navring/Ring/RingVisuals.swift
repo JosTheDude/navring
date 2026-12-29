@@ -19,6 +19,10 @@ struct RingVisualState {
     var levelTitle: String?
     /// The pointer is on the middle of a second level, which goes back.
     var backHighlighted = false
+    /// How far the highlighted slice is pulled out: 1 chooses it.
+    var pull: CGFloat = 0
+    /// Set while the ring closes because this slice was chosen.
+    var chosenID: String?
 }
 
 enum RingWedgeGeometry {
@@ -37,6 +41,13 @@ struct RingWedgeShape: Shape {
     var innerRadius: CGFloat
     var outerRadius: CGFloat
     var gapDegrees: CGFloat = 2.5
+    /// How far the middle of the outer edge bulges out.
+    var bulge: CGFloat = 0
+
+    var animatableData: CGFloat {
+        get { bulge }
+        set { bulge = newValue }
+    }
 
     func path(in rect: CGRect) -> Path {
         guard count > 0 else { return Path() }
@@ -45,7 +56,13 @@ struct RingWedgeShape: Shape {
         let start = angles.start
         let end = angles.end
         var path = Path()
-        path.addArc(center: centre, radius: outerRadius, startAngle: .degrees(start), endAngle: .degrees(end), clockwise: false)
+        let steps = max(24, Int(end - start))
+        path.addLines((0...steps).map { step in
+            let part = CGFloat(step) / CGFloat(steps)
+            let angle = (start + (end - start) * part) * .pi / 180
+            let radius = outerRadius + bulge * sin(part * .pi)
+            return CGPoint(x: centre.x + cos(angle) * radius, y: centre.y + sin(angle) * radius)
+        })
         path.addArc(center: centre, radius: innerRadius, startAngle: .degrees(end), endAngle: .degrees(start), clockwise: true)
         path.closeSubpath()
         return path
@@ -57,6 +74,11 @@ struct LiquidRimShape: Shape {
     var innerRadius: CGFloat
     var outerRadius: CGFloat
     var swell: CGFloat
+
+    var animatableData: CGFloat {
+        get { swell }
+        set { swell = newValue }
+    }
 
     func path(in rect: CGRect) -> Path {
         let centre = CGPoint(x: rect.midX, y: rect.midY)
@@ -92,6 +114,11 @@ struct LiquidSectorShape: Shape {
     var outerRadius: CGFloat
     var swell: CGFloat
     var gapDegrees: CGFloat = 1
+
+    var animatableData: CGFloat {
+        get { swell }
+        set { swell = newValue }
+    }
 
     func path(in rect: CGRect) -> Path {
         guard count > 0 else { return Path() }
@@ -136,12 +163,34 @@ struct RingRadialSeparatorShape: Shape {
     }
 }
 
+/// Moves a slice outwards and stretches it the same way, like jelly.
+private struct JellyStretch: ViewModifier {
+    let index: Int
+    let count: Int
+    let amount: CGFloat
+    var deforms = true
+
+    func body(content: Content) -> some View {
+        let angle = CGFloat(index) / CGFloat(max(count, 1)) * 2 * .pi
+        let across = sin(angle) * sin(angle), along = cos(angle) * cos(angle)
+        content
+            .scaleEffect(
+                x: deforms ? 1 + amount * (0.26 * across - 0.12 * along) : 1 + amount * 0.12,
+                y: deforms ? 1 + amount * (0.26 * along - 0.12 * across) : 1 + amount * 0.12
+            )
+            .offset(x: sin(angle) * 20 * amount, y: -cos(angle) * 20 * amount)
+    }
+}
+
 struct RingOverlayView: View {
     static let diameter: CGFloat = 440
     static let centre = CGPoint(x: diameter / 2, y: diameter / 2)
     static let hitOuterRadius: CGFloat = 205
     /// The round middle as drawn. The liquid style leaves a wide empty band around it.
     static let centreRadius: CGFloat = 61
+
+    /// Room around the ring for a slice that is pulled out.
+    static let margin: CGFloat = 80
 
     static func hitInnerRadius(for style: RingStyle) -> CGFloat {
         style == .liquid ? 118 : 63
@@ -168,6 +217,30 @@ struct RingOverlayView: View {
         return CGFloat(highlightIndex) / CGFloat(state.slices.count) * 2 * .pi
     }
 
+    private func stretch(_ slice: RingVisualSlice) -> CGFloat {
+        if state.chosenID == slice.id { return 1 }
+        return slice.id == state.highlightedID ? state.pull : 0
+    }
+
+    /// The other slices give way to the chosen one.
+    private func presence(_ slice: RingVisualSlice) -> Double {
+        state.chosenID == nil || state.chosenID == slice.id ? 1 : 0
+    }
+
+    private func jelly(_ index: Int, _ slice: RingVisualSlice, deforms: Bool = true) -> JellyStretch {
+        JellyStretch(index: index, count: state.slices.count, amount: reduceMotion ? 0 : stretch(slice), deforms: deforms)
+    }
+
+    /// The accent fills a slice as it is pulled out.
+    private func accentFill(_ slice: RingVisualSlice, resting: Double) -> Color {
+        guard slice.id == state.highlightedID || slice.id == state.chosenID else { return accent.opacity(0) }
+        return accent.opacity(resting + (0.92 - resting) * stretch(slice))
+    }
+
+    private func sliceText(_ slice: RingVisualSlice, resting: Color) -> Color {
+        stretch(slice) > 0.6 ? accent.readableText : resting
+    }
+
     private var fillStyle: AnyShapeStyle { material.fill }
     private var darkeningOpacity: Double { material.darkening }
 
@@ -192,12 +265,22 @@ struct RingOverlayView: View {
         }
         .frame(width: Self.diameter, height: Self.diameter)
         .allowsHitTesting(false)
-        .scaleEffect(presented ? 1 : 0.82)
+        .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.5), value: state.chosenID)
+        .animation(reduceMotion ? nil : .spring(response: 0.2, dampingFraction: 0.62), value: state.pull)
+        .scaleEffect(presented || state.chosenID != nil ? 1 : 0.82)
         .opacity(presented ? 1 : 0)
-        .blur(radius: presented || reduceMotion ? 0 : 8)
-        .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.76), value: presented)
+        .blur(radius: presented || state.chosenID != nil || reduceMotion ? 0 : 8)
+        .animation(closing, value: presented)
         .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8), value: level)
         .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.82), value: state.highlightedID)
+    }
+
+    /// A chosen slice shows for a moment before it fades.
+    private var closing: Animation? {
+        if reduceMotion { return nil }
+        return state.chosenID == nil
+            ? .spring(response: 0.32, dampingFraction: 0.76)
+            : .easeIn(duration: 0.14).delay(RingPanel.chosenDuration - 0.16)
     }
 
     private var classicRing: some View {
@@ -210,18 +293,17 @@ struct RingOverlayView: View {
     }
 
     private func wedgeView(index: Int, slice: RingVisualSlice) -> some View {
-        let shape = RingWedgeShape(index: index, count: state.slices.count, innerRadius: 72, outerRadius: 190)
+        let shape = RingWedgeShape(index: index, count: state.slices.count, innerRadius: 72, outerRadius: 190, bulge: reduceMotion ? 0 : 34 * stretch(slice))
         let highlighted = slice.id == state.highlightedID
         return ZStack {
             shape.fill(fillStyle)
             shape.fill(.black.opacity(darkeningOpacity))
-            if highlighted {
-                shape.fill(accent.opacity(material == .solid ? 0.24 : 0.30))
-            }
+            shape.fill(accentFill(slice, resting: material == .solid ? 0.24 : 0.30))
             shape.stroke(highlighted ? accent.opacity(0.9) : .white.opacity(0.12), lineWidth: highlighted ? 1.2 : 0.55)
         }
         .compositingGroup()
         .shadow(color: .black.opacity(0.20), radius: 18, y: 10)
+        .opacity(presence(slice))
     }
 
     private var solarRing: some View {
@@ -232,8 +314,9 @@ struct RingOverlayView: View {
                 .overlay(Circle().strokeBorder(.white.opacity(0.10), lineWidth: 0.6))
                 .frame(width: 268, height: 268)
                 .shadow(color: .black.opacity(0.22), radius: 20, y: 10)
+                .opacity(state.chosenID == nil ? 1 : 0)
             Circle()
-                .stroke(accent.opacity(0.22), lineWidth: 1)
+                .stroke(accent.opacity(state.chosenID == nil ? 0.22 : 0), lineWidth: 1)
                 .frame(width: 270, height: 270)
             ForEach(Array(state.slices.enumerated()), id: \.element.id) { index, slice in
                 let highlighted = slice.id == state.highlightedID
@@ -242,12 +325,12 @@ struct RingOverlayView: View {
                     .fill(fillStyle)
                     .overlay(Circle().fill(.black.opacity(darkeningOpacity)))
                     .overlay(Circle().strokeBorder(highlighted ? accent : .white.opacity(0.13), lineWidth: highlighted ? 1.4 : 0.6))
-                    .overlay {
-                        if highlighted { Circle().fill(accent.opacity(0.25)) }
-                    }
+                    .overlay(Circle().fill(accentFill(slice, resting: 0.25)))
                     .frame(width: size, height: size)
                     .shadow(color: highlighted ? accent.opacity(0.42) : .black.opacity(0.24), radius: highlighted ? 14 : 9, y: highlighted ? 0 : 5)
                     .scaleEffect(highlighted ? 1.10 : 1)
+                    .modifier(jelly(index, slice))
+                    .opacity(presence(slice))
                     .position(RingGeometry.position(index: index, count: state.slices.count, centre: Self.centre, radius: 134))
             }
             splitSliceContent(iconRadius: 134, labelRadius: 187, width: 64, iconSize: 20)
@@ -257,7 +340,7 @@ struct RingOverlayView: View {
     private var glassRing: some View {
         ZStack {
             Circle()
-                .strokeBorder(.white.opacity(0.07), lineWidth: 1)
+                .strokeBorder(.white.opacity(state.chosenID == nil ? 0.07 : 0), lineWidth: 1)
                 .frame(width: 300, height: 300)
             ForEach(Array(state.slices.enumerated()), id: \.element.id) { index, slice in
                 let highlighted = slice.id == state.highlightedID
@@ -267,14 +350,12 @@ struct RingOverlayView: View {
                     .fill(fillStyle)
                     .overlay(RoundedRectangle(cornerRadius: 17, style: .continuous).fill(.black.opacity(darkeningOpacity)))
                     .overlay(RoundedRectangle(cornerRadius: 17, style: .continuous).strokeBorder(highlighted ? accent : .white.opacity(0.14), lineWidth: highlighted ? 1.5 : 0.6))
-                    .overlay {
-                        if highlighted {
-                            RoundedRectangle(cornerRadius: 17, style: .continuous).fill(accent.opacity(0.22))
-                        }
-                    }
+                    .overlay(RoundedRectangle(cornerRadius: 17, style: .continuous).fill(accentFill(slice, resting: 0.22)))
                     .frame(width: tileWidth, height: 58)
                     .shadow(color: highlighted ? accent.opacity(0.34) : .black.opacity(0.24), radius: highlighted ? 15 : 10, y: highlighted ? 0 : 6)
                     .scaleEffect(highlighted ? 1.08 : 1)
+                    .modifier(jelly(index, slice))
+                    .opacity(presence(slice))
                     .position(RingGeometry.position(index: index, count: state.slices.count, centre: Self.centre, radius: 138))
             }
             let chord = 2 * 138 * sin(.pi / CGFloat(max(state.slices.count, 1)))
@@ -284,23 +365,25 @@ struct RingOverlayView: View {
     }
 
     private var liquidRing: some View {
-        ZStack {
-            LiquidRimShape(highlightAngle: highlightAngle, innerRadius: 118, outerRadius: 184, swell: 18)
+        let swell = 18 + 34 * (reduceMotion ? 0 : highlightIndex.map { stretch(state.slices[$0]) } ?? 0)
+        let rim = LiquidRimShape(highlightAngle: highlightAngle, innerRadius: 118, outerRadius: 184, swell: swell)
+        return ZStack {
+            rim
                 .fill(fillStyle)
-                .overlay(LiquidRimShape(highlightAngle: highlightAngle, innerRadius: 118, outerRadius: 184, swell: 18).fill(.black.opacity(darkeningOpacity)))
-                .overlay(LiquidRimShape(highlightAngle: highlightAngle, innerRadius: 118, outerRadius: 184, swell: 18).stroke(.white.opacity(0.14), lineWidth: 0.7))
+                .overlay(rim.fill(.black.opacity(darkeningOpacity)))
+                .overlay(rim.stroke(.white.opacity(0.14), lineWidth: 0.7))
                 .shadow(color: .black.opacity(0.26), radius: 16, y: 8)
+                .opacity(state.chosenID == nil ? 1 : 0)
             if let highlightIndex {
-                LiquidSectorShape(index: highlightIndex, count: state.slices.count, innerRadius: 118, outerRadius: 184, swell: 18)
-                    .fill(accent.opacity(0.22))
-                LiquidSectorShape(index: highlightIndex, count: state.slices.count, innerRadius: 118, outerRadius: 184, swell: 18)
-                    .stroke(accent.opacity(0.30), lineWidth: 0.8)
+                let sector = LiquidSectorShape(index: highlightIndex, count: state.slices.count, innerRadius: 118, outerRadius: 184, swell: swell)
+                sector.fill(accentFill(state.slices[highlightIndex], resting: 0.22))
+                sector.stroke(accent.opacity(0.30), lineWidth: 0.8)
             }
             ForEach(Array(state.slices.enumerated()), id: \.element.id) { index, slice in
                 let angle = CGFloat(index) / CGFloat(max(state.slices.count, 1)) * 2 * .pi
                 let boundary = angle + .pi / CGFloat(max(state.slices.count, 1))
                 RingRadialSeparatorShape(angle: boundary, innerRadius: 123, outerRadius: 179)
-                    .stroke(.white.opacity(0.09), lineWidth: 0.55)
+                    .stroke(.white.opacity(state.chosenID == nil ? 0.09 : 0), lineWidth: 0.55)
             }
             sliceContent(radius: 151, width: showsLabels ? 60 : 46, iconSize: 20)
         }
@@ -311,12 +394,15 @@ struct RingOverlayView: View {
             Circle()
                 .stroke(.white.opacity(material == .solid ? 0.08 : 0.045), lineWidth: material == .solid ? 1.2 : 0.8)
                 .frame(width: 278, height: 278)
+                .opacity(state.chosenID == nil ? 1 : 0)
             ForEach(Array(state.slices.enumerated()), id: \.element.id) { index, slice in
                 if slice.id == state.highlightedID {
                     Circle()
                         .stroke(accent.opacity(0.78), lineWidth: 1.4)
+                        .background(Circle().fill(accentFill(slice, resting: 0)))
                         .frame(width: 48, height: 48)
                         .shadow(color: accent.opacity(0.52), radius: 10)
+                        .modifier(jelly(index, slice))
                         .position(RingGeometry.position(index: index, count: state.slices.count, centre: Self.centre, radius: 139))
                 }
             }
@@ -329,6 +415,8 @@ struct RingOverlayView: View {
             ForEach(Array(state.slices.enumerated()), id: \.element.id) { index, slice in
                 let highlighted = slice.id == state.highlightedID
                 icon(for: slice, size: iconSize, highlighted: highlighted, monochrome: monochrome)
+                    .modifier(jelly(index, slice, deforms: false))
+                    .opacity(presence(slice))
                     .position(RingGeometry.position(index: index, count: state.slices.count, centre: Self.centre, radius: iconRadius))
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(slice.title)
@@ -345,6 +433,8 @@ struct RingOverlayView: View {
                         .minimumScaleFactor(0.76)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(width: width)
+                        .modifier(jelly(index, slice, deforms: false))
+                        .opacity(presence(slice))
                         .position(RingGeometry.position(index: index, count: state.slices.count, centre: Self.centre, radius: labelRadius))
                         .accessibilityHidden(true)
                 }
@@ -360,7 +450,7 @@ struct RingOverlayView: View {
                 if showsLabels {
                     Text(slice.title)
                         .font(.system(size: 9.5, weight: highlighted ? .semibold : .medium))
-                        .foregroundStyle(highlighted ? Color.white : Color.white.opacity(0.78))
+                        .foregroundStyle(sliceText(slice, resting: .white.opacity(highlighted ? 1 : 0.78)))
                         .multilineTextAlignment(.center)
                         .lineLimit(2)
                         .minimumScaleFactor(0.76)
@@ -368,6 +458,8 @@ struct RingOverlayView: View {
                 }
             }
             .frame(width: width)
+            .modifier(jelly(index, slice, deforms: false))
+            .opacity(presence(slice))
             .position(RingGeometry.position(index: index, count: state.slices.count, centre: Self.centre, radius: radius))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(slice.title)
@@ -393,7 +485,7 @@ struct RingOverlayView: View {
                 }
             }
             .frame(width: size, height: size)
-            .foregroundStyle(highlighted ? accent : Color.white.opacity(monochrome ? 0.92 : 0.86))
+            .foregroundStyle(sliceText(slice, resting: highlighted ? accent : .white.opacity(monochrome ? 0.92 : 0.86)))
             .shadow(color: highlighted ? accent.opacity(0.35) : .black.opacity(0.25), radius: highlighted ? 5 : 2, y: 1)
             if slice.isOn {
                 Circle()

@@ -208,6 +208,8 @@ struct LookSettingsView: View {
     @AppStorage("look.accent") private var accentHex = "#F5F5F7"
     @ObservedObject private var settings = RingSettings.shared
     @State private var highlighted: Int? = 1
+    @State private var pull: CGFloat = 0
+    @State private var chosen = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let previewScale: CGFloat = 0.68
@@ -238,6 +240,14 @@ struct LookSettingsView: View {
                 }
                 Toggle("Show slice labels", isOn: $settings.showsLabels)
             }
+            Section {
+                Picker("Pull to choose", selection: $settings.pull) {
+                    ForEach(RingPull.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+                }
+                .pickerStyle(.segmented)
+            } footer: {
+                Text("Pull the pointer outward from a slice to stretch it until it is chosen. While dragging files, drop to choose. Click the preview to see a slice being chosen.")
+            }
         }
         .formStyle(.grouped)
         .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: style)
@@ -250,7 +260,7 @@ struct LookSettingsView: View {
     private var preview: some View {
         ZStack {
             RingOverlayView(
-                state: RingSampleData.state(highlighted: highlighted),
+                state: RingSampleData.state(highlighted: highlighted, pull: pull, chosen: chosen),
                 style: style,
                 material: material,
                 accent: Color(hex: accentHex) ?? .white,
@@ -265,15 +275,21 @@ struct LookSettingsView: View {
         .frame(width: Self.previewSide, height: Self.previewSide)
         .contentShape(Rectangle())
         .onContinuousHover { phase in
-            guard case let .active(point) = phase else { return }
+            guard case let .active(point) = phase else { return pull = 0 }
+            let ringPoint = CGPoint(x: point.x / Self.previewScale, y: point.y / Self.previewScale)
             let hit = RingGeometry.hit(
-                at: CGPoint(x: point.x / Self.previewScale, y: point.y / Self.previewScale),
+                at: ringPoint,
                 centre: RingOverlayView.centre,
                 count: RingSampleData.slices().count,
                 innerRadius: RingOverlayView.hitInnerRadius(for: style),
                 outerRadius: RingOverlayView.hitOuterRadius
             )
             if case let .slice(index) = hit, index != highlighted { highlighted = index }
+            pull = settings.pull.progress(at: ringPoint, centre: RingOverlayView.centre)
+        }
+        .onTapGesture {
+            chosen = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { chosen = false }
         }
         .accessibilityLabel("Preview")
     }

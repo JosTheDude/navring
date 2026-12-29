@@ -20,6 +20,27 @@ struct RingAim {
     }
 }
 
+/// Pulling the pointer outwards from a slice stretches it, and far enough chooses it.
+enum RingPull: String, CaseIterable {
+    case off, short, long
+
+    /// Inside the slice, so that the stretch is felt before the pointer leaves it.
+    static let start: CGFloat = 185
+    /// Leaving a slice sooner than this is moving away from the ring, not pulling.
+    static let dwell: TimeInterval = 0.12
+
+    /// The distance from the middle that chooses the slice. A ring at the screen edge leaves room for the short one only.
+    var end: CGFloat { self == .long ? 262 : 222 }
+
+    /// How far a drag, which only chooses when it is dropped, can be pulled before it leaves the slice.
+    var reach: CGFloat { end + 30 }
+
+    func progress(at point: CGPoint, centre: CGPoint) -> CGFloat {
+        guard self != .off else { return 0 }
+        return min(1, max(0, (hypot(point.x - centre.x, point.y - centre.y) - Self.start) / (end - Self.start)))
+    }
+}
+
 /// Pure radial geometry. Angles are clockwise from twelve o'clock in a flipped (y-down) view.
 enum RingGeometry {
     static let maximumPerPage = 10

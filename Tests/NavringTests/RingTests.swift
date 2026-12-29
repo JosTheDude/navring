@@ -382,6 +382,76 @@ import Testing
     }
 }
 
+@MainActor @Suite struct RingPullTests {
+    private let middle = RingOverlayView.centre
+    private var commit: CGFloat { RingPull.short.end }
+
+    /// A ring of four harmless slices that is never shown. The first slice points up.
+    private func open(_ mode: RingController.Mode, run: @escaping @MainActor () -> Void) -> (RingController, RingContainerView)? {
+        let controller = RingController()
+        controller.showPanel = { _, _, _ in }
+        controller.catalogue = {
+            ["system.clipboard", "system.focus", "system.darkMode", "system.missionControl"].map { id in
+                RingItem(id: id, title: id, symbol: "circle", rings: [.starter], run: { _ in run() })
+            }
+        }
+        controller.openRing(kind: .starter, urls: [], at: .zero, mode: mode)
+        #expect(controller.visibleItems().count == 4)
+        return controller.panel.map { (controller, $0.container) }
+    }
+
+    private func up(_ distance: CGFloat) -> CGPoint { CGPoint(x: middle.x, y: middle.y - distance) }
+
+    @Test func pullingASliceOutChoosesItOnce() async throws {
+        var runs = 0
+        let (controller, ring) = try #require(open(.starter) { runs += 1 })
+        ring.onMove(up(140))
+        try await Task.sleep(for: .milliseconds(200))
+        ring.onMove(up(commit - 4))
+        #expect(controller.isOpen)
+        ring.onMove(up(commit))
+        ring.onMove(up(commit + 5))
+        #expect(!controller.isOpen)
+        for _ in 0..<40 where runs == 0 { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(runs == 1)
+    }
+
+    @Test func leavingInAHurryChoosesNothing() async throws {
+        var runs = 0
+        let (controller, ring) = try #require(open(.starter) { runs += 1 })
+        defer { controller.closeRing(animated: false) }
+        ring.onMove(up(140))
+        ring.onMove(up(commit + 5))
+        try await Task.sleep(for: .milliseconds(200))
+        ring.onMove(up(commit + 6))
+        #expect(controller.isOpen)
+        #expect(runs == 0)
+    }
+
+    @Test func aDragIsNotChosenUntilItIsDropped() async throws {
+        let (controller, ring) = try #require(open(.drag) { Issue.record("A drag ran without a drop") })
+        defer { controller.closeRing(animated: false) }
+        ring.onMove(up(140))
+        try await Task.sleep(for: .milliseconds(200))
+        ring.onMove(up(commit + 5))
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(controller.isOpen)
+    }
+
+    @Test func offNeverPulls() {
+        #expect(RingPull.off.progress(at: up(400), centre: middle) == 0)
+        #expect(RingPull.short.progress(at: up(100), centre: middle) == 0)
+        #expect(RingPull.long.progress(at: up(400), centre: middle) == 1)
+    }
+
+    /// The panel is larger than the ring, but its points are still the ring's.
+    @Test func panelMarginKeepsRingCoordinates() throws {
+        let (controller, ring) = try #require(open(.starter) {})
+        defer { controller.closeRing(animated: false) }
+        #expect(ring.convert(CGPoint(x: ring.frame.midX, y: ring.frame.midY), from: nil) == middle)
+    }
+}
+
 @Suite struct DropResolutionTests {
     @MainActor private func resolve(_ pasteboard: NSPasteboard) -> (DropResolution, URL) {
         let folder = DropResolution.newDropFolder()

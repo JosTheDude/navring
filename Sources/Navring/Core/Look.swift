@@ -40,4 +40,9 @@ extension Color {
         guard digits.count == 6, let n = UInt32(digits, radix: 16) else { return nil }
         self.init(.sRGB, red: Double(n >> 16 & 255) / 255, green: Double(n >> 8 & 255) / 255, blue: Double(n & 255) / 255)
     }
+    /// Black or white, whichever reads better on this colour.
+    var readableText: Color {
+        guard let c = NSColor(self).usingColorSpace(.sRGB) else { return .white }
+        return 0.299 * c.redComponent + 0.587 * c.greenComponent + 0.114 * c.blueComponent > 0.55 ? .black.opacity(0.85) : .white
+    }
 }

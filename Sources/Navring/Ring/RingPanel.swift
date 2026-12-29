@@ -84,6 +84,9 @@ final class RingContainerView: NSView {
 }
 
 final class RingPanel: NSPanel {
+    /// How long the ring stays to show which slice was chosen.
+    static let chosenDuration: TimeInterval = 0.36
+
     let container: RingContainerView
     private let hosting: RingPassthroughHostingView
 
@@ -91,10 +94,15 @@ final class RingPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 
     init(initialView: RingOverlayView) {
-        let frame = NSRect(x: 0, y: 0, width: RingOverlayView.diameter, height: RingOverlayView.diameter)
+        let margin = RingOverlayView.margin
+        let side = RingOverlayView.diameter + margin * 2
+        let frame = NSRect(x: 0, y: 0, width: side, height: side)
         container = RingContainerView(frame: frame)
+        // Points in the container stay the ring's own, which start inside the margin.
+        container.setBoundsOrigin(NSPoint(x: -margin, y: -margin))
         hosting = RingPassthroughHostingView(rootView: initialView)
-        hosting.frame = frame
+        hosting.sizingOptions = []
+        hosting.frame = container.bounds
         hosting.autoresizingMask = [.width, .height]
         container.addSubview(hosting)
         super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -128,14 +136,14 @@ final class RingPanel: NSPanel {
         makeFirstResponder(container)
     }
 
-    func dismiss(animated: Bool, completion: @escaping () -> Void) {
+    func dismiss(animated: Bool, chosen: Bool, completion: @escaping () -> Void) {
         ignoresMouseEvents = true
         guard animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             orderOut(nil)
             completion()
             return
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + (chosen ? Self.chosenDuration : 0.2)) {
             self.orderOut(nil)
             completion()
         }

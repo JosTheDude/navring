@@ -15,14 +15,17 @@ enum RingSampleData {
         ]
     }
 
-    static func state(highlighted: Int? = 1, pageCount: Int = 1) -> RingVisualState {
+    static func state(highlighted: Int? = 1, pageCount: Int = 1, pull: CGFloat = 0, chosen: Bool = false) -> RingVisualState {
         let all = slices()
+        let highlightedID = highlighted.flatMap { all.indices.contains($0) ? all[$0].id : nil }
         return RingVisualState(
             slices: all,
-            highlightedID: highlighted.flatMap { all.indices.contains($0) ? all[$0].id : nil },
+            highlightedID: highlightedID,
             centreTitle: highlighted.flatMap { all.indices.contains($0) ? all[$0].title : nil } ?? "Images",
             pageIndex: 0,
-            pageCount: pageCount
+            pageCount: pageCount,
+            pull: pull,
+            chosenID: chosen ? highlightedID : nil
         )
     }
 
