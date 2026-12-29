@@ -382,6 +382,14 @@ import Testing
     }
 }
 
+@MainActor @Test func menuBarItemsAllHaveIconsAndNoEmptyGroups() {
+    let menu = NSMenu()
+    MenuBarController.shared.rebuild(menu)
+    for item in menu.items where !item.isSeparatorItem { #expect(item.image != nil, "\(item.title)") }
+    #expect(menu.items.first?.isSeparatorItem == false && menu.items.last?.isSeparatorItem == false)
+    #expect(!zip(menu.items, menu.items.dropFirst()).contains { $0.isSeparatorItem && $1.isSeparatorItem })
+}
+
 @MainActor @Suite struct RingPullTests {
     private let middle = RingOverlayView.centre
     private var commit: CGFloat { RingPull.short.end }

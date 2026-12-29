@@ -45,7 +45,8 @@ enum MusicModule: Module {
                         onPlayPause: {},
                         onNext: {},
                         onToggleLyrics: {},
-                        onAllowLyrics: {}
+                        onAllowLyrics: {},
+                        onClose: {}
                     )
                     .modifier(MusicSurface(radius: 20))
                     .padding(16)
@@ -54,7 +55,7 @@ enum MusicModule: Module {
             Snapshot(name: "music-empty", size: CGSize(width: 380, height: 154)) {
                 AnyView(
                     MusicPlayerCard(playback: .inactive(.appleMusic), position: 0, lyricsOpen: false, lyricsState: .idle, onSeek: { _ in },
-                                    onPrevious: {}, onPlayPause: {}, onNext: {}, onToggleLyrics: {}, onAllowLyrics: {})
+                                    onPrevious: {}, onPlayPause: {}, onNext: {}, onToggleLyrics: {}, onAllowLyrics: {}, onClose: {})
                         .modifier(MusicSurface(radius: 20))
                         .padding(16)
                 )
@@ -71,7 +72,8 @@ enum MusicModule: Module {
                         onPlayPause: {},
                         onNext: {},
                         onToggleLyrics: {},
-                        onAllowLyrics: {}
+                        onAllowLyrics: {},
+                        onClose: {}
                     )
                     .modifier(MusicSurface(radius: 20))
                     .padding(16)
@@ -89,7 +91,8 @@ enum MusicModule: Module {
                         onPlayPause: {},
                         onNext: {},
                         onToggleLyrics: {},
-                        onAllowLyrics: {}
+                        onAllowLyrics: {},
+                        onClose: {}
                     )
                     .modifier(MusicSurface(radius: 20))
                     .padding(16)

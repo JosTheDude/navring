@@ -241,6 +241,7 @@ struct MusicPlayerCard: View {
     let onNext: () -> Void
     let onToggleLyrics: () -> Void
     let onAllowLyrics: () -> Void
+    let onClose: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
@@ -260,6 +261,7 @@ struct MusicPlayerCard: View {
                         Text(track.title)
                             .font(.headline)
                             .lineLimit(1)
+                            .padding(.trailing, 14) // room for the close button
                         Text(track.artist.isEmpty ? playback.kind.title : track.artist)
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -292,6 +294,19 @@ struct MusicPlayerCard: View {
             }
             .padding(12)
             .frame(height: 122)
+            .overlay(alignment: .topTrailing) {
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 20, height: 20)
+                        .background(.white.opacity(0.08), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .padding(8)
+                .help("Close the player")
+                .accessibilityLabel("Close player")
+            }
             if lyricsOpen {
                 Divider()
                 MusicLyricsView(state: lyricsState, position: position, allowLyrics: onAllowLyrics)
@@ -378,6 +393,10 @@ struct MusicOverlayHost: View {
     private var edge: Alignment { window.side == .right ? .trailing : .leading }
 
     var body: some View {
+        content.contextMenu { Button("Close Player", action: window.hide) }
+    }
+
+    @ViewBuilder private var content: some View {
         if window.detached {
             MusicBallView(playback: music.playback, playPause: music.playPause)
                 .padding(4)
@@ -427,7 +446,8 @@ struct MusicOverlayHost: View {
                     onPlayPause: music.playPause,
                     onNext: music.nextTrack,
                     onToggleLyrics: { music.lyricsOpen.toggle() },
-                    onAllowLyrics: music.allowLyrics
+                    onAllowLyrics: music.allowLyrics,
+                    onClose: window.hide
                 )
             }
             if window.side == .left { dragHandle }
@@ -492,7 +512,7 @@ struct MusicSettingsView: View {
                     .foregroundStyle(.secondary)
             }
             Section("Player") {
-                Text("The player folds into a tab at the screen edge. Hover the tab to open it. Drag its grip away from the screen edge to make a floating ball, then drop it near either edge to dock it again. Play, next and previous are also slices in the Starter ring, under Utilities.")
+                Text("The player folds into a tab at the screen edge. Hover the tab to open it. Drag its grip away from the screen edge to make a floating ball, then drop it near either edge to dock it again. Close it with its X, by right-clicking the tab or ball, or by choosing Music in the ring again. Play, next and previous are also slices in the Starter ring, under Utilities.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

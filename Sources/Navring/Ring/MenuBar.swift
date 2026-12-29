@@ -27,56 +27,74 @@ import AppKit
         rebuild(menu)
     }
 
-    private func rebuild(_ menu: NSMenu) {
+    /// Every item has an icon: with only some, macOS indents the rest unevenly.
+    func rebuild(_ menu: NSMenu) {
         menu.removeAllItems()
-        let openItem = NSMenuItem(title: "Open Starter ring", action: #selector(openStarter), keyEquivalent: "o")
-        openItem.target = self
-        openItem.isEnabled = !RingSettings.shared.isPaused
-        menu.addItem(openItem)
-        add(menu, title: "Settings…", action: #selector(openSettings), key: ",")
-        if RingSettings.shared.isPaused {
-            add(menu, title: "Resume rings", action: #selector(togglePause), key: "")
-        } else {
-            add(menu, title: "Pause for an hour", action: #selector(togglePause), key: "")
+        let paused = RingSettings.shared.isPaused
+        add(menu, "Open Starter Ring", "circle.hexagongrid", #selector(openStarter), key: "o").isEnabled = !paused
+        let clipboard = add(menu, "Clipboard History", "clipboard", #selector(openClipboard))
+        if ClipboardCenter.hotKeyEnabled {
+            clipboard.keyEquivalent = "v"
+            clipboard.keyEquivalentModifierMask = [.control, .command]
         }
-        if FocusManager.shared.isActive { add(menu, title: "Turn off Focus", action: #selector(stopFocus), key: "") }
+        add(menu, MusicController.shared.isVisible ? "Close Music Player" : "Open Music Player", "music.note", #selector(toggleMusic))
+
+        var running: [(String, String, Selector)] = []
+        if FocusManager.shared.isActive { running.append(("Turn Off Focus", "eye.slash", #selector(stopFocus))) }
         if AwakeController.shared.isActive {
-            add(menu, title: "Turn off Keep Awake", action: #selector(stopAwake), key: "")
+            running.append(("Turn Off Keep Awake", "cup.and.saucer", #selector(stopAwake)))
         } else if AwakeController.shared.sleepStillDisabled {
-            add(menu, title: "Let the Mac sleep again", action: #selector(stopAwake), key: "")
+            running.append(("Let the Mac Sleep Again", "moon.zzz", #selector(stopAwake)))
         }
-        if !ToastCenter.shared.toasts.isEmpty { add(menu, title: "Use job cards with the keyboard", action: #selector(focusCards), key: "") }
-        if FloatController.shared.hasFiles { add(menu, title: "Use floating files with the keyboard", action: #selector(focusFloat), key: "") }
-        menu.addItem(.separator())
-
-        let results = RecentResultsStore.shared.results
-        if results.isEmpty {
-            let empty = NSMenuItem(title: "No recent results", action: nil, keyEquivalent: "")
-            empty.isEnabled = false
-            menu.addItem(empty)
-        } else {
-            let header = NSMenuItem(title: "Recent results", action: nil, keyEquivalent: "")
-            header.isEnabled = false
-            menu.addItem(header)
-            for result in results.suffix(5).reversed() {
-                let title = result.urls.count == 1 ? result.urls[0].lastPathComponent : "\(result.urls.count) results"
-                let item = NSMenuItem(title: title, action: #selector(showResult(_:)), keyEquivalent: "")
-                item.target = self
-                item.representedObject = result.urls
-                item.toolTip = result.title
-                menu.addItem(item)
-            }
+        if !ToastCenter.shared.toasts.isEmpty { running.append(("Use Job Cards with the Keyboard", "rectangle.stack", #selector(focusCards))) }
+        if FloatController.shared.hasFiles { running.append(("Use Floating Files with the Keyboard", "square.stack.3d.up", #selector(focusFloat))) }
+        if !running.isEmpty {
+            menu.addItem(.separator())
+            for (title, symbol, action) in running { add(menu, title, symbol, action) }
         }
 
         menu.addItem(.separator())
-        add(menu, title: "About Navring", action: #selector(about), key: "")
-        add(menu, title: "Quit Navring", action: #selector(quit), key: "q")
+        addRecentResults(to: menu)
+
+        menu.addItem(.separator())
+        add(menu, paused ? "Resume Rings" : "Pause Rings for an Hour", paused ? "play.circle" : "pause.circle", #selector(togglePause))
+        add(menu, "Settings…", "gearshape", #selector(openSettings), key: ",")
+
+        menu.addItem(.separator())
+        add(menu, "About Navring", "info.circle", #selector(about))
+        add(menu, "Quit Navring", "power", #selector(quit), key: "q")
     }
 
-    private func add(_ menu: NSMenu, title: String, action: Selector, key: String) {
+    private func addRecentResults(to menu: NSMenu) {
+        let results = RecentResultsStore.shared.results
+        let parent = add(menu, results.isEmpty ? "No Recent Results" : "Recent Results", "clock", nil)
+        parent.isEnabled = !results.isEmpty
+        guard !results.isEmpty else { return }
+        let submenu = NSMenu()
+        for result in results.suffix(5).reversed() {
+            let title = result.urls.count == 1 ? result.urls[0].lastPathComponent : "\(result.urls.count) results"
+            let item = add(submenu, title, "doc", #selector(showResult(_:)))
+            item.representedObject = result.urls
+            item.toolTip = result.title
+        }
+        parent.submenu = submenu
+    }
+
+    @discardableResult
+    private func add(_ menu: NSMenu, _ title: String, _ symbol: String, _ action: Selector?, key: String = "") -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
         item.target = self
+        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         menu.addItem(item)
+        return item
+    }
+
+    @objc private func openClipboard() {
+        ClipboardCenter.shared.openHistory()
+    }
+
+    @objc private func toggleMusic() {
+        MusicController.shared.toggleVisible()
     }
 
     @objc private func openStarter() {
