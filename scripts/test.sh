@@ -4,7 +4,9 @@
 set -eu
 cd "$(dirname "$0")/.."
 DEV=$(xcode-select -p)
-FILTER=${1:+--filter $1}
+# One test at a time. Vision blocks the Swift thread it is called on while it waits for another one, so on a machine with
+# few cores, tests that run together can take every thread and hang.
+FILTER="--no-parallel ${1:+--filter $1}"
 if [ -d "$DEV/Library/Developer/Frameworks/Testing.framework" ]; then
     F="$DEV/Library/Developer/Frameworks"
     L="$DEV/Library/Developer/usr/lib"
