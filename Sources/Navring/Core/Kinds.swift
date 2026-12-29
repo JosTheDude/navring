@@ -13,7 +13,7 @@ enum RingKind: String, CaseIterable, Codable, Identifiable {
         case .audio: "Audio"
         case .pdf: "PDF"
         case .file: "Files"
-        case .starter: "Starter"
+        case .starter: "Quick"
         }
     }
 

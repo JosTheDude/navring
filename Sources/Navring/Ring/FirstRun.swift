@@ -136,7 +136,7 @@ private struct FirstRunGestures: View {
                     )
                     .padding(.top, 26)
                     gesture(
-                        title: "Starter ring",
+                        title: "Quick ring",
                         shortcut: .starter,
                         body: "Hold the keys for a moment with nothing dragged. Release over a slice or click one."
                     )
@@ -161,13 +161,13 @@ private struct FirstRunGestures: View {
                         Text("Drag the sample file, keep holding it, then press \(dragKeys).")
                             .font(.callout)
                             .fixedSize(horizontal: false, vertical: true)
-                        Text("Or open Starter and release outside a slice to close it.")
+                        Text("Or open the Quick ring and release outside a slice to close it.")
                             .font(.callout)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer()
-                    Button("Open Starter ring") { RingController.shared.openStarterRingAtMouse() }
+                    Button("Open Quick ring") { RingController.shared.openStarterRingAtMouse() }
                 }
             }
             .padding(16)
@@ -178,7 +178,7 @@ private struct FirstRunGestures: View {
             .modifier(Arrival(arrived: arrived, order: 2))
 
             HStack {
-                Text("To go back from a second ring, click its middle. Escape closes. After “Open Starter ring”, arrow keys choose a slice and Return runs it.")
+                Text("To go back from a second ring, click its middle. Escape closes. After “Open Quick ring”, arrow keys choose a slice and Return runs it.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()

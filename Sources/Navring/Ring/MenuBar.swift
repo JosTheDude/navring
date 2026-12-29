@@ -31,13 +31,9 @@ import AppKit
     func rebuild(_ menu: NSMenu) {
         menu.removeAllItems()
         let paused = RingSettings.shared.isPaused
-        add(menu, "Open Starter Ring", "circle.hexagongrid", #selector(openStarter), key: "o").isEnabled = !paused
-        let clipboard = add(menu, "Clipboard History", "clipboard", #selector(openClipboard))
-        if ClipboardCenter.hotKeyEnabled {
-            clipboard.keyEquivalent = "v"
-            clipboard.keyEquivalentModifierMask = [.control, .command]
-        }
-        add(menu, MusicController.shared.isVisible ? "Close Music Player" : "Open Music Player", "music.note", #selector(toggleMusic))
+        add(menu, "Open Quick Ring", "circle.hexagongrid", #selector(openStarter), key: "o").isEnabled = !paused
+        add(menu, paused ? "Resume Rings" : "Pause Rings for an Hour", paused ? "play.circle" : "pause.circle", #selector(togglePause))
+        add(menu, "Settings…", "gearshape", #selector(openSettings), key: ",")
 
         var running: [(String, String, Selector)] = []
         if FocusManager.shared.isActive { running.append(("Turn Off Focus", "eye.slash", #selector(stopFocus))) }
@@ -53,23 +49,39 @@ import AppKit
             for (title, symbol, action) in running { add(menu, title, symbol, action) }
         }
 
-        menu.addItem(.separator())
         addRecentResults(to: menu)
-
-        menu.addItem(.separator())
-        add(menu, paused ? "Resume Rings" : "Pause Rings for an Hour", paused ? "play.circle" : "pause.circle", #selector(togglePause))
-        add(menu, "Settings…", "gearshape", #selector(openSettings), key: ",")
 
         menu.addItem(.separator())
         add(menu, "About Navring", "info.circle", #selector(about))
         add(menu, "Quit Navring", "power", #selector(quit), key: "q")
+
+        menu.addItem(.separator())
+        menu.addItem(credit())
+    }
+
+    /// Small, grey and centred. It has its own view, so it never highlights.
+    private func credit() -> NSMenuItem {
+        let label = NSTextField(labelWithString: "Made with <3 by barnav.pizza")
+        label.font = .systemFont(ofSize: 10.5)
+        label.textColor = .tertiaryLabelColor
+        label.alignment = .center
+        label.frame = NSRect(x: 12, y: 3, width: 176, height: 15)
+        label.autoresizingMask = .width
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 20))
+        view.autoresizingMask = .width
+        view.addSubview(label)
+        let item = NSMenuItem()
+        item.title = label.stringValue
+        item.isEnabled = false
+        item.view = view
+        return item
     }
 
     private func addRecentResults(to menu: NSMenu) {
         let results = RecentResultsStore.shared.results
-        let parent = add(menu, results.isEmpty ? "No Recent Results" : "Recent Results", "clock", nil)
-        parent.isEnabled = !results.isEmpty
         guard !results.isEmpty else { return }
+        menu.addItem(.separator())
+        let parent = add(menu, "Recent Results", "clock", nil)
         let submenu = NSMenu()
         for result in results.suffix(5).reversed() {
             let title = result.urls.count == 1 ? result.urls[0].lastPathComponent : "\(result.urls.count) results"
@@ -87,14 +99,6 @@ import AppKit
         item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         menu.addItem(item)
         return item
-    }
-
-    @objc private func openClipboard() {
-        ClipboardCenter.shared.openHistory()
-    }
-
-    @objc private func toggleMusic() {
-        MusicController.shared.toggleVisible()
     }
 
     @objc private func openStarter() {

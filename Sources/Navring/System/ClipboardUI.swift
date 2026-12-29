@@ -59,14 +59,11 @@ import SwiftUI
         enabled ? store.startMonitoring() : store.stopMonitoring()
     }
 
-    /// Static, so the menu bar can ask without opening the history.
-    static var hotKeyEnabled: Bool { UserDefaults.standard.object(forKey: "system.clipboard.hotKey") as? Bool ?? true }
-
     /// Control-Command-V, unless it is turned off in settings.
     func applyHotKey() {
         hotKey?.release()
         hotKey = nil
-        guard Self.hotKeyEnabled else { return }
+        guard UserDefaults.standard.object(forKey: "system.clipboard.hotKey") as? Bool ?? true else { return }
         hotKey = HotKey(keyCode: kVK_ANSI_V, modifiers: controlKey | cmdKey) { [weak self] in
             guard let self else { return }
             if let history = self.history { history.close() } else { self.openHistory() }

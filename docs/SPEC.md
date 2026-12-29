@@ -1,6 +1,6 @@
 # Navring spec
 
-Navring is a free, open source radial menu for the Mac. Drag a file and press Option, and a ring of tools for that kind of file opens under the pointer. Hold Option and Command with nothing dragged and the Starter ring opens. Everything runs on the Mac.
+Navring is a free, open source radial menu for the Mac. Drag a file and press Option, and a ring of tools for that kind of file opens under the pointer. Hold Option and Command with nothing dragged and the Quick ring opens. Everything runs on the Mac.
 
 All code, art and copy here is our own. **Never** decompile another app, or copy its code, images, icons, wording or name.
 
@@ -27,11 +27,11 @@ Item ids in `Registry.defaultLayout` are contracts. Items not in the layout appe
 
 - **Drag ring.** Detect a file drag from any app with a global mouse monitor and the drag pasteboard's change count. Press Option during the drag: the ring for that selection opens centred on the pointer, clamped to the screen. Use `NSEvent.modifierFlags` / `CGEventSource.flagsState`, which need no permission. Also resolve file promises and dragged images/links with no file behind them, by writing them to a temporary folder.
 - The overlay is a non-activating panel that is a real drop destination, so the source app sees a normal copy drop. Point at a slice to highlight it, pause or point at a parent to open its second level, drop on it to run it. Dropping in the middle or outside, or Escape, cancels. In a second level the middle reads Back: click it, or rest on it, to return. Up arrow and Delete also go back. Never move the user's file as a side effect of the drop.
-- **Starter ring.** Hold Option+Command (both rings' keys can be changed) for a short, configurable moment with no other key or button. Releasing over a slice runs it; a click runs it too. Pressing any other key cancels, so ordinary shortcuts are never hijacked. With files selected in Finder, optionally offer their ring (setting, off by default). Prefer a global `flagsChanged` monitor when Accessibility is granted, otherwise a cheap low-rate poll.
+- **Quick ring.** Hold Option+Command (both rings' keys can be changed) for a short, configurable moment with no other key or button. Releasing over a slice runs it; a click runs it too. Pressing any other key cancels, so ordinary shortcuts are never hijacked. With files selected in Finder, optionally offer their ring (setting, off by default). Prefer a global `flagsChanged` monitor when Accessibility is granted, otherwise a cheap low-rate poll.
 - **Look.** Five styles: ring (classic wheel), solar (orbiting balls), glass (rounded tiles), liquid (a wheel whose rim swells toward the pointer), mono (bare icons). Three materials: clear, frosted, solid. Accent from four presets or any colour; the slice under the pointer lights up with it. Smooth open, close and highlight at display refresh rate. The centre names the highlighted item. Slices carry an icon and, in a setting, a label.
 - **Choosing.** A chosen slice fills with the accent and springs outward while the others fade, then the ring closes and the action runs. Pulling the pointer outward from a slice stretches it like jelly; far enough, it is chosen (setting: off, short, long). A dragged file still has to be dropped. Leaving the ring quickly chooses nothing, and slices with a second level cannot be pulled. With Reduce Motion nothing stretches.
-- **More.** Items not in the layout go in a More slice, called Utilities in the Starter ring. Parents may build their children when they open (`dynamicChildren`); toggles show when they are on (`isOn`). If a level has over 10 items, page it.
-- **Menu bar item** in groups: open the Starter ring, clipboard history or music player; turn off whatever is running; recent results in a submenu; pause for an hour and Settings; about and quit.
+- **More.** Items not in the layout go in a More slice, called Utilities in the Quick ring. Parents may build their children when they open (`dynamicChildren`); toggles show when they are on (`isOn`). If a level has over 10 items, page it.
+- **Menu bar item**, kept short: open the Quick ring, pause for an hour, Settings; turn off whatever is running; recent results in a submenu when there are any; about and quit; a small credit line.
 - **Settings window.** General (launch at login through SMAppService, hold delay, status of each permission with a button to grant it, also the second page of the welcome window), Look (live preview), Rings (reorder, add, remove slices per ring, reset), and each module's panes. Custom slices: an app, a website (its icon fetched once from that site, https only, size-limited), a folder, or a Shortcut from the Shortcuts app.
 - **First run.** A short welcome that teaches the two gestures with a try-it area.
 
@@ -60,12 +60,12 @@ All of them AVFoundation, batch where it makes sense, rotation and frame rate ke
 - **Float.** Files float above every window on every Space as a stack; open it into thumbnails, Quick Look on click, drag out to any app, drop more in.
 - **Shelf.** A parking place for files that keeps them across restarts using bookmarks.
 - **Uninstall** (`file.uninstall`, only for `.app`). Finds the app's data, settings, caches, logs, containers and login items by bundle id and exact name, shows each with its size and a tick box, then moves the ticked ones to the Trash, with Undo. Must refuse system apps and never match by a loose substring. Anything matched only by name starts unticked. Refuse while the app is running, offering to quit it.
-- **Leftovers** (`file.leftovers`, starter ring). Support files whose app is gone. Everything starts unticked.
-- **Organize** (`file.organize`, starter ring). Sorts the front Finder folder's loose files into Images, Documents, PDFs, Videos, Audio, Archives, Apps, Screenshots, Other. Preview first, Undo after. Leaves folders and hidden files alone; refuses home, system and Library folders.
+- **Leftovers** (`file.leftovers`, Quick ring). Support files whose app is gone. Everything starts unticked.
+- **Organize** (`file.organize`, Quick ring). Sorts the front Finder folder's loose files into Images, Documents, PDFs, Videos, Audio, Archives, Apps, Screenshots, Other. Preview first, Undo after. Leaves folders and hidden files alone; refuses home, system and Library folders.
 
 Undo must cope with files that have since moved or whose old place is taken: never overwrite, and say what could not be restored.
 
-## 6. System, all in the starter ring
+## 6. System, all in the Quick ring
 
 Music lives in `Sources/Navring/Music`, Clean Keyboard in `Sources/Navring/Keyboard`, everything else in `Sources/Navring/System`.
 

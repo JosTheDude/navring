@@ -512,7 +512,7 @@ struct MusicSettingsView: View {
                     .foregroundStyle(.secondary)
             }
             Section("Player") {
-                Text("The player folds into a tab at the screen edge. Hover the tab to open it. Drag its grip away from the screen edge to make a floating ball, then drop it near either edge to dock it again. Close it with its X, by right-clicking the tab or ball, or by choosing Music in the ring again. Play, next and previous are also slices in the Starter ring, under Utilities.")
+                Text("The player folds into a tab at the screen edge. Hover the tab to open it. Drag its grip away from the screen edge to make a floating ball, then drop it near either edge to dock it again. Close it with its X, by right-clicking the tab or ball, or by choosing Music in the ring again. Play, next and previous are also slices in the Quick ring, under Utilities.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

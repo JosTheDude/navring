@@ -1,6 +1,6 @@
 # Navring
 
-A free, open source radial menu for the Mac. Drag a file, press Option, and a ring of tools for that kind of file opens under the pointer. Hold Option and Command with nothing dragged, and the Starter ring opens. Both sets of keys can be changed in Settings.
+A free, open source radial menu for the Mac. Drag a file, press Option, and a ring of tools for that kind of file opens under the pointer. Hold Option and Command with nothing dragged, and the Quick ring opens, with tools that need no file. Both sets of keys can be changed in Settings.
 
 <img src="docs/ring.png" width="380" alt="The image ring, with Compress highlighted">
 
@@ -15,7 +15,7 @@ Needs macOS 14 or later. Files are processed on your Mac. The app uses the netwo
 | Audio | Convert, compress, trim, split, join, speed |
 | PDF | Convert to images, Word, Excel, PowerPoint or text, merge, split, organize, sign, fill forms, compress, password, make searchable, page numbers |
 | Files | Convert documents, float, shelf, AirDrop, move, copy, rename, zip, info, uninstall an app, open in Terminal |
-| Starter | Clipboard history, screenshot, Focus, Keep Awake, Dark Mode, Mission Control, Lock, Mute, emoji, colour picker, music, clean the keyboard, organize a folder, find leftovers |
+| Quick | Clipboard history, screenshot, Focus, Keep Awake, Dark Mode, Mission Control, Lock, Mute, emoji, colour picker, music, clean the keyboard, organize a folder, find leftovers |
 
 Originals are never overwritten. New files land next to the source, and deleting always means the Trash.
 
@@ -60,7 +60,7 @@ sudo pmset -a disablesleep 0
 sudo rm /etc/sudoers.d/navring-$(id -u)
 ```
 
-**Clipboard history** opens from the Starter ring or with ⌃⌘V, and works entirely from the keyboard. It is on by default and kept for 30 days in a folder only your account can read. It is not encrypted. It skips entries that password managers mark as private. Turn it off or exclude apps under Settings, Clipboard.
+**Clipboard history** opens from the Quick ring or with ⌃⌘V, and works entirely from the keyboard. It is on by default and kept for 30 days in a folder only your account can read. It is not encrypted. It skips entries that password managers mark as private. Turn it off or exclude apps under Settings, Clipboard.
 
 ## Good to know
 

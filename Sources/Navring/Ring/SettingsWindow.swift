@@ -160,7 +160,7 @@ struct GeneralSettingsView: View {
 
             Section("Opening a ring") {
                 shortcutRow("Drag ring", .drag, "Hold while dragging a file.")
-                shortcutRow("Starter ring", .starter, "Hold with nothing dragged.")
+                shortcutRow("Quick ring", .starter, "Hold with nothing dragged, for tools that need no file.")
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text("Hold delay")
