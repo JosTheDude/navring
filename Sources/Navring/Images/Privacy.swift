@@ -246,18 +246,49 @@ enum RedactionEngine {
             case .solid:
                 replacement = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 1)).cropped(to: rect)
             case .pixelate:
-                let scale = max(12, min(96, min(rect.width, rect.height) / 3))
-                replacement = filtered(rect, in: output, filter: "CIPixellate", values: [
-                    kCIInputScaleKey: scale,
-                    kCIInputCenterKey: CIVector(cgPoint: CGPoint(x: rect.midX, y: rect.midY)),
-                ])
+                replacement = pixelated(rect, in: output, colorSpace: image.colorSpace)
             case .blur:
                 let radius = max(14, min(rect.width, rect.height) / 5)
                 replacement = filtered(rect, in: output, filter: "CIGaussianBlur", values: [kCIInputRadiusKey: radius])
             }
-            output = replacement.composited(over: output)
+            output = try replacing(output, with: replacement, in: rect, bounds: bounds)
         }
         return try ImageEngine.render(output, colorSpace: image.colorSpace)
+    }
+
+    /// A binary mask chooses the replacement instead of alpha-compositing it over the original.
+    private static func replacing(_ base: CIImage, with replacement: CIImage, in rect: CGRect, bounds: CGRect) throws -> CIImage {
+        guard let filter = CIFilter(name: "CIBlendWithMask") else { throw ToolError("The redaction could not be rendered.") }
+        let transparent = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0)).cropped(to: bounds)
+        let mask = CIImage(color: CIColor(red: 1, green: 1, blue: 1, alpha: 1)).cropped(to: rect)
+            .composited(over: transparent)
+        filter.setValue(replacement, forKey: kCIInputImageKey)
+        filter.setValue(base, forKey: kCIInputBackgroundImageKey)
+        filter.setValue(mask, forKey: kCIInputMaskImageKey)
+        guard let output = filter.outputImage else { throw ToolError("The redaction could not be rendered.") }
+        return output.cropped(to: bounds)
+    }
+
+    private static func pixelated(_ rect: CGRect, in image: CIImage, colorSpace: CGColorSpace?) -> CIImage {
+        let solid = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 1)).cropped(to: rect)
+        guard let source = try? ImageEngine.render(image.cropped(to: rect), colorSpace: colorSpace) else { return solid }
+        let block = max(12, min(96, min(rect.width, rect.height) / 3))
+        let smallWidth = max(1, Int(ceil(rect.width / block)))
+        let smallHeight = max(1, Int(ceil(rect.height / block)))
+        guard let smallContext = try? ImageEngine.bitmapContext(width: smallWidth, height: smallHeight, colorSpace: colorSpace),
+              let outputContext = try? ImageEngine.bitmapContext(width: Int(rect.width), height: Int(rect.height), colorSpace: colorSpace) else { return solid }
+        smallContext.interpolationQuality = .high
+        smallContext.draw(source, in: CGRect(x: 0, y: 0, width: smallWidth, height: smallHeight))
+        guard let small = smallContext.makeImage() else { return solid }
+        // CIPixellate copies sample pixels unchanged; resampling averages every block instead.
+        outputContext.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
+        outputContext.fill(CGRect(x: 0, y: 0, width: rect.width, height: rect.height))
+        outputContext.interpolationQuality = .none
+        outputContext.draw(small, in: CGRect(x: 0, y: 0, width: rect.width, height: rect.height))
+        guard let pixelated = outputContext.makeImage() else { return solid }
+        return CIImage(cgImage: pixelated)
+            .transformed(by: CGAffineTransform(translationX: rect.minX, y: rect.minY))
+            .cropped(to: rect)
     }
 
     private static func filtered(_ rect: CGRect, in image: CIImage, filter name: String, values: [String: Any]) -> CIImage {
@@ -268,7 +299,8 @@ enum RedactionEngine {
         guard let filter = CIFilter(name: name) else { return solid }
         filter.setValue(input, forKey: kCIInputImageKey)
         for (key, value) in values { filter.setValue(value, forKey: key) }
-        return filter.outputImage?.cropped(to: rect) ?? solid
+        guard let output = filter.outputImage?.cropped(to: rect) else { return solid }
+        return output.composited(over: solid)
     }
 
     static func encodeStripped(_ image: CGImage, format: ImageFormat, quality: Double = 0.9) throws -> Data {

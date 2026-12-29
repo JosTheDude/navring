@@ -59,7 +59,9 @@ struct CompressResult: Sendable {
 /// encoding then decides whether metadata is appropriate for the tool.
 enum ImageEngine {
     static func load(_ url: URL, maxPixelSize: Int? = nil) throws -> CGImage {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
+        // Read into memory first. ImageIO decodes late, and from a URL it would then read whatever the file has become,
+        // so a picture that was checked on screen could be saved with other content.
+        guard let data = try? Data(contentsOf: url), let source = CGImageSourceCreateWithData(data as CFData, nil) else {
             throw ToolError("This image could not be opened.")
         }
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any]
@@ -132,27 +134,27 @@ enum ImageEngine {
 
     static func resizedExact(_ image: CGImage, width: Int, height: Int, mode: ResizeMode) throws -> CGImage {
         guard width > 0, height > 0 else { throw ToolError("Width and height must be positive.") }
-        let source = CGSize(width: image.width, height: image.height)
-        let target = CGSize(width: width, height: height)
+        let target = CGRect(x: 0, y: 0, width: width, height: height)
+        let context = try bitmapContext(width: width, height: height, colorSpace: image.colorSpace)
+        let scale: CGFloat
+        switch mode {
+        case .fit: scale = min(target.width / CGFloat(image.width), target.height / CGFloat(image.height))
+        case .fill: scale = max(target.width / CGFloat(image.width), target.height / CGFloat(image.height))
+        case .stretch: scale = 1
+        }
+        let drawn: CGRect
         if mode == .stretch {
-            let scale = CGAffineTransform(scaleX: target.width / source.width, y: target.height / source.height)
-            return try render(CIImage(cgImage: image).transformed(by: scale), colorSpace: image.colorSpace)
+            drawn = target
+        } else {
+            let size = CGSize(width: CGFloat(image.width) * scale, height: CGFloat(image.height) * scale)
+            drawn = CGRect(x: target.midX - size.width / 2, y: target.midY - size.height / 2, width: size.width, height: size.height)
         }
-        let ratio = mode == .fit
-            ? min(target.width / source.width, target.height / source.height)
-            : max(target.width / source.width, target.height / source.height)
-        let scaledSize = CGSize(width: source.width * ratio, height: source.height * ratio)
-        let scaled = CIImage(cgImage: image).transformed(by: CGAffineTransform(scaleX: ratio, y: ratio))
-        if mode == .fit {
-            let canvas = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0)).cropped(to: CGRect(origin: .zero, size: target))
-            let translated = scaled.transformed(by: CGAffineTransform(translationX: (target.width - scaledSize.width) / 2,
-                                                                       y: (target.height - scaledSize.height) / 2))
-            return try render(translated.composited(over: canvas), colorSpace: image.colorSpace)
-        }
-        let origin = CGPoint(x: (scaledSize.width - target.width) / 2, y: (scaledSize.height - target.height) / 2)
-        let crop = CGRect(origin: origin, size: target).integral
-        let cropped = scaled.cropped(to: crop).transformed(by: CGAffineTransform(translationX: -crop.minX, y: -crop.minY))
-        return try render(cropped, colorSpace: image.colorSpace)
+        context.saveGState()
+        context.clip(to: target)
+        context.draw(image, in: drawn)
+        context.restoreGState()
+        guard let output = context.makeImage() else { throw ToolError("The image could not be resized.") }
+        return output
     }
 
     static func rotated(_ image: CGImage, quarterTurnsClockwise turns: Int) throws -> CGImage {
@@ -181,14 +183,18 @@ enum ImageEngine {
         return output
     }
 
-    static func cropped(_ image: CGImage, normalizedTopLeftRect rect: CGRect) throws -> CGImage {
+    static func cropped(_ image: CGImage, normalizedTopLeftRect rect: CGRect, aspectRatio: CGFloat? = nil) throws -> CGImage {
         let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
-        let pixel = CGRect(
-            x: rect.minX * bounds.width,
-            y: rect.minY * bounds.height,
-            width: rect.width * bounds.width,
-            height: rect.height * bounds.height
-        ).integral.intersection(bounds)
+        // Sizes are rounded on their own, so a square crop stays square
+        var size = CGSize(width: (rect.width * bounds.width).rounded(), height: (rect.height * bounds.height).rounded())
+        if let aspectRatio, aspectRatio > 0 {
+            // The rectangle was drawn on a smaller preview, whose own rounding shifts the shape a little
+            size.width = min(size.width, bounds.width, (bounds.height * aspectRatio).rounded(.down))
+            size.height = min(bounds.height, (size.width / aspectRatio).rounded())
+        }
+        let pixel = CGRect(origin: CGPoint(x: max(0, min((rect.minX * bounds.width).rounded(), bounds.width - size.width)),
+                                           y: max(0, min((rect.minY * bounds.height).rounded(), bounds.height - size.height))),
+                           size: size).intersection(bounds)
         guard pixel.width >= 1, pixel.height >= 1, let output = image.cropping(to: pixel) else {
             throw ToolError("Choose a larger area to crop.")
         }
@@ -273,17 +279,13 @@ enum ImageEngine {
     }
 
     static func convert(_ urls: [URL], to format: ImageFormat, progress: @escaping @Sendable (Double) -> Void) async throws -> JobResult {
-        var written: [URL] = []
-        for (index, url) in urls.enumerated() {
-            try Task.checkCancellation()
+        try await Jobs.batch(urls, progress: progress, message: { $0 == 1 ? "Image converted" : "\($0) images converted" }) { url, _ in
             let image = try load(url)
             let sourceMetadata = cleanedMetadata((try? metadata(from: url)) ?? [:], stripAll: false)
             let destination = Output.sibling(of: url, suffix: "converted", ext: format.ext)
             try await write(image, format: format, to: destination, metadata: sourceMetadata)
-            written.append(destination)
-            progress(Double(index + 1) / Double(urls.count))
+            return destination
         }
-        return JobResult(message: written.count == 1 ? "Image converted" : "\(written.count) images converted", urls: written)
     }
 
     static func compressedData(_ image: CGImage, quality: Double, maxPixelSize: Int?) throws -> Data {
@@ -327,11 +329,9 @@ enum ImageEngine {
 
     static func compressAndWrite(_ urls: [URL], quality: Double, maxPixelSize: Int?, targetBytes: Int?,
                                  progress: @escaping @Sendable (Double) -> Void) async throws -> JobResult {
-        var written: [URL] = []
         var totalBefore = 0
         var totalAfter = 0
-        for (index, url) in urls.enumerated() {
-            try Task.checkCancellation()
+        var result = try await Jobs.batch(urls, progress: progress, message: { $0 == 1 ? "Image compressed" : "\($0) images compressed" }) { url, _ in
             let image = try load(url)
             let data: Data
             if let targetBytes {
@@ -339,22 +339,20 @@ enum ImageEngine {
             } else {
                 data = try compressedData(image, quality: quality, maxPixelSize: maxPixelSize)
             }
-            totalBefore += ((try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize) ?? 0
-            totalAfter += data.count
             let destination = Output.sibling(of: url, suffix: "compressed", ext: ImageFormat.jpg.ext)
             try await Output.write(to: destination) { temp in try data.write(to: temp, options: .atomic) }
-            written.append(destination)
-            progress(Double(index + 1) / Double(urls.count))
+            totalBefore += ((try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize) ?? 0
+            totalAfter += data.count
+            return destination
         }
-        let detail = "\(ByteCountFormatter.string(fromByteCount: Int64(totalBefore), countStyle: .file)) → \(ByteCountFormatter.string(fromByteCount: Int64(totalAfter), countStyle: .file))"
-        return JobResult(message: written.count == 1 ? "Image compressed" : "\(written.count) images compressed", detail: detail, urls: written)
+        let sizes = "\(ByteCountFormatter.string(fromByteCount: Int64(totalBefore), countStyle: .file)) → \(ByteCountFormatter.string(fromByteCount: Int64(totalAfter), countStyle: .file))"
+        result.detail = [sizes, result.detail].compactMap { $0 }.joined(separator: " ")
+        return result
     }
 
     static func resizeAndWrite(_ urls: [URL], maxDimension: Int?, exact: CGSize? = nil, mode: ResizeMode = .fit,
                                suffix: String, progress: @escaping @Sendable (Double) -> Void) async throws -> JobResult {
-        var written: [URL] = []
-        for (index, url) in urls.enumerated() {
-            try Task.checkCancellation()
+        try await Jobs.batch(urls, progress: progress, message: { $0 == 1 ? "Image resized" : "\($0) images resized" }) { url, _ in
             var image = try load(url)
             if let exact { image = try resizedExact(image, width: Int(exact.width), height: Int(exact.height), mode: mode) }
             else if let maxDimension { image = try resized(image, maxDimension: maxDimension) }
@@ -362,43 +360,47 @@ enum ImageEngine {
             let format = imageFormat(forFileExtension: url.pathExtension)
             let destination = Output.sibling(of: url, suffix: suffix, ext: format.ext)
             try await write(image, format: format, to: destination, metadata: sourceMetadata)
-            written.append(destination)
-            progress(Double(index + 1) / Double(urls.count))
+            return destination
         }
-        return JobResult(message: written.count == 1 ? "Image resized" : "\(written.count) images resized", urls: written)
     }
 
-    static func writePDF(images: [CGImage], to destination: URL) async throws {
-        guard !images.isEmpty else { throw ToolError("Choose at least one image.") }
+    static func writePDF(urls: [URL], to destination: URL, progress: @escaping @Sendable (Double) -> Void) async throws {
+        guard let first = urls.first else { throw ToolError("Choose at least one image.") }
+        let firstSize: CGSize
+        if let measured = size(of: first) {
+            firstSize = measured
+        } else {
+            firstSize = try autoreleasepool { () throws -> CGSize in
+                let image = try load(first)
+                return CGSize(width: image.width, height: image.height)
+            }
+        }
         try await Output.write(to: destination) { temp in
-            let first = images[0]
-            var mediaBox = CGRect(x: 0, y: 0, width: first.width, height: first.height)
+            var mediaBox = CGRect(origin: .zero, size: firstSize)
             guard let context = CGContext(temp as CFURL, mediaBox: &mediaBox, nil) else {
                 throw ToolError("The PDF could not be created.")
             }
-            for image in images {
+            for (index, url) in urls.enumerated() {
                 try Task.checkCancellation()
-                let flattened = try flattenOnWhite(image)
-                var box = CGRect(x: 0, y: 0, width: flattened.width, height: flattened.height)
-                let boxData = withUnsafeBytes(of: &box) { Data($0) }
-                context.beginPDFPage([kCGPDFContextMediaBox as String: boxData] as CFDictionary)
-                context.draw(flattened, in: box)
-                context.endPDFPage()
+                try autoreleasepool {
+                    let image = try load(url)
+                    let flattened = try flattenOnWhite(image)
+                    var box = CGRect(x: 0, y: 0, width: flattened.width, height: flattened.height)
+                    let boxData = withUnsafeBytes(of: &box) { Data($0) }
+                    context.beginPDFPage([kCGPDFContextMediaBox as String: boxData] as CFDictionary)
+                    context.draw(flattened, in: box)
+                    context.endPDFPage()
+                }
+                progress(Double(index + 1) / Double(urls.count))
             }
             context.closePDF()
         }
     }
 
     static func convertToPDF(urls: [URL], progress: @escaping @Sendable (Double) -> Void) async throws -> JobResult {
-        var images: [CGImage] = []
-        for (index, url) in urls.enumerated() {
-            try Task.checkCancellation()
-            images.append(try load(url))
-            progress(Double(index + 1) / Double(urls.count + 1))
-        }
         guard let first = urls.first else { throw ToolError("Choose at least one image.") }
         let destination = Output.sibling(of: first, suffix: "images", ext: "pdf")
-        try await writePDF(images: images, to: destination)
+        try await writePDF(urls: urls, to: destination, progress: progress)
         progress(1)
         return JobResult(message: "PDF saved", urls: [destination])
     }
@@ -449,11 +451,11 @@ enum ImageEngine {
         return output
     }
 
-    static func collage(_ images: [CGImage], layout: CollageLayout, spacing: Int, backgroundHex: String = "#FFFFFF") throws -> CGImage {
-        guard !images.isEmpty else { throw ToolError("Choose at least one image.") }
+    /// 400 MB as a bitmap. A row of hundreds of pictures would otherwise ask for more memory than the Mac has.
+    static let collagePixelLimit = 100_000_000
+
+    static func collageMetrics(count: Int, layout: CollageLayout, spacing: Int, maxPixels: Int, cell: Int = 1000) -> (columns: Int, rows: Int, width: Int, height: Int, cell: Int, gap: Int) {
         let gap = max(0, spacing)
-        let count = images.count
-        let cell = 1000
         let columns: Int
         let rows: Int
         switch layout {
@@ -466,38 +468,87 @@ enum ImageEngine {
         }
         let width = columns * cell + max(0, columns - 1) * gap
         let height = rows * cell + max(0, rows - 1) * gap
-        let context = try bitmapContext(width: width, height: height, colorSpace: images[0].colorSpace)
+        let pixels = Double(width) * Double(height)
+        if pixels > Double(maxPixels), cell > 1 {
+            let scale = (Double(maxPixels) / pixels).squareRoot()
+            return collageMetrics(count: count, layout: layout, spacing: Int(Double(gap) * scale), maxPixels: .max, cell: max(1, Int(Double(cell) * scale)))
+        }
+        return (columns, rows, width, height, cell, gap)
+    }
+
+    private static func collageRect(index: Int, count: Int, layout: CollageLayout, metrics: (columns: Int, rows: Int, width: Int, height: Int, cell: Int, gap: Int)) -> CGRect {
+        if layout == .mosaic, count > 1 {
+            if index == 0 { return CGRect(x: 0, y: 0, width: metrics.cell, height: metrics.height) }
+            let row = index - 1
+            let y = metrics.height - (row + 1) * metrics.cell - row * metrics.gap
+            return CGRect(x: metrics.cell + metrics.gap, y: y, width: metrics.cell, height: metrics.cell)
+        }
+        let column = index % metrics.columns
+        let row = index / metrics.columns
+        let x = column * (metrics.cell + metrics.gap)
+        let y = metrics.height - (row + 1) * metrics.cell - row * metrics.gap
+        return CGRect(x: x, y: y, width: metrics.cell, height: metrics.cell)
+    }
+
+    private static func drawAspectFill(_ image: CGImage, in rect: CGRect, context: CGContext) {
+        let scale = max(rect.width / CGFloat(image.width), rect.height / CGFloat(image.height))
+        let size = CGSize(width: CGFloat(image.width) * scale, height: CGFloat(image.height) * scale)
+        let draw = CGRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2, width: size.width, height: size.height)
+        context.saveGState()
+        context.clip(to: rect)
+        context.draw(image, in: draw)
+        context.restoreGState()
+    }
+
+    private static func collageContext(width: Int, height: Int, colorSpace: CGColorSpace?, backgroundHex: String) throws -> CGContext {
+        let context = try bitmapContext(width: width, height: height, colorSpace: colorSpace)
         var digits = backgroundHex.hasPrefix("#") ? String(backgroundHex.dropFirst()) : backgroundHex
         if digits.count != 6 { digits = "FFFFFF" }
         let n = UInt32(digits, radix: 16) ?? 0xFFFFFF
         context.setFillColor(CGColor(srgbRed: CGFloat(n >> 16 & 255) / 255, green: CGFloat(n >> 8 & 255) / 255, blue: CGFloat(n & 255) / 255, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        return context
+    }
 
-        func drawAspectFill(_ image: CGImage, in rect: CGRect) {
-            let scale = max(rect.width / CGFloat(image.width), rect.height / CGFloat(image.height))
-            let size = CGSize(width: CGFloat(image.width) * scale, height: CGFloat(image.height) * scale)
-            let draw = CGRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2, width: size.width, height: size.height)
-            context.saveGState()
-            context.clip(to: rect)
-            context.draw(image, in: draw)
-            context.restoreGState()
+    private static func collageThumbnailLimit(for url: URL, in rect: CGRect) -> Int {
+        guard let source = size(of: url), source.width > 0, source.height > 0 else {
+            return max(1, Int(ceil(max(rect.width, rect.height))))
         }
+        let scale = max(rect.width / source.width, rect.height / source.height)
+        return max(1, Int(ceil(max(source.width, source.height) * scale)))
+    }
 
-        if layout == .mosaic, count > 1 {
-            drawAspectFill(images[0], in: CGRect(x: 0, y: 0, width: CGFloat(cell), height: CGFloat(height)))
-            for index in 1..<count {
-                let row = index - 1
-                let y = CGFloat(height - (row + 1) * cell - row * gap)
-                drawAspectFill(images[index], in: CGRect(x: CGFloat(cell + gap), y: y, width: CGFloat(cell), height: CGFloat(cell)))
+    static func collage(urls: [URL], layout: CollageLayout, spacing: Int, backgroundHex: String = "#FFFFFF", maxPixels: Int = collagePixelLimit) throws -> CGImage {
+        guard !urls.isEmpty else { throw ToolError("Choose at least one image.") }
+        let metrics = collageMetrics(count: urls.count, layout: layout, spacing: spacing, maxPixels: maxPixels)
+        var context: CGContext?
+        for (index, url) in urls.enumerated() {
+            try Task.checkCancellation()
+            try autoreleasepool {
+                let rect = collageRect(index: index, count: urls.count, layout: layout, metrics: metrics)
+                let image = try load(url, maxPixelSize: collageThumbnailLimit(for: url, in: rect))
+                let target: CGContext
+                if let existing = context {
+                    target = existing
+                } else {
+                    let made = try collageContext(width: metrics.width, height: metrics.height, colorSpace: image.colorSpace, backgroundHex: backgroundHex)
+                    context = made
+                    target = made
+                }
+                drawAspectFill(image, in: rect, context: target)
             }
-        } else {
-            for (index, image) in images.enumerated() {
-                let column = index % columns
-                let row = index / columns
-                let x = CGFloat(column * (cell + gap))
-                let y = CGFloat(height - (row + 1) * cell - row * gap)
-                drawAspectFill(image, in: CGRect(x: x, y: y, width: CGFloat(cell), height: CGFloat(cell)))
-            }
+        }
+        guard let output = context?.makeImage() else { throw ToolError("The collage could not be rendered.") }
+        return output
+    }
+
+    static func collage(_ images: [CGImage], layout: CollageLayout, spacing: Int, backgroundHex: String = "#FFFFFF", maxPixels: Int = collagePixelLimit) throws -> CGImage {
+        guard !images.isEmpty else { throw ToolError("Choose at least one image.") }
+        let metrics = collageMetrics(count: images.count, layout: layout, spacing: spacing, maxPixels: maxPixels)
+        let context = try collageContext(width: metrics.width, height: metrics.height, colorSpace: images[0].colorSpace, backgroundHex: backgroundHex)
+        for (index, image) in images.enumerated() {
+            try Task.checkCancellation()
+            drawAspectFill(image, in: collageRect(index: index, count: images.count, layout: layout, metrics: metrics), context: context)
         }
         guard let output = context.makeImage() else { throw ToolError("The collage could not be rendered.") }
         return output

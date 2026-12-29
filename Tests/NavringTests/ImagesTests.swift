@@ -61,6 +61,19 @@ import UniformTypeIdentifiers
             return try #require(context.makeImage())
         }
 
+        static func transparentStrokes(width: Int = 120, height: Int = 120) throws -> CGImage {
+            let context = try context(width: width, height: height)
+            context.clear(CGRect(x: 0, y: 0, width: width, height: height))
+            context.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+            for x in [35, 40, 55, 79, 84] {
+                context.fill(CGRect(x: x, y: 0, width: 1, height: height))
+            }
+            for y in [35, 40, 55, 79, 84] {
+                context.fill(CGRect(x: 0, y: y, width: width, height: 1))
+            }
+            return try #require(context.makeImage())
+        }
+
         static func text(_ text: String, width: Int = 1000, height: Int = 360) throws -> CGImage {
             let image = NSImage(size: NSSize(width: width, height: height))
             image.lockFocus()
@@ -462,5 +475,215 @@ import UniformTypeIdentifiers
             #expect(email.rect.width > 0.01)
             #expect(email.rect.height > 0.01)
         }
+    }
+
+    @Test func redactionStylesReplaceTransparentStrokePatternAfterPNGRoundTrip() throws {
+        let folder = try Fixture.folder()
+        defer { Fixture.cleanup(folder) }
+        let source = folder.appendingPathComponent("strokes.png")
+        try Fixture.write(try Fixture.transparentStrokes(), to: source, format: .png)
+        let loaded = try ImageEngine.load(source)
+        let region = RedactionRegion(rect: CGRect(x: 40.0 / 120.0, y: 40.0 / 120.0, width: 40.0 / 120.0, height: 40.0 / 120.0),
+                                     kind: .manual, text: "Manual")
+        for style in RedactionStyle.allCases {
+            var styled = region
+            styled.style = style
+            let redacted = try RedactionEngine.apply(loaded, regions: [styled])
+            let decoded = try ImageEngine.decode(try RedactionEngine.encodeStripped(redacted, format: .png))
+            let outside = try Fixture.pixel(decoded, x: 35, y: 60)
+            var transparentInside = 0
+            var exactStrokes = 0
+            for y in 40..<80 {
+                for x in 40..<80 {
+                    let pixel = try Fixture.pixel(decoded, x: x, y: y)
+                    if pixel.alpha < 250 { transparentInside += 1 }
+                    let wasStroke = [40, 55, 79].contains(x) || [40, 55, 79].contains(y)
+                    if wasStroke, abs(pixel.red - outside.red) < 6, abs(pixel.green - outside.green) < 6,
+                       abs(pixel.blue - outside.blue) < 6, pixel.alpha > 240 { exactStrokes += 1 }
+                }
+            }
+            #expect(transparentInside == 0, "\(style.rawValue) left transparency inside the covered area")
+            #expect(exactStrokes < 30, "\(style.rawValue) left the one-pixel stroke pattern readable")
+            #expect(outside.red > 240 && outside.alpha > 240)
+            let outsideTransparency = try Fixture.pixel(decoded, x: 10, y: 10)
+            #expect(outsideTransparency.alpha < 10)
+        }
+    }
+
+    @Test func targetMegabytesMustBeFinitePositiveAndRepresentable() {
+        #expect(validTargetBytes(megabytes: "1") == 1024 * 1024)
+        #expect(validTargetBytes(megabytes: "0.5") == 512 * 1024)
+        #expect(validTargetBytes(megabytes: "inf") == nil)
+        #expect(validTargetBytes(megabytes: "nan") == nil)
+        #expect(validTargetBytes(megabytes: "1e20") == nil)
+        #expect(validTargetBytes(megabytes: "0") == nil)
+        #expect(validTargetBytes(megabytes: "-2") == nil)
+    }
+
+    @Test func exactFillAlwaysProducesRequestedOddAndEvenSizes() throws {
+        for sourceSize in [(201, 200), (200, 201)] {
+            let image = try Fixture.quadrants(width: sourceSize.0, height: sourceSize.1)
+            for targetSize in [(200, 200), (201, 199)] {
+                for mode in [ResizeMode.fit, .fill, .stretch] {
+                    let output = try ImageEngine.resizedExact(image, width: targetSize.0, height: targetSize.1, mode: mode)
+                    #expect(output.width == targetSize.0)
+                    #expect(output.height == targetSize.1)
+                }
+            }
+        }
+    }
+
+    @Test func conversionBatchKeepsSuccessesAndNamesFailures() async throws {
+        let folder = try Fixture.folder()
+        defer { Fixture.cleanup(folder) }
+        let valid = folder.appendingPathComponent("valid.png")
+        try Fixture.write(try Fixture.quadrants(width: 40, height: 30), to: valid)
+        let missing = folder.appendingPathComponent("missing.png")
+        let result = try await ImageEngine.convert([valid, missing], to: .png) { _ in }
+        #expect(result.urls.count == 1)
+        #expect(result.message == "Image converted")
+        #expect(result.detail?.contains("missing.png") == true)
+        do {
+            _ = try await ImageEngine.convert([missing], to: .png) { _ in }
+            Issue.record("A batch with no successes should throw")
+        } catch {
+            #expect(error.localizedDescription.contains("could not be opened"))
+        }
+    }
+
+    @Test func streamingCollageFromURLsProducesExpectedCanvas() throws {
+        let folder = try Fixture.folder()
+        defer { Fixture.cleanup(folder) }
+        let first = folder.appendingPathComponent("first.png")
+        let second = folder.appendingPathComponent("second.png")
+        try Fixture.write(try Fixture.quadrants(width: 300, height: 200), to: first)
+        try Fixture.write(try Fixture.quadrants(width: 200, height: 300), to: second)
+        let collage = try ImageEngine.collage(urls: [first, second], layout: .grid, spacing: 24)
+        #expect(collage.width == 2024)
+        #expect(collage.height == 1000)
+    }
+
+    @Test func streamingCollageKeepsTheFirstImageColourSpace() throws {
+        let p3 = try #require(CGColorSpace(name: CGColorSpace.displayP3))
+        let folder = try Fixture.folder()
+        defer { Fixture.cleanup(folder) }
+        let context = try Fixture.context(width: 30, height: 30, colorSpace: p3)
+        context.setFillColor(try #require(CGColor(colorSpace: p3, components: [1, 0, 0, 1])))
+        context.fill(CGRect(x: 0, y: 0, width: 30, height: 30))
+        let first = folder.appendingPathComponent("wide.png")
+        let second = folder.appendingPathComponent("plain.png")
+        try Fixture.write(try #require(context.makeImage()), to: first)
+        try Fixture.write(try Fixture.quadrants(width: 30, height: 30), to: second)
+        let collage = try ImageEngine.collage(urls: [first, second], layout: .row, spacing: 0)
+        #expect(collage.colorSpace?.name == p3.name)
+    }
+
+    @Test func cropRatioGeometryIsCentredAnchoredAndClamped() {
+        let imageAspect = CGFloat(3.0 / 2.0)
+        let initial = CGRect(x: 0.1, y: 0.1, width: 0.8, height: 0.8)
+        let ratio = CGFloat(16.0 / 9.0)
+        let applied = CropGeometry.applyingAspect(ratio, centeredOn: initial, imageAspect: imageAspect)
+        #expect(abs(applied.midX - initial.midX) < 0.000001)
+        #expect(abs(applied.midY - initial.midY) < 0.000001)
+        #expect(abs((CropGeometry.aspectRatio(of: applied, imageAspect: imageAspect) ?? 0) - ratio) < 0.000001)
+        #expect(applied.minX >= 0 && applied.minY >= 0 && applied.maxX <= 1 && applied.maxY <= 1)
+
+        let start = CGRect(x: 0.2, y: 0.2, width: 0.4, height: 0.4)
+        let resized = CropGeometry.resized(startRect: start, corner: .topLeft, to: CGPoint(x: 0.1, y: 0.1),
+                                           aspectRatio: 1, imageAspect: imageAspect)
+        #expect(abs(resized.maxX - start.maxX) < 0.000001)
+        #expect(abs(resized.maxY - start.maxY) < 0.000001)
+        #expect(abs((CropGeometry.aspectRatio(of: resized, imageAspect: imageAspect) ?? 0) - 1) < 0.000001)
+        #expect(resized.minX >= 0 && resized.minY >= 0 && resized.maxX <= 1 && resized.maxY <= 1)
+
+        let moved = CropGeometry.moved(CGRect(x: 0.8, y: 0.8, width: 0.15, height: 0.15), by: CGPoint(x: 0.1, y: 0.1))
+        #expect(abs(moved.width - 0.15) < 0.000001)
+        #expect(abs(moved.height - 0.15) < 0.000001)
+        #expect(abs(moved.maxX - 1) < 0.000001)
+        #expect(abs(moved.maxY - 1) < 0.000001)
+    }
+
+    @Test func keyboardResizeKeepsTheCropRatioAtTheEdges() {
+        var crop = CGRect(x: 0.2, y: 0.2, width: 0.5, height: 0.75)
+        for _ in 0..<30 { crop = CropGeometry.keyboardResized(crop, horizontalDelta: 0, verticalDelta: 0.05, aspectRatio: 1, imageAspect: 1.5) }
+        #expect(abs((CropGeometry.aspectRatio(of: crop, imageAspect: 1.5) ?? 0) - 1) < 0.000001)
+        #expect(crop.minX >= 0 && crop.maxX <= 1 && crop.minY >= 0 && crop.maxY <= 1.000001)
+    }
+
+    @MainActor @Test func redactionAreasWorkFromTheKeyboard() throws {
+        let regions = [0.1, 0.5].map { RedactionRegion(rect: CGRect(x: $0, y: 0.4, width: 0.2, height: 0.2), kind: .manual, text: "Manual") }
+        let canvas = RedactionCanvas(image: try Fixture.quadrants(width: 80, height: 60), regions: regions, selectedID: nil,
+                                     onChange: { _ in }, onSelectionChange: { _ in })
+        func press(_ characters: String, code: UInt16, _ modifiers: NSEvent.ModifierFlags = []) throws {
+            canvas.keyDown(with: try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0,
+                                                               context: nil, characters: characters, charactersIgnoringModifiers: characters,
+                                                               isARepeat: false, keyCode: code)))
+        }
+        #expect(canvas.acceptsFirstResponder)
+        try press("]", code: 30)
+        #expect(canvas.selectedID == regions[0].id)
+        try press("[", code: 33)
+        #expect(canvas.selectedID == regions[1].id)
+        try press("", code: 124)
+        try press("", code: 124, .option)
+        #expect(abs(canvas.regions[1].rect.minX - 0.51) < 0.0001)
+        #expect(abs(canvas.regions[1].rect.width - 0.21) < 0.0001)
+        try press("", code: 51)
+        #expect(canvas.regions.map(\.id) == [regions[0].id])
+    }
+}
+
+extension ImagesTests {
+    @Test func aSquareCropStaysSquare() throws {
+        for (width, height) in [(201, 200), (201, 150), (1201, 1200), (320, 240)] {
+            let image = try Fixture.quadrants(width: width, height: height)
+            let rect = CropGeometry.applyingAspect(1, centeredOn: CGRect(x: 0.1, y: 0.1, width: 0.8, height: 0.8), imageAspect: CGFloat(width) / CGFloat(height))
+            let output = try ImageEngine.cropped(image, normalizedTopLeftRect: rect)
+            #expect(output.width == output.height)
+        }
+    }
+}
+
+extension ImagesTests {
+    @Test func aLoadedPictureDoesNotFollowItsFile() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("navring-load-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("a.png")
+        func solid(_ value: CGFloat) throws -> Data {
+            let context = try ImageEngine.bitmapContext(width: 64, height: 64)
+            context.setFillColor(CGColor(srgbRed: value, green: value, blue: value, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+            return try ImageEngine.encode(#require(context.makeImage()), format: .png)
+        }
+        try solid(1).write(to: url)
+        let shown = try ImageEngine.load(url)
+        // Written into the same file, not swapped for another one
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.truncate(atOffset: 0)
+        try handle.write(contentsOf: solid(0))
+        try handle.close()
+        let context = try ImageEngine.bitmapContext(width: 1, height: 1)
+        context.draw(shown, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        #expect(try #require(context.data).load(as: UInt8.self) == 255)
+    }
+
+    @Test func aSquareDrawnOnThePreviewIsSquareInFull() throws {
+        let image = try Fixture.quadrants(width: 4000, height: 1001)
+        // The preview is 1600 by 400
+        let rect = CropGeometry.applyingAspect(1, centeredOn: CGRect(x: 0.3, y: 0, width: 0.4, height: 1), imageAspect: 4)
+        let output = try ImageEngine.cropped(image, normalizedTopLeftRect: rect, aspectRatio: 1)
+        #expect(output.width == output.height)
+        #expect(throws: ToolError.self) { _ = try ImageEngine.cropped(image, normalizedTopLeftRect: CGRect(x: 0.5, y: 0.5, width: 0, height: 0)) }
+    }
+
+    @Test func collagesStayWithinTheirMemoryLimit() {
+        for layout in CollageLayout.allCases {
+            for count in [2, 7, 400] {
+                let size = ImageEngine.collageMetrics(count: count, layout: layout, spacing: 120, maxPixels: 3_000_000)
+                #expect(size.width * size.height <= 3_000_000 && size.cell > 0)
+            }
+        }
+        #expect(ImageEngine.collageMetrics(count: 4, layout: .grid, spacing: 24, maxPixels: ImageEngine.collagePixelLimit).cell == 1000)
     }
 }

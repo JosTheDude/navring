@@ -19,6 +19,114 @@ private func normalizedPoint(_ point: CGPoint, in rect: CGRect) -> CGPoint? {
                    y: min(max((point.y - rect.minY) / rect.height, 0), 1))
 }
 
+enum CropCorner: Sendable {
+    case topLeft, topRight, bottomLeft, bottomRight
+}
+
+enum CropGeometry {
+    static func clampedInside(_ rect: CGRect) -> CGRect {
+        let width = min(max(rect.width, 0), 1)
+        let height = min(max(rect.height, 0), 1)
+        guard width > 0, height > 0 else { return CGRect(x: 0, y: 0, width: width, height: height) }
+        return CGRect(x: min(max(rect.minX, 0), 1 - width),
+                      y: min(max(rect.minY, 0), 1 - height),
+                      width: width, height: height)
+    }
+
+    static func applyingAspect(_ ratio: CGFloat?, centeredOn rect: CGRect, imageAspect: CGFloat) -> CGRect {
+        guard let ratio, ratio.isFinite, ratio > 0, imageAspect.isFinite, imageAspect > 0 else { return clampedInside(rect) }
+        var width = min(max(rect.width, 0.005), 1)
+        var height = width * imageAspect / ratio
+        if height > 1 {
+            height = 1
+            width = height * ratio / imageAspect
+        }
+        if width > 1 {
+            width = 1
+            height = width * imageAspect / ratio
+        }
+        return clampedInside(CGRect(x: rect.midX - width / 2, y: rect.midY - height / 2, width: width, height: height))
+    }
+
+    static func resized(startRect: CGRect, corner: CropCorner, to point: CGPoint, aspectRatio: CGFloat?, imageAspect: CGFloat) -> CGRect {
+        let anchor: CGPoint
+        switch corner {
+        case .topLeft: anchor = CGPoint(x: startRect.maxX, y: startRect.maxY)
+        case .topRight: anchor = CGPoint(x: startRect.minX, y: startRect.maxY)
+        case .bottomLeft: anchor = CGPoint(x: startRect.maxX, y: startRect.minY)
+        case .bottomRight: anchor = startRect.origin
+        }
+        let signX: CGFloat = point.x >= anchor.x ? 1 : -1
+        let signY: CGFloat = point.y >= anchor.y ? 1 : -1
+        var width = abs(point.x - anchor.x)
+        var height = abs(point.y - anchor.y)
+        if let aspectRatio, aspectRatio.isFinite, aspectRatio > 0, imageAspect.isFinite, imageAspect > 0 {
+            let horizontalNeed = width * imageAspect / aspectRatio
+            var wantedHeight = max(height, horizontalNeed)
+            let availableWidth = signX > 0 ? 1 - anchor.x : anchor.x
+            let availableHeight = signY > 0 ? 1 - anchor.y : anchor.y
+            let heightAllowedByWidth = availableWidth * imageAspect / aspectRatio
+            wantedHeight = min(wantedHeight, availableHeight, heightAllowedByWidth)
+            height = wantedHeight
+            width = height * aspectRatio / imageAspect
+        }
+        let x = signX > 0 ? anchor.x : anchor.x - width
+        let y = signY > 0 ? anchor.y : anchor.y - height
+        return clampedInside(CGRect(x: x, y: y, width: width, height: height))
+    }
+
+    static func moved(_ rect: CGRect, by delta: CGPoint) -> CGRect {
+        clampedInside(rect.offsetBy(dx: delta.x, dy: delta.y))
+    }
+
+    static func keyboardResized(_ rect: CGRect, horizontalDelta: CGFloat, verticalDelta: CGFloat,
+                                aspectRatio: CGFloat?, imageAspect: CGFloat) -> CGRect {
+        var width = max(0.005, rect.width + horizontalDelta)
+        var height = max(0.005, rect.height + verticalDelta)
+        if let aspectRatio, aspectRatio.isFinite, aspectRatio > 0, imageAspect.isFinite, imageAspect > 0 {
+            if horizontalDelta != 0 {
+                height = width * imageAspect / aspectRatio
+            } else {
+                width = height * aspectRatio / imageAspect
+            }
+            // Keeps the ratio when the crop would outgrow the picture
+            return applyingAspect(aspectRatio, centeredOn: CGRect(x: rect.minX, y: rect.minY, width: width, height: height), imageAspect: imageAspect)
+        }
+        return clampedInside(CGRect(x: rect.minX, y: rect.minY, width: width, height: height))
+    }
+
+    static func aspectRatio(of rect: CGRect, imageAspect: CGFloat) -> CGFloat? {
+        guard rect.height > 0, imageAspect > 0 else { return nil }
+        return rect.width * imageAspect / rect.height
+    }
+}
+
+private func arrowDelta(for event: NSEvent) -> CGPoint? {
+    let amount: CGFloat = event.modifierFlags.contains(.shift) ? 0.05 : 0.01
+    switch event.keyCode {
+    case 123: return CGPoint(x: -amount, y: 0)
+    case 124: return CGPoint(x: amount, y: 0)
+    case 125: return CGPoint(x: 0, y: amount)
+    case 126: return CGPoint(x: 0, y: -amount)
+    default: return nil
+    }
+}
+
+private func drawFocusRingIfNeeded(_ view: NSView) {
+    guard (view.window?.firstResponder as? NSView) == view else { return }
+    NSColor.controlAccentColor.setStroke()
+    let path = NSBezierPath(roundedRect: view.bounds.insetBy(dx: 2, dy: 2), xRadius: 6, yRadius: 6)
+    path.lineWidth = 2
+    path.stroke()
+}
+
+private func configureCanvasAccessibility(_ view: NSView, label: String) {
+    view.setAccessibilityElement(true)
+    view.setAccessibilityRole(.group)
+    view.setAccessibilityLabel(label)
+    view.setAccessibilityHelp("Arrow keys move the selection. Option+arrow keys resize it. Shift makes bigger steps. The [ and ] keys change the selection. Delete removes it.")
+}
+
 final class AnnotationCanvas: NSView {
     var image: CGImage { didSet { needsDisplay = true } }
     var document: AnnotationDocument
@@ -35,6 +143,8 @@ final class AnnotationCanvas: NSView {
         self.document = document
         super.init(frame: .zero)
         wantsLayer = true
+        configureCanvasAccessibility(self, label: "Annotation editor")
+        updateAccessibilityValue()
     }
 
     required init?(coder: NSCoder) { nil }
@@ -42,7 +152,27 @@ final class AnnotationCanvas: NSView {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
 
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        needsDisplay = true
+        return accepted
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let accepted = super.resignFirstResponder()
+        needsDisplay = true
+        return accepted
+    }
+
     private var imageRect: CGRect { aspectFitRect(image: image, in: bounds) }
+
+    func updateAccessibilityValue() {
+        if let selected = document.annotations.first(where: { $0.id == document.selectedID }) {
+            setAccessibilityValue("\(document.annotations.count) annotations, \(selected.kind.title) selected")
+        } else {
+            setAccessibilityValue("\(document.annotations.count) annotations")
+        }
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
@@ -60,6 +190,7 @@ final class AnnotationCanvas: NSView {
             path.setLineDash([4, 3], count: 2, phase: 0)
             path.stroke()
         }
+        drawFocusRingIfNeeded(self)
     }
 
     private func viewRect(for normalized: CGRect, in rect: CGRect) -> CGRect {
@@ -186,13 +317,82 @@ final class AnnotationCanvas: NSView {
         needsDisplay = true
     }
 
+    private func clampedInside(_ annotation: Annotation) -> Annotation {
+        let bounds = annotation.bounds
+        var shift = CGPoint.zero
+        if bounds.minX < 0 { shift.x = -bounds.minX }
+        else if bounds.maxX > 1 { shift.x = 1 - bounds.maxX }
+        if bounds.minY < 0 { shift.y = -bounds.minY }
+        else if bounds.maxY > 1 { shift.y = 1 - bounds.maxY }
+        return shift == .zero ? annotation : annotation.moved(by: shift)
+    }
+
+    private func resized(_ annotation: Annotation, by delta: CGPoint) -> Annotation {
+        var copy = annotation
+        switch annotation.kind {
+        case .freehand:
+            let bounds = annotation.bounds
+            guard bounds.width > 0.0001, bounds.height > 0.0001 else { return annotation }
+            let scaleX = max(0.01, bounds.width + delta.x) / bounds.width
+            let scaleY = max(0.01, bounds.height + delta.y) / bounds.height
+            func scaled(_ point: CGPoint) -> CGPoint {
+                CGPoint(x: bounds.minX + (point.x - bounds.minX) * scaleX,
+                        y: bounds.minY + (point.y - bounds.minY) * scaleY)
+            }
+            copy.start = scaled(copy.start)
+            copy.end = scaled(copy.end)
+            copy.points = copy.points.map(scaled)
+        case .text, .step:
+            let direction = delta.x != 0 ? delta.x : delta.y
+            copy.width = max(2, copy.width + Double(direction) * 100)
+        default:
+            copy.end.x += delta.x
+            copy.end.y += delta.y
+        }
+        return clampedInside(copy)
+    }
+
+    private func cycleSelection(forward: Bool) {
+        guard !document.annotations.isEmpty else { return }
+        let annotations = document.annotations
+        let next: Int
+        if let selectedID = document.selectedID, let index = annotations.firstIndex(where: { $0.id == selectedID }) {
+            next = (index + (forward ? 1 : -1) + annotations.count) % annotations.count
+        } else {
+            next = forward ? 0 : annotations.count - 1
+        }
+        document.selectedID = annotations[next].id
+        updateAccessibilityValue()
+        needsDisplay = true
+    }
+
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 51 || event.keyCode == 117 {
             document.deleteSelected()
+            updateAccessibilityValue()
             needsDisplay = true
-        } else {
-            super.keyDown(with: event)
+            return
         }
+        if let bracket = event.charactersIgnoringModifiers, bracket == "[" || bracket == "]" {
+            guard !document.annotations.isEmpty else {
+                super.keyDown(with: event)
+                return
+            }
+            cycleSelection(forward: bracket == "]")
+            return
+        }
+        guard let delta = arrowDelta(for: event),
+              let selectedID = document.selectedID,
+              let annotation = document.annotations.first(where: { $0.id == selectedID }) else {
+            super.keyDown(with: event)
+            return
+        }
+        document.beginInteraction()
+        let updated = event.modifierFlags.contains(.option) ? resized(annotation, by: delta) : clampedInside(annotation.moved(by: delta))
+        document.update(updated)
+        document.endInteraction()
+        updateAccessibilityValue()
+        needsDisplay = true
     }
 }
 
@@ -216,6 +416,7 @@ struct AnnotationCanvasView: NSViewRepresentable {
         view.colorHex = colorHex
         view.lineWidth = lineWidth
         view.textToPlace = textToPlace
+        view.updateAccessibilityValue()
         view.needsDisplay = true
     }
 }
@@ -242,11 +443,33 @@ final class CropCanvas: NSView {
         self.image = image
         self.document = document
         super.init(frame: .zero)
+        configureCanvasAccessibility(self, label: "Crop editor")
+        updateAccessibilityValue()
     }
     required init?(coder: NSCoder) { nil }
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        needsDisplay = true
+        return accepted
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let accepted = super.resignFirstResponder()
+        needsDisplay = true
+        return accepted
+    }
+
     private var imageRect: CGRect { aspectFitRect(image: image, in: bounds) }
+
+    private var imageAspect: CGFloat { CGFloat(image.width) / CGFloat(max(1, image.height)) }
+
+    func updateAccessibilityValue() {
+        let crop = document.cropRect
+        setAccessibilityValue("Crop left \(Int((crop.minX * 100).rounded())) percent, top \(Int((crop.minY * 100).rounded())) percent, width \(Int((crop.width * 100).rounded())) percent, height \(Int((crop.height * 100).rounded())) percent")
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
@@ -266,6 +489,7 @@ final class CropCanvas: NSView {
         for point in [crop.origin, CGPoint(x: crop.maxX, y: crop.minY), CGPoint(x: crop.minX, y: crop.maxY), CGPoint(x: crop.maxX, y: crop.maxY)] {
             NSBezierPath(ovalIn: CGRect(x: point.x - 5, y: point.y - 5, width: 10, height: 10)).fill()
         }
+        drawFocusRingIfNeeded(self)
     }
 
     private func viewRect(_ normalized: CGRect, in rect: CGRect) -> CGRect {
@@ -278,16 +502,6 @@ final class CropCanvas: NSView {
     private func normalizedRect(_ view: CGRect, in rect: CGRect) -> CGRect {
         CGRect(x: (view.minX - rect.minX) / rect.width, y: (view.minY - rect.minY) / rect.height,
                width: view.width / rect.width, height: view.height / rect.height).integralClampedUnit
-    }
-
-    private func applyAspect(to rect: CGRect, anchoredAt anchor: CGPoint) -> CGRect {
-        guard let aspectRatio, aspectRatio > 0, image.height > 0 else { return rect }
-        var output = rect
-        let imageRatio = CGFloat(image.width) / CGFloat(image.height)
-        output.size.height = output.width * imageRatio / aspectRatio
-        if anchor.x < rect.minX { output.origin.x = anchor.x - output.width }
-        if anchor.y < rect.minY { output.origin.y = anchor.y - output.height }
-        return output
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -313,34 +527,53 @@ final class CropCanvas: NSView {
     override func mouseDragged(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         guard let normalized = normalizedPoint(point, in: imageRect) else { return }
-        var rect = startRect
+        let rect: CGRect
         switch mode {
         case .none: return
         case .create:
-            rect = CGRect(x: min(startPoint.x, normalized.x), y: min(startPoint.y, normalized.y),
-                          width: abs(normalized.x - startPoint.x), height: abs(normalized.y - startPoint.y))
-            rect = applyAspect(to: rect, anchoredAt: startPoint)
+            rect = CropGeometry.resized(startRect: CGRect(origin: startPoint, size: .zero), corner: .bottomRight,
+                                        to: normalized, aspectRatio: aspectRatio, imageAspect: imageAspect)
         case .move:
-            rect.origin.x += normalized.x - startPoint.x
-            rect.origin.y += normalized.y - startPoint.y
-        case .topLeft, .topRight, .bottomLeft, .bottomRight:
-            let anchor: CGPoint
-            switch mode {
-            case .topLeft: anchor = CGPoint(x: startRect.maxX, y: startRect.maxY)
-            case .topRight: anchor = CGPoint(x: startRect.minX, y: startRect.maxY)
-            case .bottomLeft: anchor = CGPoint(x: startRect.maxX, y: startRect.minY)
-            default: anchor = startRect.origin
-            }
-            rect = CGRect(x: min(anchor.x, normalized.x), y: min(anchor.y, normalized.y),
-                          width: abs(normalized.x - anchor.x), height: abs(normalized.y - anchor.y))
-            rect = applyAspect(to: rect, anchoredAt: anchor)
+            rect = CropGeometry.moved(startRect, by: CGPoint(x: normalized.x - startPoint.x, y: normalized.y - startPoint.y))
+        case .topLeft:
+            rect = CropGeometry.resized(startRect: startRect, corner: .topLeft, to: normalized,
+                                        aspectRatio: aspectRatio, imageAspect: imageAspect)
+        case .topRight:
+            rect = CropGeometry.resized(startRect: startRect, corner: .topRight, to: normalized,
+                                        aspectRatio: aspectRatio, imageAspect: imageAspect)
+        case .bottomLeft:
+            rect = CropGeometry.resized(startRect: startRect, corner: .bottomLeft, to: normalized,
+                                        aspectRatio: aspectRatio, imageAspect: imageAspect)
+        case .bottomRight:
+            rect = CropGeometry.resized(startRect: startRect, corner: .bottomRight, to: normalized,
+                                        aspectRatio: aspectRatio, imageAspect: imageAspect)
         }
-        let clamped = rect.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
-        if clamped.width > 0.005, clamped.height > 0.005 { document.cropRect = clamped }
+        if rect.width > 0.005, rect.height > 0.005 {
+            document.cropRect = rect
+            updateAccessibilityValue()
+        }
         needsDisplay = true
     }
 
-    override func mouseUp(with event: NSEvent) { mode = .none }
+    override func mouseUp(with event: NSEvent) {
+        mode = .none
+        updateAccessibilityValue()
+    }
+
+    override func keyDown(with event: NSEvent) {
+        guard let delta = arrowDelta(for: event) else {
+            super.keyDown(with: event)
+            return
+        }
+        if event.modifierFlags.contains(.option) {
+            document.cropRect = CropGeometry.keyboardResized(document.cropRect, horizontalDelta: delta.x, verticalDelta: delta.y,
+                                                             aspectRatio: aspectRatio, imageAspect: imageAspect)
+        } else {
+            document.cropRect = CropGeometry.moved(document.cropRect, by: delta)
+        }
+        updateAccessibilityValue()
+        needsDisplay = true
+    }
 }
 
 struct CropCanvasView: NSViewRepresentable {
@@ -357,6 +590,7 @@ struct CropCanvasView: NSViewRepresentable {
     func updateNSView(_ view: CropCanvas, context: Context) {
         view.image = image
         view.aspectRatio = aspectRatio
+        view.updateAccessibilityValue()
         view.needsDisplay = true
     }
 }
@@ -364,23 +598,58 @@ struct CropCanvasView: NSViewRepresentable {
 final class RedactionCanvas: NSView {
     var image: CGImage { didSet { needsDisplay = true } }
     var regions: [RedactionRegion]
+    var selectedID: UUID?
     var defaultStyle: RedactionStyle = .solid
     var onChange: ([RedactionRegion]) -> Void
+    var onSelectionChange: (UUID?) -> Void
     private var activeID: UUID?
     private var startPoint = CGPoint.zero
     private var startRect = CGRect.zero
     private var moving = false
 
-    init(image: CGImage, regions: [RedactionRegion], onChange: @escaping ([RedactionRegion]) -> Void) {
+    init(image: CGImage, regions: [RedactionRegion], selectedID: UUID?, onChange: @escaping ([RedactionRegion]) -> Void,
+         onSelectionChange: @escaping (UUID?) -> Void) {
         self.image = image
         self.regions = regions
+        self.selectedID = selectedID
         self.onChange = onChange
+        self.onSelectionChange = onSelectionChange
         super.init(frame: .zero)
+        configureCanvasAccessibility(self, label: "Redaction editor")
+        updateAccessibilityValue()
     }
     required init?(coder: NSCoder) { nil }
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        needsDisplay = true
+        return accepted
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let accepted = super.resignFirstResponder()
+        needsDisplay = true
+        return accepted
+    }
+
     private var imageRect: CGRect { aspectFitRect(image: image, in: bounds) }
+
+    func updateAccessibilityValue() {
+        if let selected = regions.first(where: { $0.id == selectedID }) {
+            setAccessibilityValue("\(regions.count) areas, \(selected.kind.title) selected")
+        } else {
+            setAccessibilityValue("\(regions.count) areas")
+        }
+    }
+
+    private func select(_ id: UUID?) {
+        selectedID = id
+        onSelectionChange(id)
+        updateAccessibilityValue()
+        needsDisplay = true
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
@@ -400,7 +669,14 @@ final class RedactionCanvas: NSView {
             box.fill()
             NSColor.white.setStroke()
             let path = NSBezierPath(rect: box); path.lineWidth = 1; path.stroke()
+            if region.id == selectedID {
+                NSColor.controlAccentColor.setStroke()
+                let selectedPath = NSBezierPath(rect: box.insetBy(dx: -2, dy: -2))
+                selectedPath.lineWidth = 2
+                selectedPath.stroke()
+            }
         }
+        drawFocusRingIfNeeded(self)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -412,12 +688,14 @@ final class RedactionCanvas: NSView {
             activeID = hit.id
             startRect = hit.rect
             moving = true
+            select(hit.id)
         } else {
             let region = RedactionRegion(rect: CGRect(origin: normalized, size: .zero), kind: .manual, text: "Manual", style: defaultStyle)
             regions.append(region)
             activeID = region.id
             startRect = region.rect
             moving = false
+            select(region.id)
             onChange(regions)
         }
     }
@@ -430,7 +708,7 @@ final class RedactionCanvas: NSView {
             var rect = startRect
             rect.origin.x += normalized.x - startPoint.x
             rect.origin.y += normalized.y - startPoint.y
-            regions[index].rect = rect.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+            regions[index].rect = CropGeometry.clampedInside(rect)
         } else {
             regions[index].rect = CGRect(x: min(startPoint.x, normalized.x), y: min(startPoint.y, normalized.y),
                                          width: abs(normalized.x - startPoint.x), height: abs(normalized.y - startPoint.y)).integralClampedUnit
@@ -442,28 +720,87 @@ final class RedactionCanvas: NSView {
     override func mouseUp(with event: NSEvent) {
         if let activeID, let index = regions.firstIndex(where: { $0.id == activeID }), regions[index].rect.width < 0.005 {
             regions.remove(at: index)
+            select(nil)
             onChange(regions)
         }
         activeID = nil
         moving = false
+    }
+
+    private func updateSelectedRect(_ update: (CGRect) -> CGRect) {
+        guard let selectedID, let index = regions.firstIndex(where: { $0.id == selectedID }) else { return }
+        regions[index].rect = update(regions[index].rect)
+        onChange(regions)
+        updateAccessibilityValue()
+        needsDisplay = true
+    }
+
+    private func cycleSelection(forward: Bool) {
+        guard !regions.isEmpty else { return }
+        let next: Int
+        if let selectedID, let index = regions.firstIndex(where: { $0.id == selectedID }) {
+            next = (index + (forward ? 1 : -1) + regions.count) % regions.count
+        } else {
+            next = forward ? 0 : regions.count - 1
+        }
+        select(regions[next].id)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 51 || event.keyCode == 117 {
+            guard let selectedID, let index = regions.firstIndex(where: { $0.id == selectedID }) else { return }
+            regions.remove(at: index)
+            select(nil)
+            onChange(regions)
+            return
+        }
+        if let bracket = event.charactersIgnoringModifiers, bracket == "[" || bracket == "]" {
+            guard !regions.isEmpty else {
+                super.keyDown(with: event)
+                return
+            }
+            cycleSelection(forward: bracket == "]")
+            return
+        }
+        guard let delta = arrowDelta(for: event), selectedID != nil else {
+            super.keyDown(with: event)
+            return
+        }
+        if event.modifierFlags.contains(.option) {
+            updateSelectedRect { rect in
+                var output = rect
+                output.size.width = max(0.005, rect.width + delta.x)
+                output.size.height = max(0.005, rect.height + delta.y)
+                output.size.width = min(output.width, max(0.005, 1 - output.minX))
+                output.size.height = min(output.height, max(0.005, 1 - output.minY))
+                return output
+            }
+        } else {
+            updateSelectedRect { rect in CropGeometry.clampedInside(rect.offsetBy(dx: delta.x, dy: delta.y)) }
+        }
     }
 }
 
 struct RedactionCanvasView: NSViewRepresentable {
     let image: CGImage
     @Binding var regions: [RedactionRegion]
+    @Binding var selectedID: UUID?
     var defaultStyle: RedactionStyle
 
     func makeNSView(context: Context) -> RedactionCanvas {
-        RedactionCanvas(image: image, regions: regions) { updated in
+        RedactionCanvas(image: image, regions: regions, selectedID: selectedID, onChange: { updated in
             DispatchQueue.main.async { self.regions = updated }
-        }
+        }, onSelectionChange: { selected in
+            DispatchQueue.main.async { self.selectedID = selected }
+        })
     }
 
     func updateNSView(_ view: RedactionCanvas, context: Context) {
         view.image = image
         view.regions = regions
+        view.selectedID = selectedID
         view.defaultStyle = defaultStyle
+        view.updateAccessibilityValue()
         view.needsDisplay = true
     }
 }

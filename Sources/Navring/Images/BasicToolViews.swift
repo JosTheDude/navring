@@ -5,6 +5,13 @@ private func fileSize(_ url: URL) -> Int {
     ((try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize) ?? 0
 }
 
+func validTargetBytes(megabytes text: String) -> Int? {
+    guard let value = Double(text), value.isFinite, value > 0 else { return nil }
+    let bytes = (value * 1024 * 1024).rounded(.down)
+    guard bytes.isFinite, bytes >= 1, let output = Int(exactly: bytes), output > 0 else { return nil }
+    return output
+}
+
 struct CompressToolView: View {
     @Environment(\.closeTool) private var closeTool
     let urls: [URL]
@@ -25,8 +32,7 @@ struct CompressToolView: View {
     }
 
     private var targetBytes: Int? {
-        guard let value = Double(targetMB), value > 0 else { return nil }
-        return Int(value * 1024 * 1024)
+        validTargetBytes(megabytes: targetMB)
     }
 
     private var maxPixelValue: Int? {
@@ -37,7 +43,7 @@ struct CompressToolView: View {
 
     private var settingsError: String? {
         if !maxPixels.isEmpty && maxPixelValue == nil { return "Largest side must be a positive whole number." }
-        if !targetMB.isEmpty && targetBytes == nil { return "Target must be a positive number of megabytes." }
+        if !targetMB.isEmpty && targetBytes == nil { return "Target must be a positive number of megabytes and not too large." }
         return nil
     }
 
@@ -472,7 +478,7 @@ struct CollageToolView: View {
                 .keyboardShortcut("s", modifiers: .command)
                 .disabled(urls.count < 2)
         }
-        .task { await load() }
+        .task { renderPreview() }
         .onChange(of: layout) { renderPreview() }
         .onChange(of: spacing) { renderPreview() }
         .onChange(of: background) { renderPreview() }
@@ -480,41 +486,42 @@ struct CollageToolView: View {
         .onExitCommand { closeTool() }
     }
 
-    private func load() async {
-        guard images.isEmpty else { renderPreview(); return }
-        var loaded: [CGImage] = []
-        for url in urls {
-            if let image = try? await loadImageAsync(url) { loaded.append(image) }
-        }
-        images = loaded
-        renderPreview()
-    }
-
     private func renderPreview() {
         task?.cancel()
-        guard !images.isEmpty else { return }
+        guard !urls.isEmpty else { return }
         let input = images
+        let sourceURLs = urls
         let chosenLayout = layout
         let gap = Int(spacing)
         let hex = hexString(for: background)
         task = Task {
             try? await Task.sleep(for: .milliseconds(100))
             guard !Task.isCancelled else { return }
-            output = try? await Task.detached(priority: .userInitiated) {
-                try ImageEngine.collage(input, layout: chosenLayout, spacing: gap, backgroundHex: hex)
-            }.value
+            let work = Task.detached(priority: .userInitiated) {
+                // About what the preview area can show. Saving makes the full size.
+                let previewPixels = 3_000_000
+                if input.isEmpty {
+                    return try ImageEngine.collage(urls: sourceURLs, layout: chosenLayout, spacing: gap, backgroundHex: hex, maxPixels: previewPixels)
+                }
+                return try ImageEngine.collage(input, layout: chosenLayout, spacing: gap, backgroundHex: hex, maxPixels: previewPixels)
+            }
+            // A detached task does not hear about the cancellation on its own
+            let made = try? await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+            if !Task.isCancelled { output = made }
         }
     }
 
     private func renderFull() async throws -> CGImage {
-        let input = try await Task.detached(priority: .userInitiated) {
-            try urls.map { try ImageEngine.load($0) }
-        }.value
+        let input = images
+        let sourceURLs = urls
         let chosenLayout = layout
         let gap = Int(spacing)
         let hex = hexString(for: background)
         return try await Task.detached(priority: .userInitiated) {
-            try ImageEngine.collage(input, layout: chosenLayout, spacing: gap, backgroundHex: hex)
+            if input.isEmpty {
+                return try ImageEngine.collage(urls: sourceURLs, layout: chosenLayout, spacing: gap, backgroundHex: hex)
+            }
+            return try ImageEngine.collage(input, layout: chosenLayout, spacing: gap, backgroundHex: hex)
         }.value
     }
 
@@ -531,8 +538,7 @@ struct CollageToolView: View {
         let hex = hexString(for: background)
         let chosenFormat = format
         Jobs.run("Make collage") { _ in
-            let input = try urls.map { try ImageEngine.load($0) }
-            let rendered = try ImageEngine.collage(input, layout: chosenLayout, spacing: gap, backgroundHex: hex)
+            let rendered = try ImageEngine.collage(urls: urls, layout: chosenLayout, spacing: gap, backgroundHex: hex)
             guard let first = urls.first else { throw ToolError("Choose at least two images.") }
             let destination = Output.sibling(of: first, suffix: "collage", ext: chosenFormat.ext)
             try await ImageEngine.write(rendered, format: chosenFormat, quality: 0.9, to: destination)

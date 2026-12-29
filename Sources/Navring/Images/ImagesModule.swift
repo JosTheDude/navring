@@ -112,18 +112,14 @@ enum ImagesModule: Module {
     }
 
     private static func resizeHalf(_ urls: [URL], progress: @escaping @Sendable (Double) -> Void) async throws -> JobResult {
-        var written: [URL] = []
-        for (index, url) in urls.enumerated() {
-            try Task.checkCancellation()
+        try await Jobs.batch(urls, progress: progress, message: { $0 == 1 ? "Image resized" : "\($0) images resized" }) { url, _ in
             var image = try ImageEngine.load(url)
             image = try ImageEngine.resized(image, maxDimension: max(1, max(image.width, image.height) / 2))
             let destination = Output.sibling(of: url, suffix: "half", ext: format(for: url).ext)
             let metadata = ImageEngine.cleanedMetadata((try? ImageEngine.metadata(from: url)) ?? [:], stripAll: false)
             try await ImageEngine.write(image, format: format(for: url), to: destination, metadata: metadata)
-            written.append(destination)
-            progress(Double(index + 1) / Double(urls.count))
+            return destination
         }
-        return JobResult(message: written.count == 1 ? "Image resized" : "\(written.count) images resized", urls: written)
     }
 
     @MainActor private static func snapshotDemoURL(_ image: CGImage?) -> URL {

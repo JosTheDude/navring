@@ -81,10 +81,10 @@ struct CropToolView: View {
                     Button("Rotate right") { rotate() }
                     Button("Flip horizontal") { flip(horizontal: true) }
                     Button("Flip vertical") { flip(horizontal: false) }
-                    Button("Reset crop") { document.resetCrop() }
+                    Button("Reset crop") { resetCrop() }
                 }
                 if let error { Text(error).foregroundStyle(.orange) }
-                Text("Drag inside the picture to move the crop, or drag a corner to resize it.")
+                Text("Drag to move or resize. Arrow keys move, Option+arrows resize, Shift makes bigger steps.")
                     .foregroundStyle(.secondary)
             }
         } actions: {
@@ -94,6 +94,7 @@ struct CropToolView: View {
                 .keyboardShortcut("s", modifiers: .command)
         }
         .task { await load() }
+        .onChange(of: aspect) { applyAspectRatio() }
         .onExitCommand { closeTool() }
     }
 
@@ -119,7 +120,19 @@ struct CropToolView: View {
         Task {
             displayImage = try? await transformed(baseImage)
             document.resetCrop()
+            applyAspectRatio()
         }
+    }
+
+    private func applyAspectRatio() {
+        guard let displayImage, displayImage.height > 0 else { return }
+        let imageAspect = CGFloat(displayImage.width) / CGFloat(displayImage.height)
+        document.cropRect = CropGeometry.applyingAspect(aspect.ratio, centeredOn: document.cropRect, imageAspect: imageAspect)
+    }
+
+    private func resetCrop() {
+        document.resetCrop()
+        applyAspectRatio()
     }
 
     private func rotate() {
@@ -133,11 +146,11 @@ struct CropToolView: View {
     }
 
     private func renderFull() async throws -> CGImage {
-        let rotation = document.rotation, horizontal = document.flipHorizontal, vertical = document.flipVertical, crop = document.cropRect
+        let rotation = document.rotation, horizontal = document.flipHorizontal, vertical = document.flipVertical, crop = document.cropRect, ratio = aspect.ratio
         return try await Task.detached(priority: .userInitiated) {
             var image = try ImageEngine.load(url)
             image = try cropTransformed(image, rotation: rotation, flipHorizontal: horizontal, flipVertical: vertical)
-            return try ImageEngine.cropped(image, normalizedTopLeftRect: crop)
+            return try ImageEngine.cropped(image, normalizedTopLeftRect: crop, aspectRatio: ratio)
         }.value
     }
 
@@ -149,11 +162,11 @@ struct CropToolView: View {
     }
 
     private func save() {
-        let rotation = document.rotation, horizontal = document.flipHorizontal, vertical = document.flipVertical, crop = document.cropRect
+        let rotation = document.rotation, horizontal = document.flipHorizontal, vertical = document.flipVertical, crop = document.cropRect, ratio = aspect.ratio
         Jobs.run("Crop image") { _ in
             var image = try ImageEngine.load(url)
             image = try cropTransformed(image, rotation: rotation, flipHorizontal: horizontal, flipVertical: vertical)
-            let cropped = try ImageEngine.cropped(image, normalizedTopLeftRect: crop)
+            let cropped = try ImageEngine.cropped(image, normalizedTopLeftRect: crop, aspectRatio: ratio)
             let destination = try await saveEdited(cropped, source: url, suffix: "cropped", stripMetadata: false)
             return JobResult(message: "Crop saved", urls: [destination])
         }
@@ -208,6 +221,7 @@ struct AnnotateToolView: View {
                     }
                 }
                 HStack {
+                    Button("Add in centre") { addCentreAnnotation() }
                     Button("Undo") { document.undo() }
                         .keyboardShortcut("z", modifiers: .command)
                         .disabled(!document.canUndo)
@@ -217,7 +231,7 @@ struct AnnotateToolView: View {
                     Button("Delete selected") { document.deleteSelected() }
                         .disabled(document.selectedID == nil)
                     Spacer()
-                    Text("Choose Select to move or delete annotations.")
+                    Text("Arrow keys move, Option+arrows resize, [ and ] select, Delete removes.")
                         .foregroundStyle(.secondary)
                 }
                 if let error { Text(error).foregroundStyle(.orange) }
@@ -232,17 +246,37 @@ struct AnnotateToolView: View {
         }
         .task {
             guard image == nil else { return }
-            do { image = try await loadImageAsync(url) }
+            do { image = try await loadImageAsync(url, fullSize: true) }
             catch { self.error = error.localizedDescription }
         }
         .onExitCommand { closeTool() }
     }
 
+    private func addCentreAnnotation() {
+        let kind = tool == .select ? .box : tool
+        let centre = CGPoint(x: 0.5, y: 0.5)
+        document.beginInteraction()
+        var annotation = document.make(kind, at: centre, colorHex: hexString(for: color), width: lineWidth, text: textToPlace)
+        switch kind {
+        case .freehand:
+            annotation.start = CGPoint(x: 0.45, y: 0.5)
+            annotation.end = CGPoint(x: 0.55, y: 0.5)
+            annotation.points = [annotation.start, CGPoint(x: 0.5, y: 0.45), annotation.end]
+        case .text, .step:
+            break
+        default:
+            annotation.start = CGPoint(x: 0.45, y: 0.45)
+            annotation.end = CGPoint(x: 0.55, y: 0.55)
+        }
+        document.insert(annotation)
+        document.endInteraction()
+    }
+
     private func renderFull() async throws -> CGImage {
+        guard let image else { throw ToolError("The image is still loading.") }
         let annotations = document.annotations
         return try await Task.detached(priority: .userInitiated) {
-            let source = try ImageEngine.load(url)
-            return try AnnotationRenderer.render(source, annotations: annotations)
+            try AnnotationRenderer.render(image, annotations: annotations)
         }.value
     }
 
@@ -254,10 +288,11 @@ struct AnnotateToolView: View {
     }
 
     private func save() {
+        // The picture on screen, not the file: it may have changed since, and a cover would then miss what it hides
+        guard let image else { return }
         let annotations = document.annotations
         Jobs.run("Save annotations") { _ in
-            let source = try ImageEngine.load(url)
-            let rendered = try AnnotationRenderer.render(source, annotations: annotations)
+            let rendered = try AnnotationRenderer.render(image, annotations: annotations)
             let strip = annotations.contains { $0.kind == .redact }
             let destination = try await saveEdited(rendered, source: url, suffix: "annotated", stripMetadata: strip)
             return JobResult(message: "Annotated image saved", urls: [destination])
@@ -271,6 +306,7 @@ struct RedactToolView: View {
     let url: URL
     @State private var image: CGImage?
     @State private var regions: [RedactionRegion]
+    @State private var selectedRedactionID: UUID?
     @State private var style = RedactionStyle.solid
     @State private var error: String?
 
@@ -286,7 +322,7 @@ struct RedactToolView: View {
         ToolLayout {
             HStack(spacing: 0) {
                 if let image {
-                    RedactionCanvasView(image: image, regions: $regions, defaultStyle: style)
+                    RedactionCanvasView(image: image, regions: $regions, selectedID: $selectedRedactionID, defaultStyle: style)
                         .accessibilityLabel("Redaction editor")
                 } else {
                     ImagePreview(image: nil, message: "Loading image…")
@@ -301,7 +337,8 @@ struct RedactToolView: View {
                     ForEach(RedactionStyle.allCases) { Text($0.title).tag($0) }
                 }
                 .frame(width: 210)
-                Text("Drag over anything that must not survive. Solid is safest.")
+                Button("Add area") { addCentreRegion() }
+                Text("Drag to cover details. Arrow keys move, Option+arrows resize, [ and ] select.")
                     .foregroundStyle(.secondary)
                 if let error { Text(error).foregroundStyle(.orange) }
             }
@@ -315,17 +352,24 @@ struct RedactToolView: View {
         }
         .task {
             guard image == nil else { return }
-            do { image = try await loadImageAsync(url) }
+            do { image = try await loadImageAsync(url, fullSize: true) }
             catch { self.error = error.localizedDescription }
         }
         .onExitCommand { closeTool() }
     }
 
+    private func addCentreRegion() {
+        let region = RedactionRegion(rect: CGRect(x: 0.35, y: 0.35, width: 0.3, height: 0.3),
+                                     kind: .manual, text: "Manual", style: style)
+        regions.append(region)
+        selectedRedactionID = region.id
+    }
+
     private func renderFull() async throws -> CGImage {
+        guard let image else { throw ToolError("The image is still loading.") }
         let active = activeRegions
         return try await Task.detached(priority: .userInitiated) {
-            let source = try ImageEngine.load(url)
-            return try RedactionEngine.apply(source, regions: active)
+            try RedactionEngine.apply(image, regions: active)
         }.value
     }
 
@@ -337,10 +381,10 @@ struct RedactToolView: View {
     }
 
     private func save() {
+        guard let image else { return }
         let active = activeRegions
         Jobs.run("Redact image") { _ in
-            let source = try ImageEngine.load(url)
-            let rendered = try RedactionEngine.apply(source, regions: active)
+            let rendered = try RedactionEngine.apply(image, regions: active)
             let destination = try await saveEdited(rendered, source: url, suffix: "redacted", stripMetadata: true)
             return JobResult(message: "Redacted image saved", urls: [destination])
         }
@@ -391,9 +435,11 @@ struct ShareSafelyToolView: View {
     let url: URL
     @State private var image: CGImage?
     @State private var regions: [RedactionRegion]
+    @State private var selectedRedactionID: UUID?
     @State private var style = RedactionStyle.solid
     @State private var analyzing = false
     @State private var didAnalyze = false
+    @State private var scanFailed = false
     @State private var error: String?
 
     init(url: URL, initialImage: CGImage? = nil, initialRegions: [RedactionRegion] = []) {
@@ -404,12 +450,13 @@ struct ShareSafelyToolView: View {
     }
 
     private var activeRegions: [RedactionRegion] { regions.filter(\.enabled) }
+    private var canExport: Bool { image != nil && !analyzing && (!scanFailed || !activeRegions.isEmpty) }
 
     var body: some View {
         ToolLayout {
             HStack(spacing: 0) {
                 if let image {
-                    RedactionCanvasView(image: image, regions: $regions, defaultStyle: style)
+                    RedactionCanvasView(image: image, regions: $regions, selectedID: $selectedRedactionID, defaultStyle: style)
                         .accessibilityLabel("Share Safely editor")
                 } else {
                     ImagePreview(image: nil, message: "Loading image…")
@@ -423,6 +470,9 @@ struct ShareSafelyToolView: View {
                 if analyzing {
                     ProgressView().controlSize(.small)
                     Text("Looking for private details")
+                } else if scanFailed {
+                    Text(error ?? "The check failed, so nothing was verified.")
+                        .foregroundStyle(.orange)
                 } else {
                     Text(regions.isEmpty ? "No private details found. The copy still leaves out location and camera info." : "\(regions.count) possible details found")
                         .foregroundStyle(.secondary)
@@ -431,16 +481,19 @@ struct ShareSafelyToolView: View {
                     ForEach(RedactionStyle.allCases) { Text($0.title).tag($0) }
                 }
                 .frame(width: 210)
+                Button("Add area") { addCentreRegion() }
                 Button("Scan again") { Task { await analyze(force: true) } }
-                if let error { Text(error).foregroundStyle(.orange) }
+                Text("Arrow keys move, Option+arrows resize, [ and ] select.")
+                    .foregroundStyle(.secondary)
+                if let error, !scanFailed { Text(error).foregroundStyle(.orange) }
             }
         } actions: {
-            Button("Copy safe image") { copyOutput() }
+            Button(scanFailed ? "Copy redacted image" : "Copy safe image") { copyOutput() }
                 .keyboardShortcut("c", modifiers: .command)
-                .disabled(image == nil || analyzing)
-            Button("Save safe copy") { save() }
+                .disabled(!canExport)
+            Button(scanFailed ? "Save redacted copy" : "Save safe copy") { save() }
                 .keyboardShortcut("s", modifiers: .command)
-                .disabled(image == nil || analyzing)
+                .disabled(!canExport)
         }
         .task { await analyze() }
         .onExitCommand { closeTool() }
@@ -455,20 +508,30 @@ struct ShareSafelyToolView: View {
             if let image { loaded = image } else { loaded = try await loadImageAsync(url, fullSize: true) }
             image = loaded
             let found = try await Task.detached(priority: .userInitiated) { try PrivacyAnalyzer.analyze(loaded) }.value
-            if force { regions.append(contentsOf: found.filter { incoming in !regions.contains(where: { $0.rect == incoming.rect && $0.kind == incoming.kind }) }) }
-            else { regions = found }
+            regions.append(contentsOf: found.filter { incoming in
+                !regions.contains(where: { $0.rect == incoming.rect && $0.kind == incoming.kind })
+            })
+            scanFailed = false
             error = nil
         } catch {
-            self.error = error.localizedDescription
+            scanFailed = true
+            self.error = "The check failed, so nothing was verified. \(error.localizedDescription)"
         }
         analyzing = false
     }
 
+    private func addCentreRegion() {
+        let region = RedactionRegion(rect: CGRect(x: 0.35, y: 0.35, width: 0.3, height: 0.3),
+                                     kind: .manual, text: "Manual", style: style)
+        regions.append(region)
+        selectedRedactionID = region.id
+    }
+
     private func renderFull() async throws -> CGImage {
+        guard let image else { throw ToolError("The image is still loading.") }
         let active = activeRegions
         return try await Task.detached(priority: .userInitiated) {
-            let source = try ImageEngine.load(url)
-            return try RedactionEngine.apply(source, regions: active)
+            try RedactionEngine.apply(image, regions: active)
         }.value
     }
 
@@ -480,12 +543,13 @@ struct ShareSafelyToolView: View {
     }
 
     private func save() {
+        guard let image else { return }
         let active = activeRegions
+        let failed = scanFailed
         Jobs.run("Share safely") { _ in
-            let source = try ImageEngine.load(url)
-            let rendered = try RedactionEngine.apply(source, regions: active)
+            let rendered = try RedactionEngine.apply(image, regions: active)
             let destination = try await saveEdited(rendered, source: url, suffix: "safe", stripMetadata: true)
-            return JobResult(message: "Safe copy saved", urls: [destination])
+            return JobResult(message: failed ? "Redacted copy saved" : "Safe copy saved", urls: [destination])
         }
         closeTool()
     }
