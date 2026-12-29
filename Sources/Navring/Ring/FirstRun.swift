@@ -46,6 +46,8 @@ struct FirstRunView: View {
     static let size = CGSize(width: 720, height: 540)
     let finish: () -> Void
     @State private var arrived = false
+    @ObservedObject private var settings = RingSettings.shared
+    private var dragKeys: String { settings.keys(for: .drag).title }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -53,20 +55,20 @@ struct FirstRunView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Text("Welcome to Navring")
                         .font(.system(size: 30, weight: .semibold))
-                    Text("Two quiet gestures put file tools under the pointer.")
+                    Text("Two quiet gestures put file tools under the pointer. Click the keys to change them.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .padding(.top, 6)
                     gesture(
                         title: "Drag ring",
-                        symbols: "Option",
-                        body: "Drag a file, keep holding it, then press Option. Drop on a slice to run it."
+                        shortcut: .drag,
+                        body: "Drag a file, keep holding it, then press \(dragKeys). Drop on a slice to run it."
                     )
                     .padding(.top, 26)
                     gesture(
                         title: "Starter ring",
-                        symbols: "Option + Command",
-                        body: "Hold both keys for a moment with nothing dragged. Release over a slice or click one."
+                        shortcut: .starter,
+                        body: "Hold the keys for a moment with nothing dragged. Release over a slice or click one."
                     )
                     .padding(.top, 18)
                 }
@@ -83,10 +85,10 @@ struct FirstRunView: View {
                 Text("Try it here")
                     .font(.headline)
                 HStack(spacing: 16) {
-                    FirstRunDragSource()
+                    FirstRunDragSource(keys: dragKeys)
                         .frame(width: 150, height: 78)
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("Drag the sample file, keep holding it, then press Option.")
+                        Text("Drag the sample file, keep holding it, then press \(dragKeys).")
                             .font(.callout)
                             .fixedSize(horizontal: false, vertical: true)
                         Text("Or open Starter and release outside a slice to close it.")
@@ -106,7 +108,7 @@ struct FirstRunView: View {
             .modifier(Arrival(arrived: arrived, order: 2))
 
             HStack {
-                Text("Escape closes a ring. After “Open Starter ring”, arrow keys choose a slice and Return runs it.")
+                Text("To go back from a second ring, click its middle. Escape closes. After “Open Starter ring”, arrow keys choose a slice and Return runs it.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -123,30 +125,15 @@ struct FirstRunView: View {
         .accessibilityElement(children: .contain)
     }
 
-    private func gesture(title: String, symbols: String, body: String) -> some View {
+    private func gesture(title: String, shortcut: RingShortcut, body: String) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 10) {
                 Text(title).font(.headline)
-                KeyCap(symbols)
+                ShortcutButton(shortcut: shortcut)
             }
-            Text(body)
+            ShortcutHint(shortcut: shortcut, text: body)
                 .font(.callout)
-                .foregroundStyle(.secondary)
         }
-    }
-}
-
-private struct KeyCap: View {
-    let text: String
-    init(_ text: String) { self.text = text }
-
-    var body: some View {
-        Text(text)
-            .font(.system(size: 12, weight: .semibold))
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .background(.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
     }
 }
 
@@ -164,7 +151,7 @@ private struct Arrival: ViewModifier {
     }
 }
 
-/// The real ring, played on a loop: a file is dragged in, Option opens the ring, and the file is dropped on a slice.
+/// The real ring, played on a loop: a file is dragged in, the key opens the ring, and the file is dropped on a slice.
 struct FirstRunDemo: View {
     private static let scale: CGFloat = 0.7
     private static let side = RingOverlayView.diameter * scale
@@ -172,6 +159,7 @@ struct FirstRunDemo: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var look = Look.shared
+    @ObservedObject private var settings = RingSettings.shared
     @State private var open = false
     @State private var highlighted: Int?
     @State private var file = Self.start
@@ -196,7 +184,8 @@ struct FirstRunDemo: View {
                 .scaleEffect(fileShown ? 1 : 0.4)
                 .opacity(fileShown ? 1 : 0)
                 .offset(file)
-            KeyCap("Option")
+            Text(settings.keys(for: .drag).title)
+                .modifier(KeyCapStyle())
                 .scaleEffect(open ? 0.94 : 1)
                 .opacity(open ? 1 : 0.35)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
@@ -247,11 +236,15 @@ enum FirstRunSample {
 }
 
 struct FirstRunDragSource: NSViewRepresentable {
+    let keys: String
+
     func makeNSView(context: Context) -> FirstRunDragView {
         FirstRunDragView(fileURL: FirstRunSample.file())
     }
 
-    func updateNSView(_ nsView: FirstRunDragView, context: Context) {}
+    func updateNSView(_ nsView: FirstRunDragView, context: Context) {
+        nsView.setAccessibilityHelp("Drag this file, keep holding it, then press \(keys).")
+    }
 }
 
 final class FirstRunDragView: NSView, NSDraggingSource {
@@ -264,7 +257,6 @@ final class FirstRunDragView: NSView, NSDraggingSource {
         super.init(frame: .zero)
         wantsLayer = true
         setAccessibilityLabel("Navring sample file")
-        setAccessibilityHelp("Drag this file, keep holding it, then press Option.")
         layer?.cornerRadius = 14
         layer?.backgroundColor = NSColor.white.withAlphaComponent(0.07).cgColor
         layer?.borderWidth = 0.7

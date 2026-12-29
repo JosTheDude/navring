@@ -131,21 +131,21 @@ import Testing
 }
 
 @Suite struct RingGestureMachineTests {
-    private let optionCommand = ModifierState(option: true, command: true)
+    private let optionCommand = ModifierState([.option, .command])
 
     @Test func dragStartsOnlyWhenPasteboardChangesAndOptionOpensRing() {
         var machine = RingGestureMachine(holdDelay: 0.5)
         #expect(machine.handle(.mouseDown(at: 0)).isEmpty)
         #expect(machine.handle(.mouseDragged(at: 0.1, point: CGPoint(x: 1, y: 1), pasteboardChanged: false)).isEmpty)
         #expect(machine.handle(.mouseDragged(at: 0.2, point: CGPoint(x: 2, y: 2), pasteboardChanged: true)).isEmpty)
-        let effects = machine.handle(.modifiers(ModifierState(option: true), at: 0.3))
+        let effects = machine.handle(.modifiers(ModifierState([.option]), at: 0.3))
         #expect(effects == [.openDragRing(.zero)])
     }
 
     @Test func dragAlreadyInProgressOpensOnNextDraggedEventWhenOptionWasDown() {
         var machine = RingGestureMachine()
         _ = machine.handle(.mouseDown(at: 0))
-        _ = machine.handle(.modifiers(ModifierState(option: true), at: 0.1))
+        _ = machine.handle(.modifiers(ModifierState([.option]), at: 0.1))
         let effects = machine.handle(.mouseDragged(at: 0.2, point: CGPoint(x: 30, y: 40), pasteboardChanged: true))
         #expect(effects == [.openDragRing(CGPoint(x: 30, y: 40))])
     }
@@ -160,7 +160,7 @@ import Testing
     @Test func releasingBeforeDelayCancelsStarter() {
         var machine = RingGestureMachine(holdDelay: 0.5)
         _ = machine.handle(.modifiers(optionCommand, at: 0))
-        #expect(machine.handle(.modifiers(ModifierState(), at: 0.3)) == [.cancelStarter])
+        #expect(machine.handle(.modifiers(ModifierState([]), at: 0.3)) == [.cancelStarter])
     }
 
     @Test func anotherKeyOrMouseButtonCancelsStarterHold() {
@@ -177,12 +177,12 @@ import Testing
         var machine = RingGestureMachine(holdDelay: 0.2)
         _ = machine.handle(.modifiers(optionCommand, at: 0))
         #expect(machine.handle(.tick(0.2)) == [.openStarter])
-        #expect(machine.handle(.modifiers(ModifierState(option: true), at: 0.3)) == [.finishStarter])
+        #expect(machine.handle(.modifiers(ModifierState([.option]), at: 0.3)) == [.finishStarter])
     }
 
     @Test func extraModifierPreventsStarterGesture() {
         var machine = RingGestureMachine(holdDelay: 0.2)
-        _ = machine.handle(.modifiers(ModifierState(option: true, command: true, shift: true), at: 0))
+        _ = machine.handle(.modifiers(ModifierState([.option, .command, .shift]), at: 0))
         #expect(machine.handle(.tick(1)).isEmpty)
     }
 
@@ -190,14 +190,14 @@ import Testing
         var machine = RingGestureMachine(holdDelay: 0.2)
         _ = machine.handle(.modifiers(optionCommand, at: 0))
         #expect(machine.handle(.tick(0.2)) == [.openStarter])
-        #expect(machine.handle(.modifiers(ModifierState(option: true, command: true, shift: true), at: 0.3)) == [.cancelRing])
+        #expect(machine.handle(.modifiers(ModifierState([.option, .command, .shift]), at: 0.3)) == [.cancelRing])
     }
 
     @Test func extraModifierCancelsEvenWhenOneKeyIsAlreadyUp() {
         var machine = RingGestureMachine(holdDelay: 0.55)
-        _ = machine.handle(.modifiers(ModifierState(option: true, command: true), at: 0))
+        _ = machine.handle(.modifiers(ModifierState([.option, .command]), at: 0))
         #expect(machine.handle(.tick(0.6)) == [.openStarter])
-        #expect(machine.handle(.modifiers(ModifierState(option: true, shift: true), at: 0.8)) == [.cancelRing])
+        #expect(machine.handle(.modifiers(ModifierState([.option, .shift]), at: 0.8)) == [.cancelRing])
     }
 
     @Test func aSliceThatAppearedUnderAStillPointerWasNotAimedAt() {
@@ -230,6 +230,23 @@ import Testing
         #expect(shelf.load().isEmpty)
     }
 
+    @Test func bothGesturesFollowTheChosenKeys() {
+        var machine = RingGestureMachine(holdDelay: 0.2)
+        machine.dragKeys = .shift
+        machine.starterKeys = [.control, .shift]
+        _ = machine.handle(.modifiers(optionCommand, at: 0))
+        #expect(machine.handle(.tick(1)).isEmpty)
+        _ = machine.handle(.modifiers([], at: 1))
+        _ = machine.handle(.modifiers([.control, .shift], at: 2))
+        #expect(machine.handle(.tick(2.3)) == [.openStarter])
+        #expect(machine.handle(.modifiers([], at: 2.5)) == [.finishStarter])
+        machine.ringClosed()
+        _ = machine.handle(.mouseDown(at: 3))
+        _ = machine.handle(.mouseDragged(at: 3.1, point: .zero, pasteboardChanged: true))
+        #expect(machine.handle(.modifiers(.option, at: 3.2)).isEmpty)
+        #expect(machine.handle(.modifiers(.shift, at: 3.3)) == [.openDragRing(.zero)])
+    }
+
     @Test func escapeCancelsAnOpenRing() {
         var machine = RingGestureMachine()
         #expect(machine.handle(.escape) == [.cancelRing])
@@ -239,12 +256,12 @@ import Testing
         var machine = RingGestureMachine()
         _ = machine.handle(.mouseDown(at: 0))
         _ = machine.handle(.mouseDragged(at: 0.1, point: .zero, pasteboardChanged: true))
-        #expect(machine.handle(.modifiers(ModifierState(option: true), at: 0.2)) == [.openDragRing(.zero)])
+        #expect(machine.handle(.modifiers(ModifierState([.option]), at: 0.2)) == [.openDragRing(.zero)])
         #expect(machine.handle(.escape) == [.cancelRing])
         machine.ringClosed()
         #expect(machine.handle(.tick(0.3)).isEmpty)
-        _ = machine.handle(.modifiers(ModifierState(), at: 0.4))
-        #expect(machine.handle(.modifiers(ModifierState(option: true), at: 0.5)) == [.openDragRing(.zero)])
+        _ = machine.handle(.modifiers(ModifierState([]), at: 0.4))
+        #expect(machine.handle(.modifiers(ModifierState([.option]), at: 0.5)) == [.openDragRing(.zero)])
     }
 
     @Test func repeatedPollsNeitherFinishAnOpenRingNorRestartACancelledHold() {
@@ -263,7 +280,7 @@ import Testing
     @Test func closedDragRingWaitsForAFreshOptionPress() {
         var machine = RingGestureMachine()
         _ = machine.handle(.mouseDown(at: 0))
-        _ = machine.handle(.modifiers(ModifierState(option: true), at: 0.1))
+        _ = machine.handle(.modifiers(ModifierState([.option]), at: 0.1))
         #expect(machine.handle(.mouseDragged(at: 0.2, point: CGPoint(x: 1, y: 1), pasteboardChanged: true)).count == 1)
         machine.ringClosed()
         #expect(machine.handle(.mouseDragged(at: 0.3, point: CGPoint(x: 2, y: 2), pasteboardChanged: true)).isEmpty)
@@ -272,11 +289,11 @@ import Testing
     @Test func aDragThatCouldNotOpenARingDoesNotBlockTheNextOne() {
         var machine = RingGestureMachine()
         for start in [0.0, 1.0] {
-            _ = machine.handle(.modifiers(ModifierState(), at: start))
+            _ = machine.handle(.modifiers(ModifierState([]), at: start))
             _ = machine.handle(.mouseDown(at: start))
             _ = machine.handle(.mouseDragged(at: start + 0.1, point: .zero, pasteboardChanged: true))
             // The controller never reports ringClosed, because nothing opened.
-            #expect(machine.handle(.modifiers(ModifierState(option: true), at: start + 0.2)) == [.openDragRing(.zero)])
+            #expect(machine.handle(.modifiers(ModifierState([.option]), at: start + 0.2)) == [.openDragRing(.zero)])
             _ = machine.handle(.mouseUp(at: start + 0.3))
         }
     }
@@ -290,6 +307,80 @@ import Testing
     }
 }
 
+
+@MainActor @Suite struct RingShortcutTests {
+    @Test func recordedKeysAreSavedOnceAllAreReleased() throws {
+        let name = "navring-keys-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let settings = RingSettings(defaults: defaults)
+        let recorder = ShortcutRecorder(settings: settings)
+        #expect(settings.keys(for: .starter) == [.option, .command])
+
+        recorder.toggle(.starter)
+        recorder.modifiersChanged(.control)
+        recorder.modifiersChanged([])
+        #expect(recorder.problem != nil && recorder.active == .starter)
+        for keys: ModifierState in [.control, [.control, .shift], .shift] { recorder.modifiersChanged(keys) }
+        #expect(settings.keys(for: .starter) == [.option, .command])
+        recorder.modifiersChanged([])
+        #expect(recorder.active == nil)
+        #expect(RingSettings(defaults: defaults).keys(for: .starter) == [.control, .shift])
+
+        // A drop with Command held is offered as a move, which the ring refuses.
+        recorder.toggle(.drag)
+        recorder.modifiersChanged(.command)
+        recorder.modifiersChanged([])
+        #expect(recorder.active == .drag && settings.keys(for: .drag) == .option)
+        recorder.toggle(.drag)
+        #expect(recorder.active == nil)
+    }
+}
+
+@MainActor @Suite struct RingBackTests {
+    private let middle = RingOverlayView.centre
+
+    /// A ring that is never shown, with its second level open.
+    private func openSecondLevel(_ mode: RingController.Mode) throws -> (RingController, RingContainerView) {
+        let controller = RingController()
+        controller.showPanel = { _, _, _ in }
+        controller.openRing(kind: .starter, urls: [], at: .zero, mode: mode)
+        let ring = try #require(controller.panel?.container)
+        let items = controller.visibleItems()
+        let parent = try #require(items.firstIndex { !$0.children.isEmpty })
+        ring.onMove(RingGeometry.position(index: parent, count: items.count, centre: middle, radius: 140))
+        return (controller, ring)
+    }
+
+    private func wait(for depth: Int, in controller: RingController) async throws {
+        for _ in 0..<60 where controller.depth != depth { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(controller.depth == depth)
+    }
+
+    @Test(arguments: [RingController.Mode.drag, .starter]) func restingOnTheMiddleGoesBack(mode: RingController.Mode) async throws {
+        let (controller, ring) = try openSecondLevel(mode)
+        defer { controller.closeRing(animated: false) }
+        try await wait(for: 2, in: controller)
+        ring.onMove(middle)
+        try await wait(for: 1, in: controller)
+        #expect(controller.isOpen)
+    }
+
+    @Test func clickingTheMiddleGoesBackAndADoubleClickDoesNotClose() async throws {
+        let (controller, ring) = try openSecondLevel(.starter)
+        defer { controller.closeRing(animated: false) }
+        try await wait(for: 2, in: controller)
+        for _ in 0..<2 {
+            ring.onDown(middle)
+            ring.onUp(middle)
+            #expect(controller.depth == 1)
+        }
+        try await Task.sleep(for: .milliseconds(350))
+        ring.onDown(middle)
+        ring.onUp(middle)
+        #expect(!controller.isOpen)
+    }
+}
 
 @Suite struct DropResolutionTests {
     @MainActor private func resolve(_ pasteboard: NSPasteboard) -> (DropResolution, URL) {

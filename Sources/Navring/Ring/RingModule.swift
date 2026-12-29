@@ -69,6 +69,15 @@ enum RingModule: Module {
                 .frame(width: 680, height: 680)
             )
         })
+        for style in RingStyle.allCases {
+            result.append(Snapshot(name: "ring-back-\(style.rawValue)", size: CGSize(width: 440, height: 440)) {
+                var state = RingSampleData.secondLevelState()
+                state.highlightedID = nil
+                state.centreTitle = "Convert"
+                state.backHighlighted = true
+                return AnyView(RingOverlayView(state: state, style: style, material: .frosted, accent: .orange, showsLabels: true, presented: true))
+            })
+        }
         result.append(Snapshot(name: "ring-paged", size: CGSize(width: 680, height: 680)) {
             AnyView(
                 RingOverlayView(

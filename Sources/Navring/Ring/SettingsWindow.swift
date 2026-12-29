@@ -111,7 +111,9 @@ struct GeneralSettingsView: View {
                 Toggle("Offer the ring for selected Finder files", isOn: $settings.offerFinderSelection)
             }
 
-            Section("Starter gesture") {
+            Section("Opening a ring") {
+                shortcutRow("Drag ring", .drag, "Hold while dragging a file.")
+                shortcutRow("Starter ring", .starter, "Hold with nothing dragged.")
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text("Hold delay")
@@ -153,6 +155,17 @@ struct GeneralSettingsView: View {
         }
         .formStyle(.grouped)
         .padding()
+    }
+
+    private func shortcutRow(_ title: String, _ shortcut: RingShortcut, _ text: String) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                ShortcutHint(shortcut: shortcut, text: text).font(.caption)
+            }
+            Spacer()
+            ShortcutButton(shortcut: shortcut)
+        }
     }
 
     private func refreshPermissionSoon() {

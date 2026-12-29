@@ -17,6 +17,8 @@ struct RingVisualState {
     var pageIndex = 0
     var pageCount = 1
     var levelTitle: String?
+    /// The pointer is on the middle of a second level, which goes back.
+    var backHighlighted = false
 }
 
 enum RingWedgeGeometry {
@@ -138,6 +140,8 @@ struct RingOverlayView: View {
     static let diameter: CGFloat = 440
     static let centre = CGPoint(x: diameter / 2, y: diameter / 2)
     static let hitOuterRadius: CGFloat = 205
+    /// The round middle as drawn. The liquid style leaves a wide empty band around it.
+    static let centreRadius: CGFloat = 61
 
     static func hitInnerRadius(for style: RingStyle) -> CGFloat {
         style == .liquid ? 118 : 63
@@ -406,29 +410,34 @@ struct RingOverlayView: View {
     private var centreContent: some View {
         Group {
             if style == .mono {
-                Text(state.centreTitle)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.92))
-                    .lineLimit(2)
-                    .multilineTextAlignment(.center)
-                    .minimumScaleFactor(0.75)
+                VStack(spacing: 3) {
+                    Text(state.centreTitle)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .lineLimit(state.levelTitle == nil ? 2 : 1)
+                        .multilineTextAlignment(.center)
+                        .minimumScaleFactor(0.75)
+                    if state.levelTitle != nil { backLabel }
+                }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 9)
                     .frame(width: 122, height: 62)
-                    .background(fillStyle, in: Capsule())
-                    .overlay(Capsule().fill(.black.opacity(darkeningOpacity)))
-                    .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 0.6))
+                    .background(accent.opacity(state.backHighlighted ? 0.25 : 0), in: Capsule(style: .circular))
+                    .background(.black.opacity(darkeningOpacity), in: Capsule(style: .circular))
+                    .background(fillStyle, in: Capsule(style: .circular))
+                    .overlay(Capsule(style: .circular).strokeBorder(state.backHighlighted ? accent : .white.opacity(0.12), lineWidth: state.backHighlighted ? 1.4 : 0.6))
                     .shadow(color: .black.opacity(0.20), radius: 12, y: 6)
             } else {
                 Circle()
                     .fill(fillStyle)
                     .overlay(Circle().fill(.black.opacity(darkeningOpacity + 0.04)))
-                    .overlay(Circle().strokeBorder(highlightIndex == nil ? .white.opacity(0.13) : accent.opacity(0.55), lineWidth: 0.8))
-                    .frame(width: 122, height: 122)
+                    .overlay(Circle().fill(accent.opacity(state.backHighlighted ? 0.25 : 0)))
+                    .overlay(Circle().strokeBorder(highlightIndex == nil && !state.backHighlighted ? .white.opacity(0.13) : accent.opacity(0.55), lineWidth: 0.8))
+                    .frame(width: Self.centreRadius * 2, height: Self.centreRadius * 2)
                     .shadow(color: .black.opacity(0.24), radius: 16, y: 8)
                     .overlay {
                         VStack(spacing: 4) {
-                            if let levelTitle = state.levelTitle {
+                            if let levelTitle = state.levelTitle, levelTitle != state.centreTitle {
                                 Text(levelTitle)
                                     .font(.system(size: 9, weight: .medium))
                                     .foregroundStyle(accent.opacity(0.95))
@@ -440,17 +449,26 @@ struct RingOverlayView: View {
                                 .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(.white.opacity(0.94))
                                 .multilineTextAlignment(.center)
-                                .lineLimit(3)
+                                .lineLimit(state.levelTitle == nil ? 3 : 2)
                                 .minimumScaleFactor(0.72)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .padding(.horizontal, 15)
+                            if state.levelTitle != nil { backLabel }
                         }
                     }
             }
         }
         .position(Self.centre)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(state.centreTitle)
+        .accessibilityLabel(state.levelTitle == nil ? state.centreTitle : "\(state.centreTitle). Back")
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: state.backHighlighted)
+    }
+
+    private var backLabel: some View {
+        Label("Back", systemImage: "chevron.left")
+            .labelStyle(.titleAndIcon)
+            .font(.system(size: 10.5, weight: .semibold))
+            .foregroundStyle(.white.opacity(state.backHighlighted ? 1 : 0.72))
     }
 
     @ViewBuilder private var pageIndicator: some View {

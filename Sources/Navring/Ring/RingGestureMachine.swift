@@ -1,16 +1,21 @@
 import Foundation
 
-struct ModifierState: Equatable {
-    var option = false
-    var command = false
-    var shift = false
-    var control = false
-    var function = false
-    var capsLock = false
+struct ModifierState: OptionSet, Hashable {
+    let rawValue: Int
 
-    var isExactlyOptionCommand: Bool {
-        option && command && !shift && !control && !function
-    }
+    static let function = ModifierState(rawValue: 1)
+    static let control = ModifierState(rawValue: 2)
+    static let option = ModifierState(rawValue: 4)
+    static let shift = ModifierState(rawValue: 8)
+    static let command = ModifierState(rawValue: 16)
+
+    private static let names: [(ModifierState, String)] = [
+        (.function, "fn"), (.control, "Control"), (.option, "Option"), (.shift, "Shift"), (.command, "Command"),
+    ]
+
+    /// Such as "Option + Command".
+    var title: String { Self.names.filter { contains($0.0) }.map(\.1).joined(separator: " + ") }
+    var count: Int { rawValue.nonzeroBitCount }
 }
 
 enum RingGestureInput {
@@ -35,6 +40,8 @@ enum RingGestureEffect: Equatable {
 /// The keyboard/mouse part of the two gestures, with time injected so every transition is testable.
 struct RingGestureMachine {
     var holdDelay: TimeInterval
+    var dragKeys = RingShortcut.drag.defaultKeys
+    var starterKeys = RingShortcut.starter.defaultKeys
 
     private var mouseIsDown = false
     private var dragActive = false
@@ -43,7 +50,7 @@ struct RingGestureMachine {
     private var starterHoldStartedAt: TimeInterval?
     private var starterRingOpen = false
     private var starterEffectSent = false
-    private var modifiers = ModifierState()
+    private var modifiers: ModifierState = []
 
     init(holdDelay: TimeInterval = 0.55) {
         self.holdDelay = holdDelay
@@ -55,7 +62,7 @@ struct RingGestureMachine {
 
     mutating func ringClosed() {
         dragRingOpen = false
-        // Option is often still held when a drag ring closes. Wait for a fresh press before opening another.
+        // The key is often still held when a drag ring closes. Wait for a fresh press before opening another.
         dragRingSuppressed = dragActive
         starterRingOpen = false
         starterEffectSent = false
@@ -76,7 +83,7 @@ struct RingGestureMachine {
             }
         case let .mouseDragged(at: _, point: point, pasteboardChanged: pasteboardChanged):
             if mouseIsDown && pasteboardChanged { dragActive = true }
-            if dragActive && !dragRingOpen && !dragRingSuppressed && modifiers.option {
+            if dragActive && !dragRingOpen && !dragRingSuppressed && modifiers.isSuperset(of: dragKeys) {
                 dragRingOpen = true
                 return [.openDragRing(point)]
             }
@@ -87,24 +94,24 @@ struct RingGestureMachine {
         case let .modifiers(next, at):
             let previous = modifiers
             modifiers = next
-            if !next.option { dragRingSuppressed = false }
-            if dragActive && !dragRingOpen && !dragRingSuppressed && next.option {
+            if !next.isSuperset(of: dragKeys) { dragRingSuppressed = false }
+            if dragActive && !dragRingOpen && !dragRingSuppressed && next.isSuperset(of: dragKeys) {
                 dragRingOpen = true
                 return [.openDragRing(.zero)]
             }
-            if next.isExactlyOptionCommand {
+            if next == starterKeys {
                 // Only a fresh press counts. Polling repeats the same state, which must neither restart a cancelled
                 // hold nor finish an open ring.
-                if !previous.isExactlyOptionCommand && !mouseIsDown && !dragActive && !starterRingOpen {
+                if previous != starterKeys && !mouseIsDown && !dragActive && !starterRingOpen {
                     starterHoldStartedAt = at
                 }
-            } else if previous.isExactlyOptionCommand || starterHoldStartedAt != nil {
+            } else if previous == starterKeys || starterHoldStartedAt != nil {
                 if starterRingOpen {
                     starterRingOpen = false
                     starterHoldStartedAt = nil
                     starterEffectSent = false
-                    // One of the two may already be up again: polling only sees the end result.
-                    let extraModifier = next.shift || next.control || next.function
+                    // Some of the keys may already be up again: polling only sees the end result.
+                    let extraModifier = !next.isSubset(of: starterKeys)
                     return [extraModifier ? .cancelRing : .finishStarter]
                 }
                 if starterHoldStartedAt != nil {
@@ -130,7 +137,7 @@ struct RingGestureMachine {
                 return [.cancelRing]
             }
         case let .tick(now):
-            if dragActive && !dragRingOpen && !dragRingSuppressed && modifiers.option {
+            if dragActive && !dragRingOpen && !dragRingSuppressed && modifiers.isSuperset(of: dragKeys) {
                 dragRingOpen = true
                 return [.openDragRing(.zero)]
             }
@@ -138,7 +145,7 @@ struct RingGestureMachine {
                !starterRingOpen,
                !starterEffectSent,
                now - started >= holdDelay,
-               modifiers.isExactlyOptionCommand,
+               modifiers == starterKeys,
                !mouseIsDown,
                !dragActive {
                 starterRingOpen = true

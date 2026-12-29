@@ -48,6 +48,7 @@ struct CustomSlice: Codable, Equatable, Identifiable {
     @Published var holdDelay: Double {
         didSet { defaults.set(holdDelay, forKey: "ring.holdDelay") }
     }
+    @Published private var keys: [RingShortcut: ModifierState] = [:]
     @Published var offerFinderSelection: Bool {
         didSet { defaults.set(offerFinderSelection, forKey: "ring.offerFinderSelection") }
     }
@@ -74,6 +75,17 @@ struct CustomSlice: Codable, Equatable, Identifiable {
         pausedUntil = defaults.object(forKey: "ring.pausedUntil") as? Date
         customSlices = Self.load([CustomSlice].self, defaults: defaults, key: "ring.customSlices") ?? []
         userLayouts = Self.load([String: [String]].self, defaults: defaults, key: "ring.userLayouts") ?? [:]
+        for shortcut in [RingShortcut.drag, .starter] {
+            let saved = ModifierState(rawValue: defaults.integer(forKey: shortcut.defaultsKey))
+            if shortcut.problem(with: saved) == nil { keys[shortcut] = saved }
+        }
+    }
+
+    func keys(for shortcut: RingShortcut) -> ModifierState { keys[shortcut] ?? shortcut.defaultKeys }
+
+    func setKeys(_ new: ModifierState, for shortcut: RingShortcut) {
+        keys[shortcut] = new
+        defaults.set(new.rawValue, forKey: shortcut.defaultsKey)
     }
 
     var isPaused: Bool {

@@ -43,11 +43,13 @@ import CoreGraphics
         case slice(String)
         case page(PageControl)
         case centre
+        /// The middle of a second level.
+        case back
         case outside
     }
 
     private(set) var mode = Mode.none
-    private var panel: RingPanel?
+    private(set) var panel: RingPanel?
     private var levels: [RingLevel] = []
     private var urls: [URL] = []
     private var kind: RingKind = .starter
@@ -73,14 +75,17 @@ import CoreGraphics
     private var aim = RingAim()
     private var aimsAtSlice: Bool { aim.isDeliberate(at: NSEvent.mouseLocation, now: ProcessInfo.processInfo.systemUptime) }
 
-    private init() {}
+    /// Tests replace this, so that no ring appears on screen.
+    var showPanel: (RingPanel, CGPoint, Bool) -> Void = { $0.show(centredAt: $1, takesKeyboard: $2) }
 
     var isOpen: Bool { panel != nil }
+    var depth: Int { levels.count }
+    private var pointsAtBack: Bool { hoverTarget == .back && highlightedID == nil }
 
     func start() {
         guard !started else { return }
         started = true
-        machine.holdDelay = RingSettings.shared.holdDelay
+        syncMachineSettings()
         DropResolution.cleanStaleDropFolders()
         installMouseMonitors()
         installLocalKeyAndFlagMonitors()
@@ -203,10 +208,17 @@ import CoreGraphics
             handleMachineInput(.escape)
             return
         }
-        if ModifierState(CGEventSource.flagsState(.combinedSessionState)).isExactlyOptionCommand {
+        if ModifierState(CGEventSource.flagsState(.combinedSessionState)) == machine.starterKeys {
             if keyWasPressed || anotherNonModifierKeyIsDown() { handleMachineInput(.otherKeyDown) }
         }
         tick()
+    }
+
+    private func syncMachineSettings() {
+        let settings = RingSettings.shared
+        machine.holdDelay = settings.holdDelay
+        machine.dragKeys = settings.keys(for: .drag)
+        machine.starterKeys = settings.keys(for: .starter)
     }
 
     private func tick() {
@@ -229,7 +241,7 @@ import CoreGraphics
     }
 
     private func handleModifiers(_ modifiers: ModifierState, eventDriven: Bool) {
-        machine.holdDelay = RingSettings.shared.holdDelay
+        syncMachineSettings()
         let effects = machine.handle(.modifiers(modifiers, at: ProcessInfo.processInfo.systemUptime))
         handle(effects: effects)
         cancelHoldIfButtonIsDown()
@@ -335,14 +347,14 @@ import CoreGraphics
     }
 
     private func openDragRing(at point: CGPoint) {
-        guard mode == .none, !RingSettings.shared.isPaused else { return }
+        guard mode == .none, !RingSettings.shared.isPaused, ShortcutRecorder.shared.active == nil else { return }
         let dragged = DropResolution.announcedURLs(from: NSPasteboard(name: .drag))
         guard !dragged.isEmpty else { return }
         openRing(kind: RingKind.ring(for: dragged), urls: dragged, at: point, mode: .drag)
     }
 
     private func openStarterRing(at point: CGPoint, gesture: Bool) {
-        guard mode == .none, !RingSettings.shared.isPaused else { return }
+        guard mode == .none, !RingSettings.shared.isPaused, ShortcutRecorder.shared.active == nil else { return }
         var starterURLs: [URL] = []
         var starterKind = RingKind.starter
         if RingSettings.shared.offerFinderSelection,
@@ -354,7 +366,7 @@ import CoreGraphics
         openRing(kind: starterKind, urls: starterURLs, at: point, mode: .starter)
     }
 
-    private func openRing(kind: RingKind, urls: [URL], at point: CGPoint, mode: Mode) {
+    func openRing(kind: RingKind, urls: [URL], at point: CGPoint, mode: Mode) {
         closeRing(animated: false)
         self.kind = kind
         self.urls = urls
@@ -380,8 +392,8 @@ import CoreGraphics
         let panel = RingPanel(initialView: visualView(presented: false))
         wire(panel: panel)
         self.panel = panel
-        // While Option and Command are held the front app keeps the keyboard, so its shortcuts still reach it.
-        panel.show(centredAt: centre, takesKeyboard: mode == .starter && !starterOpenedByGesture)
+        // While the starter keys are held the front app keeps the keyboard, so its shortcuts still reach it.
+        showPanel(panel, centre, mode == .starter && !starterOpenedByGesture)
         DispatchQueue.main.async { [weak self] in
             self?.updatePanel(presented: true)
         }
@@ -444,7 +456,7 @@ import CoreGraphics
 
     // MARK: Pointer and keyboard interaction
 
-    private func visibleItems() -> [RingItem] {
+    func visibleItems() -> [RingItem] {
         levels.last?.visibleItems ?? []
     }
 
@@ -470,6 +482,9 @@ import CoreGraphics
             afterHover(milliseconds: 600) { $0.changePage(control == .next ? 1 : -1) }
         case .outside:
             if levels.count > 1, mode == .drag { afterHover(milliseconds: 280) { $0.popLevel() } }
+        case .back:
+            // While dragging or holding the keys there is no click to go back with.
+            afterHover(milliseconds: 600) { $0.popLevel() }
         case .centre:
             break
         }
@@ -482,7 +497,9 @@ import CoreGraphics
         case let .slice(index):
             let items = visibleItems()
             return items.indices.contains(index) ? .slice(items[index].id) : .outside
-        case .centre: return .centre
+        case .centre:
+            let distance = hypot(point.x - RingOverlayView.centre.x, point.y - RingOverlayView.centre.y)
+            return levels.count > 1 && distance <= RingOverlayView.centreRadius ? .back : .centre
         case .outside: return .outside
         }
     }
@@ -552,7 +569,8 @@ import CoreGraphics
             highlightedID = items[index].id
             activateHighlighted()
         case .centre:
-            if levels.count == 1 { closeRing() }
+            // Resting on Back may have gone back just before the click meant to do it.
+            if !pressWasTooSoon { closeRing() }
         case .outside:
             closeRing()
         }
@@ -584,6 +602,9 @@ import CoreGraphics
             return true
         case 125:
             if let item = item(id: highlightedID), hasChildren(item) { openChildren(of: item) } else { changePage(1) }
+            return true
+        case 51 where levels.count > 1:
+            popLevel()
             return true
         case 126:
             if levels.count > 1 {
@@ -627,7 +648,11 @@ import CoreGraphics
             updatePointer(panel.container.convert(windowPoint, from: nil))
         }
         starterOpenedByGesture = false
-        if highlightedID != nil, aimsAtSlice || aim.changedAt > 0 {
+        let justWentBack = hoverTarget == .centre && aim.isTooSoon(now: ProcessInfo.processInfo.systemUptime)
+        if pointsAtBack || justWentBack {
+            popLevel()
+            panel?.takeKeyboard()
+        } else if highlightedID != nil, aimsAtSlice || aim.changedAt > 0 {
             if aimsAtSlice { activateHighlighted() }
             // Still open means a second level opened: from here it can be used with the keyboard.
             if mode == .starter { panel?.takeKeyboard() }
@@ -781,7 +806,8 @@ import CoreGraphics
                 centreTitle: centreTitle,
                 pageIndex: level?.pageIndex ?? 0,
                 pageCount: level?.pageCount ?? 1,
-                levelTitle: level?.parentTitle
+                levelTitle: level?.parentTitle,
+                backHighlighted: pointsAtBack
             ),
             style: look.style,
             material: look.material,
@@ -797,22 +823,22 @@ import CoreGraphics
     }
 }
 
-private extension ModifierState {
+extension ModifierState {
     init(_ flags: NSEvent.ModifierFlags) {
-        option = flags.contains(.option)
-        command = flags.contains(.command)
-        shift = flags.contains(.shift)
-        control = flags.contains(.control)
-        function = flags.contains(.function)
-        capsLock = flags.contains(.capsLock)
+        self = []
+        if flags.contains(.option) { insert(.option) }
+        if flags.contains(.command) { insert(.command) }
+        if flags.contains(.shift) { insert(.shift) }
+        if flags.contains(.control) { insert(.control) }
+        if flags.contains(.function) { insert(.function) }
     }
 
     init(_ flags: CGEventFlags) {
-        option = flags.contains(.maskAlternate)
-        command = flags.contains(.maskCommand)
-        shift = flags.contains(.maskShift)
-        control = flags.contains(.maskControl)
-        function = flags.contains(.maskSecondaryFn)
-        capsLock = flags.contains(.maskAlphaShift)
+        self = []
+        if flags.contains(.maskAlternate) { insert(.option) }
+        if flags.contains(.maskCommand) { insert(.command) }
+        if flags.contains(.maskShift) { insert(.shift) }
+        if flags.contains(.maskControl) { insert(.control) }
+        if flags.contains(.maskSecondaryFn) { insert(.function) }
     }
 }

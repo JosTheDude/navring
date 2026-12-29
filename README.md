@@ -1,6 +1,6 @@
 # Navring
 
-A free, open source radial menu for the Mac. Drag a file, press Option, and a ring of tools for that kind of file opens under the pointer. Hold Option and Command with nothing dragged, and the Starter ring opens.
+A free, open source radial menu for the Mac. Drag a file, press Option, and a ring of tools for that kind of file opens under the pointer. Hold Option and Command with nothing dragged, and the Starter ring opens. Both sets of keys can be changed in Settings.
 
 <img src="docs/ring.png" width="380" alt="The image ring, with Compress highlighted">
 
