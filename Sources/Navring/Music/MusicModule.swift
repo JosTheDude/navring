@@ -13,7 +13,7 @@ enum MusicModule: Module {
             ),
             // The player opens on hover. These reach it from the keyboard.
             RingItem(id: "system.music.open", title: "Open player", symbol: "music.note.list", rings: [.starter],
-                     run: { _ in MusicWindowController.shared.openForKeyboard() }),
+                     run: { _ in MusicController.shared.openForKeyboard() }),
             RingItem(id: "system.music.playPause", title: "Play or pause", symbol: "playpause", rings: [.starter],
                      run: { _ in MusicController.shared.playPause() }),
             RingItem(id: "system.music.next", title: "Next song", symbol: "forward.end", rings: [.starter],
@@ -47,7 +47,16 @@ enum MusicModule: Module {
                         onToggleLyrics: {},
                         onAllowLyrics: {}
                     )
+                    .modifier(MusicSurface(radius: 20))
                     .padding(16)
+                )
+            },
+            Snapshot(name: "music-empty", size: CGSize(width: 380, height: 154)) {
+                AnyView(
+                    MusicPlayerCard(playback: .inactive(.appleMusic), position: 0, lyricsOpen: false, lyricsState: .idle, onSeek: { _ in },
+                                    onPrevious: {}, onPlayPause: {}, onNext: {}, onToggleLyrics: {}, onAllowLyrics: {})
+                        .modifier(MusicSurface(radius: 20))
+                        .padding(16)
                 )
             },
             Snapshot(name: "music-lyrics", size: CGSize(width: 380, height: 390)) {
@@ -64,6 +73,7 @@ enum MusicModule: Module {
                         onToggleLyrics: {},
                         onAllowLyrics: {}
                     )
+                    .modifier(MusicSurface(radius: 20))
                     .padding(16)
                 )
             },
@@ -81,6 +91,7 @@ enum MusicModule: Module {
                         onToggleLyrics: {},
                         onAllowLyrics: {}
                     )
+                    .modifier(MusicSurface(radius: 20))
                     .padding(16)
                 )
             },
@@ -91,7 +102,7 @@ enum MusicModule: Module {
                 AnyView(SongPillView(track: MusicSamples.track, kind: .spotify).padding(14))
             },
             Snapshot(name: "music-tab", size: CGSize(width: 48, height: 170)) {
-                AnyView(MusicTabView(playing: true).padding(8))
+                AnyView(MusicTabView(playing: true).frame(width: 22, height: 138).modifier(MusicSurface(radius: 11)).padding(8))
             },
             Snapshot(name: "music-settings", size: CGSize(width: 540, height: 300)) {
                 AnyView(MusicSettingsView())

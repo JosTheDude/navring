@@ -17,15 +17,22 @@ struct MusicPlacement: Codable, Equatable, Sendable {
     @Published private(set) var detached = false
     @Published private(set) var side: MusicDockSide = .right
     @Published private(set) var expanded = false
+    /// Where the tab or player sits in its window, down from the middle.
+    @Published private(set) var offset: CGFloat = 0
 
-    private var panel: KeyPanel?
+    private(set) var panel: KeyPanel?
     private var placement = MusicPlacement()
-    private let collapsedSize = CGSize(width: 30, height: 148)
-    private let playerSize = CGSize(width: 348, height: 136)
-    private let lyricsExtraHeight: CGFloat = 216
-    private let ballSize = CGSize(width: 90, height: 90)
+    private var foldTask: Task<Void, Never>?
+    private var shrinkTask: Task<Void, Never>?
+    private var dragTask: Task<Void, Never>?
 
-    private init() {}
+    /// Tests replace this, so that no player appears on screen.
+    var present: (KeyPanel) -> Void = { $0.orderFrontRegardless() }
+
+    static let margin: CGFloat = 5
+    static let tabSize = CGSize(width: 22, height: 138)
+    private static let ballSize = CGSize(width: 90, height: 90)
+    static func playerSize(lyrics: Bool) -> CGSize { CGSize(width: 344, height: lyrics ? 333 : 122) }
 
     var isVisible: Bool { panel?.isVisible == true }
 
@@ -33,99 +40,199 @@ struct MusicPlacement: Codable, Equatable, Sendable {
         isVisible ? hide() : show()
     }
 
+    /// Opens as the full player, so it is clear what appeared and where. It folds into the tab by itself.
     func show() {
-        loadPlacementForCurrentDisplay()
-        let panel = panel ?? makePanel()
-        self.panel = panel
-        updateLayout()
-        panel.orderFrontRegardless()
+        prepare()
+        guard let panel else { return }
+        present(panel)
+        guard !detached else { return }
+        setExpanded(true)
+        foldWhenPointerIsAway(after: 4)
     }
 
     /// Opened from the ring, so Tab reaches the position slider and lyrics. Escape folds it away again.
     func openForKeyboard() {
-        show()
+        prepare()
+        guard let panel else { return }
         // A ball has no slider or lyrics, so it opens as the full player until it is folded away.
         detached = false
-        expanded = true
         updateLayout()
-        panel?.makeKeyAndOrderFront(nil)
+        present(panel)
+        setExpanded(true)
+        panel.makeKey()
     }
 
     func hide() {
+        for task in [foldTask, shrinkTask, dragTask] { task?.cancel() }
         expanded = false
         panel?.orderOut(nil)
     }
 
+    private func prepare() {
+        loadPlacementForCurrentDisplay()
+        panel = panel ?? makePanel()
+        updateLayout()
+    }
+
+    func hover(_ inside: Bool) {
+        guard !detached else { return }
+        if inside {
+            foldTask?.cancel()
+            setExpanded(true)
+        } else {
+            foldWhenPointerIsAway(after: 0.35)
+        }
+    }
+
+    /// Asks where the pointer is, because a view that moves or resizes reports the pointer leaving when it did not.
+    private func foldWhenPointerIsAway(after seconds: Double) {
+        foldTask?.cancel()
+        foldTask = Task { [weak self] in
+            var delay = seconds
+            while true {
+                try? await Task.sleep(for: .seconds(delay))
+                guard !Task.isCancelled, let self, self.expanded else { return }
+                let away = self.contentFrame.map { !$0.insetBy(dx: -8, dy: -8).contains(NSEvent.mouseLocation) } ?? true
+                if away, NSEvent.pressedMouseButtons == 0 { return self.setExpanded(false) }
+                delay = 0.35
+            }
+        }
+    }
+
     func setExpanded(_ value: Bool) {
         guard !detached, expanded != value else { return }
-        expanded = value
-        if !value { detached = placement.detached }
-        updateLayout()
+        shrinkTask?.cancel()
+        if value {
+            // The window grows first and shrinks last. In between only its content moves.
+            setWindow(full: true)
+            animate { expanded = true; offset = contentOffset }
+            return
+        }
+        animate { expanded = false; offset = contentOffset }
+        shrinkTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(0.45))
+            guard !Task.isCancelled, let self, !self.expanded else { return }
+            self.detached = self.placement.detached
+            self.updateLayout()
+        }
     }
 
-    func updateLayout() {
-        guard let panel, let screen = currentScreen() else { return }
-        let size = currentSize()
-        let frame = frame(for: size, screen: screen)
-        setPanelFrame(panel, frame: frame)
+    /// The lyrics were opened or closed.
+    func lyricsChanged() {
+        guard expanded else { return }
+        animate { offset = contentOffset }
     }
+
+    private func animate(_ change: () -> Void) {
+        let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(still ? nil : .spring(response: 0.34, dampingFraction: 0.82), change)
+    }
+
+    private func updateLayout() {
+        setWindow(full: expanded)
+    }
+
+    private func setWindow(full: Bool) {
+        guard let panel, let bounds = currentScreen()?.visibleFrame else { return }
+        let frame: CGRect
+        if detached {
+            let center = CGPoint(x: placement.centerX ?? bounds.midX, y: placement.centerY ?? bounds.midY)
+            frame = Self.ballFrame(center: center, bounds: bounds)
+        } else {
+            let size = full ? Self.playerSize(lyrics: true) : Self.tabSize
+            frame = Self.dockedFrame(size: size, side: side, centerY: placement.centerY, bounds: bounds)
+        }
+        if panel.frame != frame { panel.setFrame(frame, display: false) }
+        offset = contentOffset
+        panel.contentView?.layoutSubtreeIfNeeded()
+        panel.displayIfNeeded()
+    }
+
+    /// The tab or player itself on screen, with its margin.
+    private var contentFrame: CGRect? {
+        guard !detached, let bounds = currentScreen()?.visibleFrame else { return nil }
+        let size = expanded ? Self.playerSize(lyrics: MusicController.shared.lyricsOpen) : Self.tabSize
+        return Self.dockedFrame(size: size, side: side, centerY: placement.centerY, bounds: bounds)
+    }
+
+    private var contentOffset: CGFloat {
+        guard let panel, let contentFrame else { return 0 }
+        return panel.frame.midY - contentFrame.midY
+    }
+
+    /// Flush with the screen edge, and as near to `centerY` as fits.
+    static func dockedFrame(size: CGSize, side: MusicDockSide, centerY: Double?, bounds: CGRect) -> CGRect {
+        let size = CGSize(width: size.width + margin * 2, height: size.height + margin * 2)
+        let y = min(max((centerY ?? bounds.midY) - size.height / 2, bounds.minY), bounds.maxY - size.height)
+        // Whole points, or the content shifts by half of one when the window changes size.
+        return CGRect(origin: CGPoint(x: side == .left ? bounds.minX : bounds.maxX - size.width, y: y.rounded()), size: size)
+    }
+
+    private static func ballFrame(center: CGPoint, bounds: CGRect) -> CGRect {
+        let size = ballSize
+        let x = min(max(center.x - size.width / 2, bounds.minX), bounds.maxX - size.width)
+        let y = min(max(center.y - size.height / 2, bounds.minY), bounds.maxY - size.height)
+        return CGRect(origin: CGPoint(x: x, y: y), size: size)
+    }
+
+    // MARK: Dragging
 
     func dragDockedPlayer(translation: CGSize) {
-        guard !detached else { return }
+        guard !detached, let panel else { return }
         let outward = side == .left ? translation.width : -translation.width
         guard outward > 42 else { return }
-        if let panel {
-            placement.centerX = Double(panel.frame.midX)
-            placement.centerY = Double(panel.frame.midY)
-        }
-        detached = true
+        foldTask?.cancel()
+        shrinkTask?.cancel()
+        let mouse = NSEvent.mouseLocation
+        placement.centerX = mouse.x
+        placement.centerY = mouse.y
         placement.detached = true
         expanded = false
-        savePlacementForCurrentDisplay()
-        updateLayout()
-        moveBall(toMouse: true)
+        detached = true
+        panel.setFrame(CGRect(x: mouse.x - Self.ballSize.width / 2, y: mouse.y - Self.ballSize.height / 2,
+                              width: Self.ballSize.width, height: Self.ballSize.height), display: true)
+        followPointer()
     }
 
-    func endDockedDrag() {
-        // Not pulled far enough: nothing changed
-        guard detached else { return }
-        savePlacementForCurrentDisplay()
-    }
-
-    func moveBall(toMouse: Bool) {
-        guard detached, let panel, toMouse else { return }
+    /// Moves the ball with the pointer until the button is released. The view that started the drag may be gone by
+    /// then, and it moves along with the window, so its own gesture cannot be used for this.
+    func followPointer() {
+        guard detached, dragTask == nil, let panel else { return }
         let mouse = NSEvent.mouseLocation
-        let origin = CGPoint(x: mouse.x - panel.frame.width / 2, y: mouse.y - panel.frame.height / 2)
-        panel.setFrameOrigin(origin)
-        placement.centerX = Double(mouse.x)
-        placement.centerY = Double(mouse.y)
+        let grip = CGPoint(x: panel.frame.midX - mouse.x, y: panel.frame.midY - mouse.y)
+        dragTask = Task { [weak self] in
+            while !Task.isCancelled, NSEvent.pressedMouseButtons & 1 != 0 {
+                let mouse = NSEvent.mouseLocation
+                panel.setFrameOrigin(CGPoint(x: mouse.x + grip.x - panel.frame.width / 2, y: mouse.y + grip.y - panel.frame.height / 2))
+                try? await Task.sleep(for: .milliseconds(8))
+            }
+            self?.dragTask = nil
+            if !Task.isCancelled { self?.finishBallDrag() }
+        }
     }
 
-    func finishBallDrag() {
-        guard detached, let panel, let screen = screen(containing: panel.frame) else { return }
-        let center = panel.frame.midX
-        let leftDistance = abs(center - screen.visibleFrame.minX)
-        let rightDistance = abs(center - screen.visibleFrame.maxX)
-        if min(leftDistance, rightDistance) < 82 {
-            side = leftDistance < rightDistance ? .left : .right
-            placement.side = side
-            placement.detached = false
+    private func finishBallDrag() {
+        guard detached, let panel, let bounds = currentScreen()?.visibleFrame else { return }
+        placement.centerX = panel.frame.midX
+        placement.centerY = panel.frame.midY
+        let left = abs(panel.frame.midX - bounds.minX), right = abs(panel.frame.midX - bounds.maxX)
+        if min(left, right) < 82 {
+            side = left < right ? .left : .right
             placement.centerX = nil
-            placement.centerY = Double(panel.frame.midY)
             detached = false
             expanded = false
-            savePlacementForCurrentDisplay()
-            updateLayout()
-        } else {
-            savePlacementForCurrentDisplay()
         }
+        savePlacementForCurrentDisplay()
+        updateLayout()
     }
 
     private func makePanel() -> KeyPanel {
-        let panel = KeyPanel(contentRect: NSRect(origin: .zero, size: collapsedSize), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let panel = KeyPanel(contentRect: NSRect(origin: .zero, size: Self.tabSize), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.level = .floating
         panel.isOpaque = false
         panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.appearance = NSAppearance(named: .darkAqua)
         panel.hidesOnDeactivate = false
         panel.acceptsMouseMovedEvents = true
         panel.becomesKeyOnlyIfNeeded = true
@@ -134,46 +241,10 @@ struct MusicPlacement: Codable, Equatable, Sendable {
             panel.releaseKeyboard()
         }
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        panel.contentView = NSHostingView(rootView: MusicOverlayHost(music: MusicController.shared, window: self))
+        let host = NSHostingView(rootView: MusicOverlayHost(music: MusicController.shared, window: self))
+        host.sizingOptions = [] // the window's size is set here, not by the view
+        panel.contentView = host
         return panel
-    }
-
-    private func currentSize() -> CGSize {
-        if detached { return ballSize }
-        guard expanded else { return collapsedSize }
-        var size = playerSize
-        if MusicController.shared.lyricsOpen { size.height += lyricsExtraHeight }
-        return size
-    }
-
-    private func frame(for size: CGSize, screen: NSScreen) -> CGRect {
-        let bounds = screen.visibleFrame
-        if detached {
-            let center = CGPoint(
-                x: placement.centerX.map { CGFloat($0) } ?? bounds.midX,
-                y: placement.centerY.map { CGFloat($0) } ?? bounds.midY
-            )
-            let x = min(max(center.x - size.width / 2, bounds.minX), bounds.maxX - size.width)
-            let y = min(max(center.y - size.height / 2, bounds.minY), bounds.maxY - size.height)
-            return CGRect(origin: CGPoint(x: x, y: y), size: size)
-        }
-        let x = side == .left ? bounds.minX : bounds.maxX - size.width
-        let centerY = placement.centerY.map { CGFloat($0) } ?? bounds.midY
-        let y = min(max(centerY - size.height / 2, bounds.minY), bounds.maxY - size.height)
-        return CGRect(x: x, y: y, width: size.width, height: size.height)
-    }
-
-    private func setPanelFrame(_ panel: NSPanel, frame: CGRect) {
-        guard panel.frame != frame else { return }
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            panel.setFrame(frame, display: true)
-        } else {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.22
-                context.allowsImplicitAnimation = false
-                panel.animator().setFrame(frame, display: true)
-            }
-        }
     }
 
     private func currentScreen() -> NSScreen? {
@@ -232,7 +303,9 @@ struct MusicPlacement: Codable, Equatable, Sendable {
         hideTask?.cancel()
         let panel = panel ?? makePanel()
         self.panel = panel
-        panel.contentView = NSHostingView(rootView: SongPillView(track: track, kind: kind))
+        let host = NSHostingView(rootView: SongPillView(track: track, kind: kind))
+        host.sizingOptions = []
+        panel.contentView = host
         let size = CGSize(width: 292, height: 54)
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main ?? NSScreen.screens.first
         guard let frame = screen?.visibleFrame else { return }
@@ -255,6 +328,8 @@ struct MusicPlacement: Codable, Equatable, Sendable {
         panel.level = .statusBar
         panel.isOpaque = false
         panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.appearance = NSAppearance(named: .darkAqua)
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         return panel

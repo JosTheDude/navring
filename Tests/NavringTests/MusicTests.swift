@@ -10,6 +10,30 @@ import Testing
         #expect(item?.isOn != nil)
         #expect(item?.run != nil)
     }
+    /// The tab, the player and the player with lyrics share the screen edge, also next to a corner.
+    @Test(arguments: [MusicDockSide.left, .right], [nil, 40, 880, -500] as [Double?])
+    @MainActor func dockedPlayerStaysOnScreenAtItsEdge(side: MusicDockSide, centerY: Double?) {
+        let bounds = CGRect(x: 100, y: 0, width: 1400, height: 900)
+        for size in [MusicWindowController.tabSize, MusicWindowController.playerSize(lyrics: false), MusicWindowController.playerSize(lyrics: true)] {
+            let frame = MusicWindowController.dockedFrame(size: size, side: side, centerY: centerY, bounds: bounds)
+            #expect(bounds.contains(frame))
+            #expect(side == .left ? frame.minX == bounds.minX : frame.maxX == bounds.maxX)
+        }
+    }
+
+    /// The window has to follow the state, or the tab is drawn as large as the player.
+    @MainActor @Test func windowMatchesTheTabAfterFoldingQuickly() async throws {
+        let player = MusicWindowController()
+        player.present = { _ in }
+        player.show()
+        for value in [false, true, false, true, false] { player.setExpanded(value) }
+        try await Task.sleep(for: .milliseconds(900))
+        let margin = MusicWindowController.margin * 2, tab = MusicWindowController.tabSize
+        #expect(!player.expanded)
+        #expect(player.panel?.frame.size == CGSize(width: tab.width + margin, height: tab.height + margin))
+        #expect(player.offset == 0)
+    }
+
     @Test func lrcParsesSeveralTimestampsOnOneLine() {
         let parsed = LRCParser.parse("[00:10.00][01:05.50]Repeated line")
         #expect(parsed.isSynced)

@@ -76,6 +76,7 @@ struct MusicScrubber: View {
                     }
                 }
             )
+            .controlSize(.mini)
             .accessibilityLabel("Playback position")
             Text(timeString(duration))
                 .font(.caption2.monospacedDigit())
@@ -213,6 +214,22 @@ struct MusicLyricsView: View {
     }
 }
 
+/// The ring's own material, so the player looks like a part of it.
+struct MusicSurface: ViewModifier {
+    let radius: CGFloat
+    @ObservedObject private var look = Look.shared
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .circular)
+        content
+            .background(shape.fill(.black.opacity(look.material.darkening)))
+            .background(shape.fill(look.material.fill))
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(.white.opacity(0.14), lineWidth: 0.7))
+            .tint(look.accent)
+    }
+}
+
 struct MusicPlayerCard: View {
     let playback: MusicPlaybackSnapshot
     let position: TimeInterval
@@ -228,7 +245,16 @@ struct MusicPlayerCard: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                MusicArtworkView(title: playback.track?.title ?? "Music", artworkData: playback.track?.artworkData, size: 76)
+                if let track = playback.track {
+                    MusicArtworkView(title: track.title, artworkData: track.artworkData, size: 76)
+                } else {
+                    Image(systemName: "music.note")
+                        .font(.system(size: 26, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 76, height: 76)
+                        .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .accessibilityHidden(true)
+                }
                 VStack(alignment: .leading, spacing: 7) {
                     if let track = playback.track {
                         Text(track.title)
@@ -248,12 +274,18 @@ struct MusicPlayerCard: View {
                             toggleLyrics: onToggleLyrics
                         )
                     } else {
-                        Text("No music is playing")
+                        Text("Nothing is playing")
                             .font(.headline)
-                        Text("Start Music or Spotify")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Spacer(minLength: 0)
+                        HStack(spacing: 8) {
+                            ForEach(MusicPlayerKind.allCases, id: \.self) { kind in
+                                if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: kind.bundleIdentifier) {
+                                    Button("Open \(kind.title)") {
+                                        NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration())
+                                    }
+                                }
+                            }
+                        }
+                        .controlSize(.small)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -266,26 +298,23 @@ struct MusicPlayerCard: View {
                     .frame(height: 210)
             }
         }
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(.white.opacity(0.14)))
     }
 }
 
 struct MusicTabView: View {
     let playing: Bool
+    @ObservedObject private var look = Look.shared
 
     var body: some View {
         VStack(spacing: 7) {
             Image(systemName: playing ? "waveform" : "music.note")
                 .font(.system(size: 13, weight: .semibold))
             Circle()
-                .fill(playing ? Color.green : Color.secondary.opacity(0.5))
+                .fill(playing ? look.accent : Color.secondary.opacity(0.5))
                 .frame(width: 5, height: 5)
         }
         .foregroundStyle(.primary)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.regularMaterial, in: Capsule(style: .circular))
-        .overlay(Capsule(style: .circular).strokeBorder(.white.opacity(0.14)))
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel("Music player")
     }
 }
@@ -337,8 +366,7 @@ struct SongPillView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .frame(width: 280, alignment: .leading)
-        .background(.regularMaterial, in: Capsule(style: .circular))
-        .overlay(Capsule(style: .circular).strokeBorder(.white.opacity(0.14)))
+        .modifier(MusicSurface(radius: 25))
         .accessibilityElement(children: .combine)
     }
 }
@@ -347,24 +375,51 @@ struct MusicOverlayHost: View {
     @ObservedObject var music: MusicController
     @ObservedObject var window: MusicWindowController
 
-    var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.5)) { timeline in
-            content(at: timeline.date)
-        }
-    }
+    private var edge: Alignment { window.side == .right ? .trailing : .leading }
 
-    @ViewBuilder
-    private func content(at date: Date) -> some View {
+    var body: some View {
         if window.detached {
             MusicBallView(playback: music.playback, playPause: music.playPause)
                 .padding(4)
-                .gesture(ballDrag)
-        } else if window.expanded {
-            HStack(spacing: 0) {
-                if window.side == .right { dragHandle }
+                // Wins over the button in the middle, which still gets plain clicks.
+                .highPriorityGesture(DragGesture(minimumDistance: 4).onChanged { _ in window.followPointer() })
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            docked
+        }
+    }
+
+    /// One surface that grows from the tab into the player. It is never replaced, so hovering has nothing to lose.
+    private var docked: some View {
+        let size = window.expanded ? MusicWindowController.playerSize(lyrics: music.lyricsOpen) : MusicWindowController.tabSize
+        return ZStack(alignment: edge) {
+            MusicTabView(playing: music.playback.state == .playing)
+                .frame(width: MusicWindowController.tabSize.width)
+                .opacity(window.expanded ? 0 : 1)
+                .accessibilityHidden(window.expanded)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { window.setExpanded(true) }
+            if window.expanded {
+                player.transition(.opacity)
+            }
+        }
+        .frame(width: size.width, height: size.height, alignment: edge)
+        .modifier(MusicSurface(radius: window.expanded ? 20 : MusicWindowController.tabSize.width / 2))
+        .contentShape(Rectangle())
+        .onHover { window.hover($0) }
+        .padding(MusicWindowController.margin)
+        .offset(y: window.offset)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: edge)
+        .animation(.spring(response: 0.34, dampingFraction: 0.82), value: music.lyricsOpen)
+    }
+
+    private var player: some View {
+        HStack(spacing: 0) {
+            if window.side == .right { dragHandle }
+            TimelineView(.periodic(from: .now, by: 0.5)) { timeline in
                 MusicPlayerCard(
                     playback: music.playback,
-                    position: music.playback.position(at: date),
+                    position: music.playback.position(at: timeline.date),
                     lyricsOpen: music.lyricsOpen,
                     lyricsState: music.lyricsState,
                     onSeek: music.seek,
@@ -374,41 +429,23 @@ struct MusicOverlayHost: View {
                     onToggleLyrics: { music.lyricsOpen.toggle() },
                     onAllowLyrics: music.allowLyrics
                 )
-                .padding(5)
-                if window.side == .left { dragHandle }
             }
-            .onHover { window.setExpanded($0) }
-        } else {
-            MusicTabView(playing: music.playback.state == .playing)
-                .padding(4)
-                .onHover { window.setExpanded($0) }
-                .accessibilityAddTraits(.isButton)
-                .accessibilityAction { window.setExpanded(true) }
+            if window.side == .left { dragHandle }
         }
+        // Full size from the start: the surface uncovers it instead of squeezing it.
+        .frame(width: MusicWindowController.playerSize(lyrics: false).width)
     }
 
     private var dragHandle: some View {
-        VStack {
-            Capsule()
-                .fill(.secondary.opacity(0.7))
-                .frame(width: 4, height: 34)
-        }
-        .frame(width: 16)
-        .contentShape(Rectangle())
-        .gesture(dockedDrag)
-        .accessibilityLabel("Drag player away from the edge")
-    }
-
-    private var dockedDrag: some Gesture {
-        DragGesture(minimumDistance: 4)
-            .onChanged { value in window.dragDockedPlayer(translation: value.translation) }
-            .onEnded { _ in window.endDockedDrag() }
-    }
-
-    private var ballDrag: some Gesture {
-        DragGesture(minimumDistance: 2)
-            .onChanged { _ in window.moveBall(toMouse: true) }
-            .onEnded { _ in window.finishBallDrag() }
+        Capsule(style: .circular)
+            .fill(.secondary.opacity(0.7))
+            .frame(width: 4, height: 34)
+            .frame(width: 16)
+            .frame(height: 122)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .global).onChanged { window.dragDockedPlayer(translation: $0.translation) })
+            .frame(maxHeight: .infinity, alignment: .top)
+            .accessibilityLabel("Drag player away from the edge")
     }
 }
 
@@ -455,7 +492,7 @@ struct MusicSettingsView: View {
                     .foregroundStyle(.secondary)
             }
             Section("Player") {
-                Text("Hover the edge tab to open the player. Drag its grip away from the screen edge to make a floating ball, then drop it near either edge to dock it again. Play, next and previous are also slices in the Starter ring, under Utilities.")
+                Text("The player folds into a tab at the screen edge. Hover the tab to open it. Drag its grip away from the screen edge to make a floating ball, then drop it near either edge to dock it again. Play, next and previous are also slices in the Starter ring, under Utilities.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

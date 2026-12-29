@@ -6,7 +6,7 @@ import SwiftUI
     @Published private(set) var playback: MusicPlaybackSnapshot = .inactive(.appleMusic)
     @Published private(set) var lyricsState: LyricsLoadState = .idle
     @Published var lyricsOpen = false {
-        didSet { MusicWindowController.shared.updateLayout() }
+        didSet { MusicWindowController.shared.lyricsChanged() }
     }
 
     private var observers: [NSObjectProtocol] = []
@@ -28,7 +28,7 @@ import SwiftUI
             }
             observers.append(observer)
         }
-        refreshInitially()
+        refresh()
     }
 
     func stop() {
@@ -43,18 +43,34 @@ import SwiftUI
 
     func toggleVisible() {
         MusicWindowController.shared.toggle()
+        if isVisible { refreshSoon() }
+    }
+
+    func openForKeyboard() {
+        MusicWindowController.shared.openForKeyboard()
+        refreshSoon()
+    }
+
+    /// Asking a player can hold everything up for a moment, so the window gets to open first.
+    private func refreshSoon() {
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(450))
+            self?.refresh()
+        }
     }
 
     var isVisible: Bool {
         MusicWindowController.shared.isVisible
     }
 
-    private func refreshInitially() {
+    private func refresh() {
         let snapshots = MusicPlayerKind.allCases.compactMap { MusicScriptBridge.query($0) }
         if let playing = snapshots.first(where: { $0.state == .playing }) {
             updatePlayback(playing, announceSong: false)
         } else if let active = snapshots.first(where: { $0.track != nil }) {
             updatePlayback(active, announceSong: false)
+        } else {
+            updatePlayback(.inactive(playback.kind), announceSong: false)
         }
     }
 
