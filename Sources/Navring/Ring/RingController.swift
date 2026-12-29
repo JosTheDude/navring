@@ -1,6 +1,5 @@
 import AppKit
 import CoreGraphics
-import UniformTypeIdentifiers
 
 @MainActor final class RingController {
     static let shared = RingController()
@@ -20,14 +19,17 @@ import UniformTypeIdentifiers
         var visibleItems: [RingItem] { RingLayoutPlan.page(allItems, index: pageIndex) }
     }
 
+    /// A drop outlives its ring: promised files can take a while to arrive.
     private final class PendingDrop {
         let item: RingItem
+        var context: RingContext
         let resolution: DropResolution
         var dragEnded = false
-        var executed = false
+        var card: Toast?
 
-        init(item: RingItem, resolution: DropResolution) {
+        init(item: RingItem, context: RingContext, resolution: DropResolution) {
             self.item = item
+            self.context = context
             self.resolution = resolution
         }
     }
@@ -35,6 +37,13 @@ import UniformTypeIdentifiers
     private enum PageControl {
         case previous
         case next
+    }
+
+    private enum HoverTarget: Equatable {
+        case slice(String)
+        case page(PageControl)
+        case centre
+        case outside
     }
 
     private(set) var mode = Mode.none
@@ -49,14 +58,20 @@ import UniformTypeIdentifiers
     private var machine = RingGestureMachine()
     private var monitors: [Any] = []
     private var pollTimer: Timer?
+    private var lastKeyDowns = CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown)
     private var holdTimer: Timer?
     private var started = false
     private var dragPasteboardBaseline: Int?
     private var dragTrackingTimer: Timer?
     private var hoverTask: Task<Void, Never>?
-    private var pendingDrop: PendingDrop?
+    private var hoverTarget: HoverTarget?
+    private var pendingDrops: [PendingDrop] = []
     private var centrePopConsumedMouseDown = false
     private var closing = false
+    private var pressedInRing = false
+    private var pressWasTooSoon = false
+    private var aim = RingAim()
+    private var aimsAtSlice: Bool { aim.isDeliberate(at: NSEvent.mouseLocation, now: ProcessInfo.processInfo.systemUptime) }
 
     private init() {}
 
@@ -176,18 +191,32 @@ import UniformTypeIdentifiers
             installKeyAndFlagMonitors()
             return
         }
+        // Counters catch a key pressed and released between two polls.
+        let keyDowns = CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown)
+        let keyWasPressed = keyDowns != lastKeyDowns
+        lastKeyDowns = keyDowns
+        // Before the modifiers: when both changed since the last look, a shortcut was typed and must not run a slice.
+        if keyWasPressed, panel?.isKeyWindow != true { handleMachineInput(.otherKeyDown) }
         handleModifiers(ModifierState(CGEventSource.flagsState(.combinedSessionState)), eventDriven: false)
-        let effects = machine.handle(.tick(ProcessInfo.processInfo.systemUptime))
-        handle(effects: effects)
+        if panel?.isKeyWindow == true { return }
         if isOpen, CGEventSource.keyState(.combinedSessionState, key: 53) {
             handleMachineInput(.escape)
+            return
         }
-        guard ModifierState(CGEventSource.flagsState(.combinedSessionState)).isExactlyOptionCommand else { return }
-        if NSEvent.pressedMouseButtons != 0 {
-            handleMachineInput(.otherMouseDown)
-        } else if anotherNonModifierKeyIsDown() {
-            handleMachineInput(.otherKeyDown)
+        if ModifierState(CGEventSource.flagsState(.combinedSessionState)).isExactlyOptionCommand {
+            if keyWasPressed || anotherNonModifierKeyIsDown() { handleMachineInput(.otherKeyDown) }
         }
+        tick()
+    }
+
+    private func tick() {
+        cancelHoldIfButtonIsDown()
+        handleMachineInput(.tick(ProcessInfo.processInfo.systemUptime))
+    }
+
+    /// A button pressed before the two keys sends no event during the hold.
+    private func cancelHoldIfButtonIsDown() {
+        if machine.isHoldingStarter, NSEvent.pressedMouseButtons != 0 { handleMachineInput(.otherMouseDown) }
     }
 
     private func anotherNonModifierKeyIsDown() -> Bool {
@@ -203,16 +232,13 @@ import UniformTypeIdentifiers
         machine.holdDelay = RingSettings.shared.holdDelay
         let effects = machine.handle(.modifiers(modifiers, at: ProcessInfo.processInfo.systemUptime))
         handle(effects: effects)
+        cancelHoldIfButtonIsDown()
         if eventDriven {
             holdTimer?.invalidate()
             holdTimer = nil
             if machine.isHoldingStarter {
                 let timer = Timer(timeInterval: RingSettings.shared.holdDelay + 0.02, repeats: false) { [weak self] _ in
-                    Task { @MainActor in
-                        guard let self else { return }
-                        let effects = self.machine.handle(.tick(ProcessInfo.processInfo.systemUptime))
-                        self.handle(effects: effects)
-                    }
+                    Task { @MainActor in self?.tick() }
                 }
                 RunLoop.main.add(timer, forMode: .common)
                 holdTimer = timer
@@ -236,17 +262,12 @@ import UniformTypeIdentifiers
         dragTrackingTimer = nil
         handleMachineInput(.mouseUp(at: ProcessInfo.processInfo.systemUptime))
         if mode == .drag {
-            if let pendingDrop {
-                // performDragOperation and the global mouse-up can race draggingEnded on some sources.
-                // Once the button is up the session is over, so this is also the fallback end signal.
-                pendingDrop.dragEnded = true
-                finishPendingDropIfReady()
-            } else {
-                // Give performDragOperation the same run-loop turn when the mouse-up observer wins the race.
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, self.mode == .drag, self.pendingDrop == nil else { return }
-                    self.closeRing()
-                }
+            // The drop itself arrives from the other app's process, after this. draggingEnded normally closes the
+            // ring; this covers drags that never entered it.
+            let ring = panel
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                guard let self, self.mode == .drag, self.panel === ring else { return }
+                self.draggingEnded()
             }
         }
     }
@@ -272,6 +293,8 @@ import UniformTypeIdentifiers
 
     private func handleLeftMouseDragged(at point: CGPoint, dragPasteboardChangeCount: Int) {
         guard let baseline = dragPasteboardBaseline else { return }
+        // Key events are not always delivered while another app runs a drag.
+        handleModifiers(ModifierState(NSEvent.modifierFlags), eventDriven: false)
         handleMachineInput(.mouseDragged(
             at: ProcessInfo.processInfo.systemUptime,
             point: point,
@@ -313,7 +336,7 @@ import UniformTypeIdentifiers
 
     private func openDragRing(at point: CGPoint) {
         guard mode == .none, !RingSettings.shared.isPaused else { return }
-        let dragged = inferredDraggedURLs()
+        let dragged = DropResolution.announcedURLs(from: NSPasteboard(name: .drag))
         guard !dragged.isEmpty else { return }
         openRing(kind: RingKind.ring(for: dragged), urls: dragged, at: point, mode: .drag)
     }
@@ -339,8 +362,10 @@ import UniformTypeIdentifiers
         contextPoint = point
         frontApp = NSWorkspace.shared.frontmostApplication
         highlightedID = nil
-        pendingDrop = nil
+        hoverTarget = nil
         closing = false
+        pressedInRing = false
+        aim = RingAim(point: NSEvent.mouseLocation)
 
         let plan = RingLayoutEngine.plan(
             kind: kind,
@@ -355,7 +380,8 @@ import UniformTypeIdentifiers
         let panel = RingPanel(initialView: visualView(presented: false))
         wire(panel: panel)
         self.panel = panel
-        panel.show(centredAt: centre)
+        // While Option and Command are held the front app keeps the keyboard, so its shortcuts still reach it.
+        panel.show(centredAt: centre, takesKeyboard: mode == .starter && !starterOpenedByGesture)
         DispatchQueue.main.async { [weak self] in
             self?.updatePanel(presented: true)
         }
@@ -387,34 +413,10 @@ import UniformTypeIdentifiers
         }
     }
 
-    private func inferredDraggedURLs() -> [URL] {
-        let pasteboard = NSPasteboard(name: .drag)
-        let fileURLs = DropResolution.fileURLs(from: pasteboard)
-        if !fileURLs.isEmpty { return fileURLs }
-        let types = Set(pasteboard.types ?? [])
-        if let imageType = DropResolution.imagePasteboardTypes.first(where: { types.contains($0.type) }) {
-            return [URL(fileURLWithPath: "/tmp/dragged-image.\(imageType.ext)")]
-        }
-        if (pasteboard.pasteboardItems ?? []).contains(where: { DropResolution.linkString(from: $0) != nil }) {
-            return [URL(fileURLWithPath: "/tmp/dragged-link.webloc")]
-        }
-        if !NSFilePromiseReceiver.readableDraggedTypes.isEmpty,
-           types.contains(where: { NSFilePromiseReceiver.readableDraggedTypes.contains($0.rawValue) }),
-           let receivers = pasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self], options: nil) as? [NSFilePromiseReceiver] {
-            let promised = receivers.map { receiver in
-                let typeIdentifier = receiver.fileTypes.first
-                let ext = typeIdentifier.flatMap { UTType($0)?.preferredFilenameExtension } ?? "promise"
-                return URL(fileURLWithPath: "/tmp/promised-file.\(ext)")
-            }
-            if !promised.isEmpty { return promised }
-            return [URL(fileURLWithPath: "/tmp/promised-file")]
-        }
-        return []
-    }
-
     private func finderSelectionURLs() -> [URL] {
         guard !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").isEmpty else { return [] }
         let source = """
+        with timeout of 3 seconds
         tell application "Finder"
             set selectedItems to selection as alias list
             set output to {}
@@ -423,19 +425,21 @@ import UniformTypeIdentifiers
             end repeat
             return output
         end tell
+        end timeout
         """
         guard let script = NSAppleScript(source: source) else { return [] }
         var error: NSDictionary?
         let result = script.executeAndReturnError(&error)
         guard error == nil else { return [] }
-        var urls: [URL] = []
-        for index in 1...result.numberOfItems {
-            guard let item = result.atIndex(index) else { continue }
-            if let path = item.stringValue, path.hasPrefix("/") {
-                urls.append(URL(fileURLWithPath: path))
-            }
+        return Self.fileURLs(from: result)
+    }
+
+    static func fileURLs(from list: NSAppleEventDescriptor) -> [URL] {
+        // Descriptor lists count from 1, and the list is empty when nothing is selected.
+        stride(from: 1, through: list.numberOfItems, by: 1).compactMap { index in
+            guard let path = list.atIndex(index)?.stringValue, path.hasPrefix("/") else { return nil }
+            return URL(fileURLWithPath: path)
         }
-        return urls
     }
 
     // MARK: Pointer and keyboard interaction
@@ -450,61 +454,61 @@ import UniformTypeIdentifiers
 
     private func updatePointer(_ point: CGPoint) {
         guard mode != .none, !closing else { return }
+        let target = hoverTarget(at: point)
+        // A drag held still reports the same place many times a second, which must not restart the hover delay.
+        guard target != hoverTarget else { return }
         hoverTask?.cancel()
-        if let control = pageControl(at: point) {
-            highlightedID = nil
-            schedulePageControl(control)
-            updatePanel(presented: true)
-            return
-        }
-        let hit = RingGeometry.hit(
-            at: point,
-            centre: RingOverlayView.centre,
-            count: visibleItems().count,
-            innerRadius: RingOverlayView.hitInnerRadius(for: Look.shared.style),
-            outerRadius: RingOverlayView.hitOuterRadius
-        )
-        switch hit {
-        case let .slice(index):
-            let items = visibleItems()
-            guard items.indices.contains(index) else { return }
-            highlightedID = items[index].id
-            scheduleOpenChildren(items[index])
-        case .centre:
-            highlightedID = nil
+        hoverTarget = target
+        highlightedID = nil
+        switch target {
+        case let .slice(id):
+            highlightedID = id
+            if let item = item(id: id), hasChildren(item) {
+                afterHover(milliseconds: 430) { $0.openChildren(of: item) }
+            }
+        case let .page(control):
+            afterHover(milliseconds: 600) { $0.changePage(control == .next ? 1 : -1) }
         case .outside:
-            highlightedID = nil
-            if levels.count > 1, mode == .drag { schedulePopLevel() }
+            if levels.count > 1, mode == .drag { afterHover(milliseconds: 280) { $0.popLevel() } }
+        case .centre:
+            break
         }
         updatePanel(presented: true)
     }
 
-    private func scheduleOpenChildren(_ item: RingItem) {
-        guard hasChildren(item) else { return }
-        let id = item.id
-        hoverTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(430))
-            guard !Task.isCancelled, let self, self.highlightedID == id else { return }
-            self.openChildren(of: item)
+    private func hoverTarget(at point: CGPoint) -> HoverTarget {
+        if let control = pageControl(at: point) { return .page(control) }
+        switch hit(at: point) {
+        case let .slice(index):
+            let items = visibleItems()
+            return items.indices.contains(index) ? .slice(items[index].id) : .outside
+        case .centre: return .centre
+        case .outside: return .outside
         }
     }
 
-    private func schedulePopLevel() {
+    private func afterHover(milliseconds: Int, _ action: @escaping @MainActor (RingController) -> Void) {
         hoverTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(280))
-            guard !Task.isCancelled, let self, self.levels.count > 1 else { return }
-            self.levels.removeLast()
-            self.highlightedID = nil
-            self.updatePanel(presented: true)
+            try? await Task.sleep(for: .milliseconds(milliseconds))
+            // The slices must not change between press and release
+            guard !Task.isCancelled, let self, !self.pressedInRing else { return }
+            action(self)
         }
     }
 
-    private func schedulePageControl(_ control: PageControl) {
-        hoverTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(280))
-            guard !Task.isCancelled, let self else { return }
-            self.changePage(control == .next ? 1 : -1)
-        }
+    /// The slices under the pointer changed, so the next pointer report starts a new hover.
+    private func slicesChanged() {
+        hoverTask?.cancel()
+        hoverTarget = nil
+        highlightedID = nil
+        aim = RingAim(point: NSEvent.mouseLocation, changedAt: ProcessInfo.processInfo.systemUptime)
+        updatePanel(presented: true)
+    }
+
+    private func popLevel() {
+        guard levels.count > 1 else { return }
+        levels.removeLast()
+        slicesChanged()
     }
 
     private func pageControl(at point: CGPoint) -> PageControl? {
@@ -518,19 +522,21 @@ import UniformTypeIdentifiers
         guard mode == .starter else { return }
         starterOpenedByGesture = false
         centrePopConsumedMouseDown = false
+        hoverTask?.cancel()
+        pressedInRing = true
+        pressWasTooSoon = aim.isTooSoon(now: ProcessInfo.processInfo.systemUptime)
         if let control = pageControl(at: point) {
             changePage(control == .next ? 1 : -1)
             return
         }
         if case .centre = hit(at: point), levels.count > 1 {
-            levels.removeLast()
-            highlightedID = nil
+            popLevel()
             centrePopConsumedMouseDown = true
-            updatePanel(presented: true)
         }
     }
 
     private func mouseUpInRing(_ point: CGPoint) {
+        pressedInRing = false
         guard mode == .starter else { return }
         if centrePopConsumedMouseDown {
             centrePopConsumedMouseDown = false
@@ -538,7 +544,12 @@ import UniformTypeIdentifiers
         }
         if pageControl(at: point) != nil { return }
         switch hit(at: point) {
-        case .slice:
+        case let .slice(index):
+            guard !pressWasTooSoon else { return }
+            // The arrow keys may have moved the highlight away from the pointer.
+            let items = visibleItems()
+            guard items.indices.contains(index) else { return }
+            highlightedID = items[index].id
             activateHighlighted()
         case .centre:
             if levels.count == 1 { closeRing() }
@@ -576,9 +587,7 @@ import UniformTypeIdentifiers
             return true
         case 126:
             if levels.count > 1 {
-                levels.removeLast()
-                highlightedID = nil
-                updatePanel(presented: true)
+                popLevel()
             } else {
                 changePage(-1)
             }
@@ -606,18 +615,22 @@ import UniformTypeIdentifiers
         guard var level = levels.last, level.pageCount > 1 else { return }
         level.pageIndex = (level.pageIndex + delta + level.pageCount) % level.pageCount
         levels[levels.count - 1] = level
-        highlightedID = nil
-        updatePanel(presented: true)
+        slicesChanged()
     }
 
     private func finishStarterRelease() {
         guard mode == .starter, starterOpenedByGesture else { return }
         if let panel {
             let windowPoint = panel.convertPoint(fromScreen: NSEvent.mouseLocation)
+            // Compare afresh: an arrow key may have moved the highlight since the pointer last did.
+            if highlightedID == nil { hoverTarget = nil }
             updatePointer(panel.container.convert(windowPoint, from: nil))
         }
-        if highlightedID != nil {
-            activateHighlighted()
+        starterOpenedByGesture = false
+        if highlightedID != nil, aimsAtSlice || aim.changedAt > 0 {
+            if aimsAtSlice { activateHighlighted() }
+            // Still open means a second level opened: from here it can be used with the keyboard.
+            if mode == .starter { panel?.takeKeyboard() }
         } else {
             closeRing()
         }
@@ -631,12 +644,10 @@ import UniformTypeIdentifiers
 
     private func openChildren(of item: RingItem) {
         guard hasChildren(item) else { return }
-        let context = RingContext(urls: urls, ring: kind, point: contextPoint, frontApp: frontApp)
-        let eligible = RingLayoutEngine.eligibleChildren(of: item, context: context)
+        let eligible = RingLayoutEngine.eligibleChildren(of: item, context: context())
         guard !eligible.isEmpty else { return }
         levels.append(RingLevel(parentTitle: item.title, allItems: eligible))
-        highlightedID = nil
-        updatePanel(presented: true)
+        slicesChanged()
     }
 
     private func activateHighlighted() {
@@ -649,16 +660,16 @@ import UniformTypeIdentifiers
             return
         }
         guard item.run != nil else { return }
-        run(item, urls: urls)
+        let context = context()
+        // Run once the ring is gone: it holds the keyboard, and it would show in a screenshot.
+        closeRing { item.run?(context) }
     }
 
-    private func run(_ item: RingItem, urls runURLs: [URL]) {
-        let context = RingContext(urls: runURLs, ring: kind, point: contextPoint, frontApp: frontApp)
-        closeRing()
-        item.run?(context)
+    private func context() -> RingContext {
+        RingContext(urls: urls, ring: kind, point: contextPoint, frontApp: frontApp)
     }
 
-    func closeRing(animated: Bool = true) {
+    func closeRing(animated: Bool = true, completion: @escaping @MainActor () -> Void = {}) {
         guard let panel else { return }
         guard !closing else { return }
         closing = true
@@ -667,23 +678,21 @@ import UniformTypeIdentifiers
         starterOpenedByGesture = false
         mode = .none
         highlightedID = nil
+        hoverTarget = nil
         levels.removeAll()
         urls.removeAll()
-        pendingDrop = nil
         if animated {
             panel.update(view: visualView(presented: false, empty: true))
         }
         self.panel = nil
-        panel.dismiss(animated: animated) {
-            // The panel owns its hosting view; ordering it out is sufficient.
-        }
+        panel.dismiss(animated: animated, completion: completion)
     }
 
     // MARK: Drop destination
 
     private func dragOperation(for info: NSDraggingInfo) -> NSDragOperation {
         guard mode == .drag,
-              info.draggingSourceOperationMask.contains(.copy),
+              info.draggingSourceOperationMask.contains(.copy), aimsAtSlice,
               let item = item(id: highlightedID),
               item.run != nil else { return [] }
         return .copy
@@ -691,36 +700,50 @@ import UniformTypeIdentifiers
 
     private func performDrop(_ info: NSDraggingInfo) -> Bool {
         guard mode == .drag, !closing, info.draggingSourceOperationMask.contains(.copy) else { return false }
-        guard let item = item(id: highlightedID), item.run != nil else { return false }
+        guard aimsAtSlice, let item = item(id: highlightedID), item.run != nil else { return false }
         let folder = DropResolution.newDropFolder()
         let resolution = DropResolution(pasteboard: info.draggingPasteboard, folder: folder) { [weak self] _ in
-            self?.finishPendingDropIfReady()
+            self?.finishDrops()
         }
-        pendingDrop = PendingDrop(item: item, resolution: resolution)
+        pendingDrops.append(PendingDrop(item: item, context: context(), resolution: resolution))
         return true
     }
 
     private func draggingEnded() {
-        if let pendingDrop {
-            pendingDrop.dragEnded = true
-            finishPendingDropIfReady()
-        } else if mode == .drag {
-            closeRing()
+        for drop in pendingDrops where !drop.dragEnded {
+            drop.dragEnded = true
+            guard case .running = drop.resolution.state else { continue }
+            let card = ToastCenter.shared.add("Receiving the dropped file")
+            card.cancel = { [weak self, weak card, weak drop] in
+                if let card { ToastCenter.shared.remove(card) }
+                self?.pendingDrops.removeAll { $0 === drop }
+            }
+            drop.card = card
         }
+        if mode == .drag { closeRing() }
+        finishDrops()
     }
 
-    private func finishPendingDropIfReady() {
-        guard let pending = pendingDrop, pending.dragEnded, !pending.executed else { return }
-        switch pending.resolution.state {
-        case .running:
-            return
-        case let .failed(message):
-            pending.executed = true
-            closeRing()
-            Jobs.fail(message)
-        case let .finished(resolvedURLs):
-            pending.executed = true
-            run(pending.item, urls: resolvedURLs)
+    private func finishDrops() {
+        for drop in pendingDrops where drop.dragEnded {
+            switch drop.resolution.state {
+            case .running:
+                continue
+            case let .failed(message):
+                if let card = drop.card { card.fail(message) } else { Jobs.fail(message) }
+            case let .finished(urls):
+                if let card = drop.card { ToastCenter.shared.remove(card) }
+                // The ring was chosen from what the drag announced. What arrived can be something else.
+                let ring = RingKind.ring(for: urls)
+                guard drop.item.accepts(urls), ring == drop.context.ring || drop.item.rings.contains(ring) else {
+                    Jobs.fail("\(drop.item.title) can't use what was dropped.")
+                    break
+                }
+                drop.context.urls = urls
+                drop.context.ring = ring
+                drop.item.run?(drop.context)
+            }
+            pendingDrops.removeAll { $0 === drop }
         }
     }
 

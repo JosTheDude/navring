@@ -1,9 +1,23 @@
-import CoreGraphics
+import Foundation
 
 enum RingHit: Equatable {
     case outside
     case centre
     case slice(Int)
+}
+
+/// Whether the pointer was brought to a slice, or the slice only appeared under it: when a level opens, or when a ring
+/// near the screen edge is moved inwards.
+struct RingAim {
+    var point = CGPoint.zero
+    /// Zero until the slices change for the first time.
+    var changedAt: TimeInterval = 0
+
+    func isTooSoon(now: TimeInterval) -> Bool { now - changedAt < 0.3 }
+
+    func isDeliberate(at pointer: CGPoint, now: TimeInterval) -> Bool {
+        !isTooSoon(now: now) && hypot(pointer.x - point.x, pointer.y - point.y) >= 8
+    }
 }
 
 /// Pure radial geometry. Angles are clockwise from twelve o'clock in a flipped (y-down) view.

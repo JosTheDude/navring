@@ -73,10 +73,11 @@ struct LiquidRimShape: Shape {
             outer.append(CGPoint(x: centre.x + sin(angle) * radius, y: centre.y - cos(angle) * radius))
             inner.append(CGPoint(x: centre.x + sin(angle) * innerRadius, y: centre.y - cos(angle) * innerRadius))
         }
+        // Two closed loops in opposite directions, so the outline has no seam at the top.
         var path = Path()
-        path.move(to: outer[0])
-        for point in outer.dropFirst() { path.addLine(to: point) }
-        for point in inner.reversed() { path.addLine(to: point) }
+        path.addLines(outer)
+        path.closeSubpath()
+        path.addLines(inner.reversed())
         path.closeSubpath()
         return path
     }
@@ -299,7 +300,7 @@ struct RingOverlayView: View {
                 RingRadialSeparatorShape(angle: boundary, innerRadius: 123, outerRadius: 179)
                     .stroke(.white.opacity(0.09), lineWidth: 0.55)
             }
-            splitSliceContent(iconRadius: 133, labelRadius: 176, width: 56, iconSize: 21)
+            sliceContent(radius: 151, width: showsLabels ? 60 : 46, iconSize: 20)
         }
     }
 

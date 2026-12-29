@@ -12,7 +12,7 @@ import UniformTypeIdentifiers
             return
         }
         let size = CGSize(width: 900, height: 600)
-        let window = NSWindow(
+        let window = EscapableWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
@@ -133,6 +133,8 @@ struct GeneralSettingsView: View {
                     HStack {
                         Text("0.3").font(.caption).foregroundStyle(.secondary)
                         Slider(value: $settings.holdDelay, in: 0.3...1.2, step: 0.05)
+                            .accessibilityLabel("Hold delay")
+                            .accessibilityValue("\(settings.holdDelay.formatted(.number.precision(.fractionLength(2)))) seconds")
                         Text("1.2").font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -566,7 +568,7 @@ private extension NSColor {
         let digits = hex.hasPrefix("#") ? String(hex.dropFirst()) : hex
         guard digits.count == 6, let number = UInt32(digits, radix: 16) else { return nil }
         self.init(
-            calibratedRed: CGFloat(number >> 16 & 255) / 255,
+            srgbRed: CGFloat(number >> 16 & 255) / 255,
             green: CGFloat(number >> 8 & 255) / 255,
             blue: CGFloat(number & 255) / 255,
             alpha: 1
@@ -575,6 +577,6 @@ private extension NSColor {
 
     var hexString: String? {
         guard let rgb = usingColorSpace(.sRGB) else { return nil }
-        return String(format: "#%02X%02X%02X", Int(rgb.redComponent * 255), Int(rgb.greenComponent * 255), Int(rgb.blueComponent * 255))
+        return String(format: "#%02X%02X%02X", Int((rgb.redComponent * 255).rounded()), Int((rgb.greenComponent * 255).rounded()), Int((rgb.blueComponent * 255).rounded()))
     }
 }

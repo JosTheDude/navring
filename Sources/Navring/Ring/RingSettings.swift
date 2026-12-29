@@ -181,8 +181,8 @@ enum CustomIconProvider {
         case .app, .folder:
             image = resized(NSWorkspace.shared.icon(forFile: slice.payload), side: 64)
         case .website:
-            guard let url = URL(string: slice.payload), let host = url.host else { return nil }
-            let file = cacheFile(host: host)
+            guard let url = URL(string: slice.payload), url.host != nil else { return nil }
+            let file = cacheFile(for: url)
             guard let data = try? Data(contentsOf: file) else { return nil }
             image = decodeIcon(data).flatMap { resized($0, side: 64) }
         case .shortcut:
@@ -196,10 +196,10 @@ enum CustomIconProvider {
         guard slice.kind == .website,
               let url = URL(string: slice.payload),
               url.scheme?.lowercased() == "https",
-              let host = url.host else { return }
-        let file = cacheFile(host: host)
+              url.host != nil,
+              let iconURL = URL(string: "/favicon.ico", relativeTo: url)?.absoluteURL else { return }
+        let file = cacheFile(for: url)
         guard !FileManager.default.fileExists(atPath: file.path) else { return }
-        guard let iconURL = URL(string: "https://\(host)/favicon.ico") else { return }
         Task.detached(priority: .utility) {
             guard let data = await Self.downloadLimited(iconURL, maximumBytes: 512 * 1024),
                   Self.decodeIcon(data) != nil else { return }
@@ -208,8 +208,9 @@ enum CustomIconProvider {
         }
     }
 
-    private static func cacheFile(host: String) -> URL {
-        let safe = host.replacingOccurrences(of: "[^A-Za-z0-9.-]", with: "", options: .regularExpression)
+    private static func cacheFile(for url: URL) -> URL {
+        let site = (url.host ?? "") + (url.port.map { "-\($0)" } ?? "")
+        let safe = site.replacingOccurrences(of: "[^A-Za-z0-9.-]", with: "", options: .regularExpression)
         return cacheFolder.appendingPathComponent(safe + ".icon")
     }
 
@@ -217,7 +218,7 @@ enum CustomIconProvider {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
         request.setValue("Navring/0.1", forHTTPHeaderField: "User-Agent")
         do {
-            let (bytes, response) = try await URLSession.shared.bytes(for: request)
+            let (bytes, response) = try await URLSession.shared.bytes(for: request, delegate: SameSiteRedirects())
             if let http = response as? HTTPURLResponse {
                 guard (200..<300).contains(http.statusCode) else { return nil }
                 if let length = http.value(forHTTPHeaderField: "Content-Length").flatMap(Int.init), length > maximumBytes { return nil }
@@ -263,5 +264,18 @@ enum CustomIconProvider {
         image.draw(in: NSRect(x: 0, y: 0, width: side, height: side), from: .zero, operation: .sourceOver, fraction: 1)
         result.unlockFocus()
         return result
+    }
+}
+
+/// The icon comes from the site the person typed, and from nowhere else.
+final class SameSiteRedirects: NSObject, URLSessionTaskDelegate {
+    static func allows(_ next: URL?, from original: URL?) -> Bool {
+        guard let next, let original else { return false }
+        return next.scheme?.lowercased() == "https" && next.host?.lowercased() == original.host?.lowercased() && next.port == original.port
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest) async -> URLRequest? {
+        Self.allows(request.url, from: task.originalRequest?.url) ? request : nil
     }
 }

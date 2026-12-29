@@ -193,6 +193,43 @@ import Testing
         #expect(machine.handle(.modifiers(ModifierState(option: true, command: true, shift: true), at: 0.3)) == [.cancelRing])
     }
 
+    @Test func extraModifierCancelsEvenWhenOneKeyIsAlreadyUp() {
+        var machine = RingGestureMachine(holdDelay: 0.55)
+        _ = machine.handle(.modifiers(ModifierState(option: true, command: true), at: 0))
+        #expect(machine.handle(.tick(0.6)) == [.openStarter])
+        #expect(machine.handle(.modifiers(ModifierState(option: true, shift: true), at: 0.8)) == [.cancelRing])
+    }
+
+    @Test func aSliceThatAppearedUnderAStillPointerWasNotAimedAt() {
+        // Opened next to the screen edge, so a slice is under the pointer at once
+        let opened = RingAim(point: CGPoint(x: 1340, y: 450))
+        #expect(!opened.isDeliberate(at: CGPoint(x: 1342, y: 451), now: 100))
+        #expect(opened.isDeliberate(at: CGPoint(x: 1300, y: 450), now: 100))
+        let secondLevel = RingAim(point: .zero, changedAt: 100)
+        #expect(!secondLevel.isDeliberate(at: .zero, now: 105))
+        #expect(!secondLevel.isDeliberate(at: CGPoint(x: 20, y: 0), now: 100.1))
+        #expect(secondLevel.isDeliberate(at: CGPoint(x: 20, y: 0), now: 100.5))
+    }
+
+    @MainActor @Test func aDropWithAMissingFileDoesNothing() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("navring-missing-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let here = folder.appendingPathComponent("here.txt"), gone = folder.appendingPathComponent("gone.txt")
+        try Data("x".utf8).write(to: here)
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("navring-missing-\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.clearContents()
+        pasteboard.writeObjects([here as NSURL, gone as NSURL])
+        guard case .failed = DropResolution(pasteboard: pasteboard, folder: folder, finish: { _ in }).state else {
+            Issue.record("A drop with a missing file must fail")
+            return
+        }
+        let shelf = try ShelfStore(folder: folder.appendingPathComponent("shelf"))
+        #expect(throws: ToolError.self) { try shelf.add([here, gone]) }
+        #expect(shelf.load().isEmpty)
+    }
+
     @Test func escapeCancelsAnOpenRing() {
         var machine = RingGestureMachine()
         #expect(machine.handle(.escape) == [.cancelRing])
@@ -208,6 +245,40 @@ import Testing
         #expect(machine.handle(.tick(0.3)).isEmpty)
         _ = machine.handle(.modifiers(ModifierState(), at: 0.4))
         #expect(machine.handle(.modifiers(ModifierState(option: true), at: 0.5)) == [.openDragRing(.zero)])
+    }
+
+    @Test func repeatedPollsNeitherFinishAnOpenRingNorRestartACancelledHold() {
+        var machine = RingGestureMachine(holdDelay: 0.2)
+        _ = machine.handle(.modifiers(optionCommand, at: 0))
+        #expect(machine.handle(.tick(0.2)) == [.openStarter])
+        #expect(machine.handle(.modifiers(optionCommand, at: 0.4)).isEmpty)
+
+        machine = RingGestureMachine(holdDelay: 0.2)
+        _ = machine.handle(.modifiers(optionCommand, at: 0))
+        #expect(machine.handle(.otherKeyDown) == [.cancelStarter])
+        _ = machine.handle(.modifiers(optionCommand, at: 0.1))
+        #expect(machine.handle(.tick(5)).isEmpty)
+    }
+
+    @Test func closedDragRingWaitsForAFreshOptionPress() {
+        var machine = RingGestureMachine()
+        _ = machine.handle(.mouseDown(at: 0))
+        _ = machine.handle(.modifiers(ModifierState(option: true), at: 0.1))
+        #expect(machine.handle(.mouseDragged(at: 0.2, point: CGPoint(x: 1, y: 1), pasteboardChanged: true)).count == 1)
+        machine.ringClosed()
+        #expect(machine.handle(.mouseDragged(at: 0.3, point: CGPoint(x: 2, y: 2), pasteboardChanged: true)).isEmpty)
+    }
+
+    @Test func aDragThatCouldNotOpenARingDoesNotBlockTheNextOne() {
+        var machine = RingGestureMachine()
+        for start in [0.0, 1.0] {
+            _ = machine.handle(.modifiers(ModifierState(), at: start))
+            _ = machine.handle(.mouseDown(at: start))
+            _ = machine.handle(.mouseDragged(at: start + 0.1, point: .zero, pasteboardChanged: true))
+            // The controller never reports ringClosed, because nothing opened.
+            #expect(machine.handle(.modifiers(ModifierState(option: true), at: start + 0.2)) == [.openDragRing(.zero)])
+            _ = machine.handle(.mouseUp(at: start + 0.3))
+        }
     }
 
     @Test func clickingAnOpenStarterRingIsAllowedButAnotherKeyCancels() {
@@ -229,7 +300,9 @@ import Testing
 
     @MainActor @Test func fileURLsAreUsedDirectlyWithoutCopying() async {
         let pasteboard = NSPasteboard.withUniqueName()
-        let source = URL(fileURLWithPath: "/tmp/navring-drop-test.jpg")
+        let source = FileManager.default.temporaryDirectory.appendingPathComponent("navring-drop-\(UUID().uuidString).jpg")
+        try? Data("x".utf8).write(to: source)
+        defer { try? FileManager.default.removeItem(at: source) }
         let item = NSPasteboardItem()
         item.setString(source.absoluteString, forType: .fileURL)
         pasteboard.clearContents()
@@ -312,5 +385,124 @@ import Testing
             return
         }
         #expect(message.contains("file, image or link"))
+    }
+}
+
+@Suite struct RingSupportTests {
+    @MainActor @Test func resultsOfDraggedInImagesAreNotLeftInTheTemporaryFolder() {
+        let dropped = DropResolution.newDropFolder().appendingPathComponent("Dragged image.png")
+        #expect(Output.folder(for: dropped).lastPathComponent == "Downloads")
+        let ordinary = FileManager.default.temporaryDirectory.appendingPathComponent("photo.png")
+        #expect(Output.folder(for: ordinary).path == FileManager.default.temporaryDirectory.path)
+    }
+
+    @MainActor @Test func aFileAndALinkDroppedTogetherBothArrive() {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        let file = NSPasteboardItem(), link = NSPasteboardItem()
+        let source = FileManager.default.temporaryDirectory.appendingPathComponent("navring-drop-\(UUID().uuidString).jpg")
+        try? Data("x".utf8).write(to: source)
+        defer { try? FileManager.default.removeItem(at: source) }
+        file.setString(source.absoluteString, forType: .fileURL)
+        link.setString("https://example.com/page", forType: .URL)
+        pasteboard.clearContents()
+        #expect(pasteboard.writeObjects([file, link]))
+        let folder = DropResolution.newDropFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let resolution = DropResolution(pasteboard: pasteboard, folder: folder) { _ in }
+        guard case let .finished(urls) = resolution.state else { Issue.record("Expected both items"); return }
+        #expect(urls.map(\.pathExtension) == ["jpg", "webloc"])
+    }
+
+    @MainActor @Test func shelvedDropsAreCopiedOutOfTheFolderThatIsCleared() throws {
+        let drop = DropResolution.newDropFolder(), shelf = FileManager.default.temporaryDirectory.appendingPathComponent("navring-shelf-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: drop); try? FileManager.default.removeItem(at: shelf) }
+        try FileManager.default.createDirectory(at: drop, withIntermediateDirectories: true)
+        let image = drop.appendingPathComponent("Dragged image.png")
+        try Data([1, 2, 3]).write(to: image)
+        let store = try ShelfStore(folder: shelf)
+        try store.add([image])
+        try FileManager.default.removeItem(at: drop)
+        let entry = try #require(store.load().first)
+        #expect(try Data(contentsOf: entry.url) == Data([1, 2, 3]))
+    }
+
+    @Test func websiteIconsOnlyComeFromTheSiteItself() {
+        let site = URL(string: "https://example.com:8443/favicon.ico")
+        #expect(SameSiteRedirects.allows(URL(string: "https://example.com:8443/icons/a.ico"), from: site))
+        for other in ["https://cdn.example.net/a.ico", "http://example.com:8443/a.ico", "https://example.com/a.ico"] {
+            #expect(!SameSiteRedirects.allows(URL(string: other), from: site))
+        }
+    }
+
+    @MainActor @Test func finderSelectionMayBeEmpty() {
+        let list = NSAppleEventDescriptor.list()
+        #expect(RingController.fileURLs(from: list).isEmpty)
+        list.insert(NSAppleEventDescriptor(string: "/tmp/a b.png"), at: 1)
+        list.insert(NSAppleEventDescriptor(string: "not a path"), at: 2)
+        #expect(RingController.fileURLs(from: list).map(\.path) == ["/tmp/a b.png"])
+    }
+
+    @Test func shortcutsReceiveEveryFileAsInput() {
+        let urls = ["/tmp/a.png", "/tmp/b c.png"].map { URL(fileURLWithPath: $0) }
+        #expect(CustomSliceFactory.shortcutArguments(name: "Resize", urls: urls)
+            == ["run", "Resize", "--input-path", "/tmp/a.png", "--input-path", "/tmp/b c.png"])
+    }
+
+    @Test func commandsWithMoreOutputThanAPipeHoldsStillFinish() async throws {
+        let script = "head -c 300000 /dev/zero | tr '\\0' a; head -c 300000 /dev/zero | tr '\\0' b >&2"
+        let result = try await ProcessCommandRunner().run("/bin/sh", ["-c", script])
+        #expect(result.stdout.count == 300_000)
+        #expect(result.stderr.count == 300_000)
+    }
+}
+
+extension DropResolutionTests {
+    @MainActor @Test func aDropWithAnItemThatCannotBeReadDoesNothing() {
+        let file = NSPasteboardItem(), odd = NSPasteboardItem(), promise = NSPasteboardItem()
+        file.setString(URL(fileURLWithPath: "/tmp/navring-drop-test.jpg").absoluteString, forType: .fileURL)
+        odd.setString("x", forType: NSPasteboard.PasteboardType("io.github.navring.test-unknown"))
+        promise.setString("nonsense", forType: NSPasteboard.PasteboardType(NSFilePromiseReceiver.readableDraggedTypes[0]))
+        for items in [[file, odd], [file, promise]] {
+            let copies = items.map { item in
+                let copy = NSPasteboardItem()
+                for type in item.types { copy.setData(item.data(forType: type) ?? Data(), forType: type) }
+                return copy
+            }
+            let pasteboard = NSPasteboard.withUniqueName()
+            pasteboard.clearContents()
+            #expect(pasteboard.writeObjects(copies))
+            guard case .failed = resolve(pasteboard).0.state else {
+                Issue.record("Expected the whole drop to be refused")
+                continue
+            }
+        }
+    }
+
+    @MainActor @Test func theRingIsChosenFromEveryDraggedItem() {
+        let file = NSPasteboardItem(), link = NSPasteboardItem()
+        file.setString(URL(fileURLWithPath: "/tmp/navring-drop-test.jpg").absoluteString, forType: .fileURL)
+        link.setString("https://example.com/", forType: .URL)
+        let pasteboard = NSPasteboard.withUniqueName()
+        pasteboard.clearContents()
+        #expect(pasteboard.writeObjects([file, link]))
+        let announced = DropResolution.announcedURLs(from: pasteboard)
+        #expect(announced.map(\.pathExtension) == ["jpg", "webloc"])
+        #expect(RingKind.ring(for: announced) == .file)
+    }
+}
+
+@Suite struct SingleSourceTests {
+    @Test func toolsForOneFileAreNotOfferedForTwo() async {
+        await MainActor.run {
+            let two = [URL(fileURLWithPath: "/tmp/a.mov"), URL(fileURLWithPath: "/tmp/b.mov")]
+            let all = MediaModule.items.flatMap { [$0] + $0.children }
+            for id in ["video.trim", "video.split", "video.crop", "video.frames", "video.convert.gif", "audio.trim", "audio.split"] {
+                let item = all.first { $0.id == id }
+                #expect(item?.accepts(two) == false, "\(id)")
+                #expect(item?.accepts([two[0]]) == true, "\(id)")
+            }
+            #expect(all.first { $0.id == "video.convert.mp4" }?.accepts(two) == true)
+        }
     }
 }

@@ -55,6 +55,8 @@ struct RingGestureMachine {
 
     mutating func ringClosed() {
         dragRingOpen = false
+        // Option is often still held when a drag ring closes. Wait for a fresh press before opening another.
+        dragRingSuppressed = dragActive
         starterRingOpen = false
         starterEffectSent = false
         starterHoldStartedAt = nil
@@ -65,6 +67,7 @@ struct RingGestureMachine {
         case .mouseDown:
             mouseIsDown = true
             dragActive = false
+            dragRingOpen = false
             dragRingSuppressed = false
             if starterHoldStartedAt != nil && !starterRingOpen {
                 starterHoldStartedAt = nil
@@ -89,15 +92,20 @@ struct RingGestureMachine {
                 dragRingOpen = true
                 return [.openDragRing(.zero)]
             }
-            if next.isExactlyOptionCommand && !mouseIsDown && !dragActive && !starterRingOpen {
-                if starterHoldStartedAt == nil { starterHoldStartedAt = at }
+            if next.isExactlyOptionCommand {
+                // Only a fresh press counts. Polling repeats the same state, which must neither restart a cancelled
+                // hold nor finish an open ring.
+                if !previous.isExactlyOptionCommand && !mouseIsDown && !dragActive && !starterRingOpen {
+                    starterHoldStartedAt = at
+                }
             } else if previous.isExactlyOptionCommand || starterHoldStartedAt != nil {
                 if starterRingOpen {
                     starterRingOpen = false
                     starterHoldStartedAt = nil
                     starterEffectSent = false
-                    let extraModifierWhileHolding = next.option && next.command && (next.shift || next.control || next.function)
-                    return [extraModifierWhileHolding ? .cancelRing : .finishStarter]
+                    // One of the two may already be up again: polling only sees the end result.
+                    let extraModifier = next.shift || next.control || next.function
+                    return [extraModifier ? .cancelRing : .finishStarter]
                 }
                 if starterHoldStartedAt != nil {
                     starterHoldStartedAt = nil

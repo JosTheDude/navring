@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 @MainActor final class DropResolution {
     static let imagePasteboardTypes: [(type: NSPasteboard.PasteboardType, ext: String)] = [
@@ -15,75 +16,81 @@ import AppKit
         case failed(String)
     }
 
+    private static let unreadableItem = "One of the dropped items could not be read, so nothing was done."
     private(set) var state = State.running
-    private var pendingReceivers = 0
-    private var fallbackURLs: [URL] = []
-    private var promisedURLs: [Int: URL] = [:]
+    private var pendingFiles = 0
+    private var expectedFiles = 0
+    private var immediateURLs: [URL] = []
+    private var promisedURLs: [(receiver: Int, url: URL)] = []
     private var completed = false
     private let finish: @MainActor (DropResolution) -> Void
 
     init(pasteboard: NSPasteboard, folder: URL, finish: @escaping @MainActor (DropResolution) -> Void) {
         self.finish = finish
-        let fileURLs = Self.fileURLs(from: pasteboard)
-        if !fileURLs.isEmpty {
-            complete(.finished(fileURLs))
+        let items = pasteboard.pasteboardItems ?? []
+        let promised = items.filter(Self.isPromised)
+        do { immediateURLs = try Self.immediateURLs(items, folder: folder) }
+        catch {
+            complete(.failed("The dropped content could not be saved. \(error.localizedDescription)"))
             return
         }
-
-        fallbackURLs = (try? Self.writeImmediatePasteboardData(pasteboard, to: folder)) ?? []
-        let receivers = (pasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self], options: nil) as? [NSFilePromiseReceiver]) ?? []
-        if receivers.isEmpty {
-            if fallbackURLs.isEmpty {
-                complete(.failed("The drop did not contain a file, image or link."))
-            } else {
-                complete(.finished(fallbackURLs))
+        var receivers: [NSFilePromiseReceiver] = []
+        if promised.contains(where: { Self.fileURL(of: $0) == nil }) {
+            receivers = (pasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self], options: nil) as? [NSFilePromiseReceiver]) ?? []
+            // Items that already have a file need no promise.
+            let promisesOnly = promised.filter { Self.fileURL(of: $0) == nil }.count
+            if receivers.count == promised.count {
+                receivers = zip(receivers, promised).filter { Self.fileURL(of: $0.1) == nil }.map(\.0)
             }
+            if receivers.count < promisesOnly {
+                complete(.failed(Self.unreadableItem))
+                return
+            }
+        }
+        if receivers.isEmpty {
+            complete(immediateURLs.isEmpty ? .failed("The drop did not contain a file, image or link.") : .finished(immediateURLs))
             return
         }
 
-        pendingReceivers = receivers.count
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(15))
-            guard let self, !self.completed else { return }
-            self.complete(.failed("The promised file took too long to arrive."))
+            // Photos may first have to download the original from iCloud.
+            try? await Task.sleep(for: .seconds(120))
+            self?.finishPromises(otherwise: "The promised file took too long to arrive.")
         }
-        var completedReceivers: Set<ObjectIdentifier> = []
         for (index, receiver) in receivers.enumerated() {
-            let receiverID = ObjectIdentifier(receiver)
+            // Called once for each file, and one receiver can promise several.
             receiver.receivePromisedFiles(atDestination: folder, options: [:], operationQueue: .main) { [weak self] url, error in
                 Task { @MainActor in
-                    guard let self, !self.completed else { return }
-                    let id = receiverID
-                    guard !completedReceivers.contains(id) else { return }
-                    completedReceivers.insert(id)
-                    if error == nil {
-                        self.promisedURLs[index] = url
-                    }
-                    self.pendingReceivers -= 1
-                    if self.pendingReceivers <= 0 {
-                        let orderedPromises = self.promisedURLs.keys.sorted().compactMap { self.promisedURLs[$0] }
-                        let urls = orderedPromises + self.fallbackURLs
-                        if urls.isEmpty {
-                            self.complete(.failed("The promised file could not be written."))
-                        } else {
-                            self.complete(.finished(urls))
-                        }
-                    }
+                    guard let self else { return }
+                    if error == nil { self.promisedURLs.append((index, url)) }
+                    self.pendingFiles -= 1
+                    if self.pendingFiles <= 0 { self.finishPromises(otherwise: "The promised file could not be written.") }
                 }
             }
+        }
+        // File names are only known once the receiver has been asked for its files.
+        expectedFiles = receivers.reduce(0) { $0 + max(1, $1.fileNames.count) }
+        pendingFiles += expectedFiles
+    }
+
+    private func finishPromises(otherwise message: String) {
+        if promisedURLs.isEmpty {
+            complete(.failed(message))
+        } else if promisedURLs.count < expectedFiles {
+            // Merging or zipping only some of them would look like it worked.
+            complete(.failed("Only \(promisedURLs.count) of \(expectedFiles) files arrived, so nothing was done."))
+        } else {
+            complete(.finished(promisedURLs.sorted { $0.receiver < $1.receiver }.map(\.url) + immediateURLs))
         }
     }
 
     static func newDropFolder() -> URL {
-        FileManager.default.temporaryDirectory
-            .appendingPathComponent("Navring Drops", isDirectory: true)
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        Output.drops.appendingPathComponent(UUID().uuidString, isDirectory: true)
     }
 
     static func cleanStaleDropFolders(olderThan age: TimeInterval = 24 * 3600) {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("Navring Drops", isDirectory: true)
-        guard let children = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.creationDateKey]) else { return }
+        guard let children = try? FileManager.default.contentsOfDirectory(at: Output.drops, includingPropertiesForKeys: [.creationDateKey]) else { return }
         let cutoff = Date().addingTimeInterval(-age)
         for child in children {
             let created = (try? child.resourceValues(forKeys: [.creationDateKey]))?.creationDate
@@ -104,37 +111,78 @@ import AppKit
     }
 
     static func fileURLs(from pasteboard: NSPasteboard) -> [URL] {
+        (pasteboard.pasteboardItems ?? []).compactMap(fileURL)
+    }
+
+    /// Stand-ins for what a drop will bring, one for each item, to choose the ring before anything is received.
+    static func announcedURLs(from pasteboard: NSPasteboard) -> [URL] {
+        func standIn(_ name: String, _ ext: String?) -> URL { URL(fileURLWithPath: "/tmp/\(name)" + (ext.map { ".\($0)" } ?? "")) }
+        let items = pasteboard.pasteboardItems ?? []
+        let promised = items.filter(isPromised)
+        var receivers: [NSFilePromiseReceiver] = []
+        if promised.contains(where: { fileURL(of: $0) == nil }) {
+            receivers = (pasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self], options: nil) as? [NSFilePromiseReceiver]) ?? []
+        }
+        let matched = receivers.count == promised.count
         var urls: [URL] = []
-        for item in pasteboard.pasteboardItems ?? [] {
-            guard let string = item.string(forType: .fileURL),
-                  let url = URL(string: string),
-                  url.isFileURL else { continue }
-            urls.append(url)
+        var promiseIndex = 0
+        for item in items {
+            var promisedExtension: String?
+            if isPromised(item) {
+                if matched { promisedExtension = receivers[promiseIndex].fileTypes.first.flatMap { UTType($0)?.preferredFilenameExtension } }
+                promiseIndex += 1
+            }
+            if let url = fileURL(of: item) {
+                urls.append(url)
+            } else if let promisedExtension {
+                // The promised file is what will arrive. The image next to it may only be a preview.
+                urls.append(standIn("promised-file", promisedExtension))
+            } else if let image = imagePasteboardTypes.first(where: { item.types.contains($0.type) }) {
+                urls.append(standIn("dragged-image", image.ext))
+            } else if linkString(from: item) != nil {
+                urls.append(standIn("dragged-link", "webloc"))
+            } else if isPromised(item) {
+                urls.append(standIn("promised-file", nil))
+            }
         }
         return urls
     }
 
-    private static func writeImmediatePasteboardData(_ pasteboard: NSPasteboard, to folder: URL) throws -> [URL] {
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    private static func fileURL(of item: NSPasteboardItem) -> URL? {
+        guard let string = item.string(forType: .fileURL), let url = URL(string: string), url.isFileURL else { return nil }
+        // Finder can hand over a reference URL (file:///.file/id=…).
+        return (url as NSURL).filePathURL ?? url
+    }
+
+    private static func isPromised(_ item: NSPasteboardItem) -> Bool {
+        item.types.contains { NSFilePromiseReceiver.readableDraggedTypes.contains($0.rawValue) }
+    }
+
+    /// Files as they are. Images and links with no file behind them are written to `folder`.
+    private static func immediateURLs(_ items: [NSPasteboardItem], folder: URL) throws -> [URL] {
         var urls: [URL] = []
-        var imageIndex = 1
-        var linkIndex = 1
-        let promiseTypes = Set(NSFilePromiseReceiver.readableDraggedTypes)
-        for item in pasteboard.pasteboardItems ?? [] {
-            let itemIsPromised = item.types.contains { promiseTypes.contains($0.rawValue) }
-            if itemIsPromised { continue }
-            if let imageType = imagePasteboardTypes.first(where: { item.data(forType: $0.type) != nil }),
-               let data = item.data(forType: imageType.type) {
-                let url = Output.free(in: folder, base: imageIndex == 1 ? "Dragged image" : "Dragged image \(imageIndex)", ext: imageType.ext)
-                try data.write(to: url)
+        func save(_ data: Data, base: String, ext: String) throws {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let url = Output.free(in: folder, base: base, ext: ext)
+            try data.write(to: url)
+            urls.append(url)
+        }
+        for item in items {
+            if let url = fileURL(of: item) {
+                // Does not follow links, so a link whose target is gone can still be used itself.
+                guard (try? FileManager.default.attributesOfItem(atPath: url.path)) != nil else {
+                    throw ToolError("“\(url.lastPathComponent)” is no longer there.")
+                }
                 urls.append(url)
-                imageIndex += 1
+            } else if isPromised(item) {
+                continue
+            } else if let (data, ext) = imagePasteboardTypes.lazy.compactMap({ type in item.data(forType: type.type).map { ($0, type.ext) } }).first {
+                try save(data, base: "Dragged image", ext: ext)
             } else if let link = linkString(from: item) {
-                let data = try PropertyListSerialization.data(fromPropertyList: ["URL": link], format: .xml, options: 0)
-                let url = Output.free(in: folder, base: linkIndex == 1 ? "Dragged link" : "Dragged link \(linkIndex)", ext: "webloc")
-                try data.write(to: url)
-                urls.append(url)
-                linkIndex += 1
+                try save(PropertyListSerialization.data(fromPropertyList: ["URL": link], format: .xml, options: 0), base: "Dragged link", ext: "webloc")
+            } else if items.count > 1 {
+                // Going on with the rest would look like everything was used
+                throw ToolError(unreadableItem)
             }
         }
         return urls

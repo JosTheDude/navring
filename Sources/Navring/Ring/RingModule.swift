@@ -83,6 +83,15 @@ enum RingModule: Module {
                 .frame(width: 680, height: 680)
             )
         })
+        result.append(Snapshot(name: "job-cards", size: CGSize(width: 348, height: 360)) {
+            let working = Toast("Compressing 3 images"), done = Toast("Moved to the Trash"), failed = Toast("Compress")
+            working.progress = 0.4
+            working.cancel = {}
+            done.title = "Moved 2 items to the Trash"; done.state = .done; done.undo = { JobResult(message: "Undone") }
+            done.urls = [URL(fileURLWithPath: "/tmp/photo.jpg")]
+            failed.title = "That didn't work"; failed.detail = "The file is locked."; failed.state = .failed
+            return AnyView(VStack(spacing: 8) { ToastCard(toast: working); ToastCard(toast: done); ToastCard(toast: failed) }.padding(8))
+        })
         result.append(Snapshot(name: "settings-window", size: CGSize(width: 900, height: 600)) {
             AnyView(SettingsRootView().frame(width: 900, height: 600))
         })

@@ -65,34 +65,25 @@ enum CustomSliceFactory {
             NSWorkspace.shared.open(folder)
             return
         }
-        Jobs.run("Copy to \(folder.lastPathComponent)") { _ in
-            var copied: [URL] = []
-            for source in context.urls {
+        let name = folder.lastPathComponent
+        Jobs.run("Copy to \(name)") { progress in
+            try await Jobs.batch(context.urls, progress: progress, message: { $0 == 1 ? "Copied 1 item to \(name)" : "Copied \($0) items to \(name)" }) { source, _ in
                 let destination = Output.free(in: folder, base: source.deletingPathExtension().lastPathComponent, ext: source.pathExtension)
                 try FileManager.default.copyItem(at: source, to: destination)
-                copied.append(destination)
+                return destination
             }
-            return JobResult(
-                message: copied.count == 1 ? "Copied 1 item" : "Copied \(copied.count) items",
-                detail: folder.path,
-                urls: copied
-            )
         }
+    }
+
+    static func shortcutArguments(name: String, urls: [URL]) -> [String] {
+        ["run", name] + urls.flatMap { ["--input-path", $0.path] }
     }
 
     @MainActor private static func runShortcut(_ slice: CustomSlice, context: RingContext) {
         Jobs.run("Run \(slice.title)") { _ in
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/shortcuts")
-            process.arguments = ["run", slice.payload] + context.urls.map(\.path)
-            let errorPipe = Pipe()
-            process.standardError = errorPipe
-            try process.run()
-            process.waitUntilExit()
-            guard process.terminationStatus == 0 else {
-                let message = String(data: errorPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                throw ToolError(message.flatMap { $0.isEmpty ? nil : $0 } ?? "The shortcut did not finish.")
+            let result = try await ProcessCommandRunner().run("/usr/bin/shortcuts", shortcutArguments(name: slice.payload, urls: context.urls))
+            guard result.status == 0 else {
+                throw ToolError(SystemCommandError.message(result, fallback: "The shortcut did not finish."))
             }
             return JobResult(message: "Shortcut finished", detail: slice.payload)
         }

@@ -15,6 +15,7 @@ import AppKit
         item.button?.toolTip = "Navring"
         item.button?.setAccessibilityLabel("Navring")
         let menu = NSMenu()
+        menu.autoenablesItems = false
         menu.delegate = self
         item.menu = menu
         statusItem = item
@@ -38,6 +39,14 @@ import AppKit
         } else {
             add(menu, title: "Pause for an hour", action: #selector(togglePause), key: "")
         }
+        if FocusManager.shared.isActive { add(menu, title: "Turn off Focus", action: #selector(stopFocus), key: "") }
+        if AwakeController.shared.isActive {
+            add(menu, title: "Turn off Keep Awake", action: #selector(stopAwake), key: "")
+        } else if AwakeController.shared.sleepStillDisabled {
+            add(menu, title: "Let the Mac sleep again", action: #selector(stopAwake), key: "")
+        }
+        if !ToastCenter.shared.toasts.isEmpty { add(menu, title: "Use job cards with the keyboard", action: #selector(focusCards), key: "") }
+        if FloatController.shared.hasFiles { add(menu, title: "Use floating files with the keyboard", action: #selector(focusFloat), key: "") }
         menu.addItem(.separator())
 
         let results = RecentResultsStore.shared.results
@@ -84,6 +93,22 @@ import AppKit
         } else {
             RingSettings.shared.pauseForOneHour()
         }
+    }
+
+    @objc private func focusCards() {
+        ToastCenter.shared.takeKeyboard()
+    }
+
+    @objc private func focusFloat() {
+        FloatController.shared.takeKeyboard()
+    }
+
+    @objc private func stopFocus() {
+        FocusManager.shared.stop()
+    }
+
+    @objc private func stopAwake() {
+        Task { await AwakeController.shared.stop() }
     }
 
     @objc private func showResult(_ sender: NSMenuItem) {

@@ -115,17 +115,27 @@ final class RingPanel: NSPanel {
         hosting.rootView = view
     }
 
-    func show(centredAt centre: CGPoint) {
+    /// A drag ring never takes the keyboard: the drag belongs to another app.
+    func show(centredAt centre: CGPoint, takesKeyboard: Bool) {
         let origin = CGPoint(x: centre.x - frame.width / 2, y: centre.y - frame.height / 2)
         setFrameOrigin(origin)
         orderFrontRegardless()
+        if takesKeyboard { takeKeyboard() }
+    }
+
+    func takeKeyboard() {
         makeKey()
         makeFirstResponder(container)
     }
 
     func dismiss(animated: Bool, completion: @escaping () -> Void) {
-        let delay = !animated || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0.0 : 0.30
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+        ignoresMouseEvents = true
+        guard animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            orderOut(nil)
+            completion()
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
             self.orderOut(nil)
             completion()
         }

@@ -17,7 +17,7 @@ import SwiftUI
             return
         }
         let size = CGSize(width: 720, height: 520)
-        let window = NSWindow(
+        let window = EscapableWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
@@ -26,9 +26,9 @@ import SwiftUI
         window.title = "Welcome to Navring"
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: FirstRunView {
+        window.contentView = NSHostingView(rootView: FirstRunView { [weak window] in
             UserDefaults.standard.set(true, forKey: "ring.firstRunComplete")
-            window.close()
+            window?.close()
         }.background(.regularMaterial))
         window.setContentSize(size)
         window.center()
@@ -109,7 +109,7 @@ struct FirstRunView: View {
             .padding(.top, 20)
 
             HStack {
-                Text("Escape closes a ring. Arrow keys choose a slice, Return runs it.")
+                Text("Escape closes a ring. After “Open Starter ring”, arrow keys choose a slice and Return runs it.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
