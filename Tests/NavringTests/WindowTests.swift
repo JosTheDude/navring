@@ -11,10 +11,22 @@ import Testing
     }
 
     /// The first release opened this window more than three times too tall, with everything pushed off the screen.
-    @Test(arguments: [0, 1]) func theWelcomeWindowFitsItsText(page: Int) {
-        let window = ToolWindow.make("Test", size: FirstRunView.size, resizable: false, FirstRunView(page: page, finish: {}))
+    @Test(arguments: 0..<FirstRunView.pages) func theWelcomeWindowFitsItsText(page: Int) {
+        let window = ToolWindow.make("Test", size: FirstRunView.size, resizable: false, FirstRunView(page: page, still: true, finish: {}))
         let height = settledHeight(window)
         #expect(height >= FirstRunView.size.height && height < FirstRunView.size.height + 40)
+    }
+
+    @Test func thePermissionCardStaysOnScreenNextToSettings() {
+        let screen = CGRect(x: 0, y: 0, width: 1512, height: 944), size = CGSize(width: 488, height: 128)
+        let settings = CGRect(x: 400, y: 300, width: 715, height: 600)
+        let below = PermissionHelper.place(size: size, by: settings, in: screen)
+        #expect(below.y + size.height - PermissionHelperView.margin <= settings.minY)
+        // No room below, or partly off a side
+        for settings in [CGRect(x: 400, y: 20, width: 715, height: 900), CGRect(x: 1300, y: 300, width: 715, height: 600), CGRect(x: -600, y: -80, width: 715, height: 600)] {
+            let card = CGRect(origin: PermissionHelper.place(size: size, by: settings, in: screen), size: size).insetBy(dx: PermissionHelperView.margin, dy: PermissionHelperView.margin)
+            #expect(screen.contains(card))
+        }
     }
 
     /// Kept windows went on asking macOS about permissions until the app quit.

@@ -178,11 +178,6 @@ enum LaunchAtLogin {
 
 enum PermissionStatus {
     static var accessibilityTrusted: Bool { AXIsProcessTrusted() }
-
-    @MainActor static func promptForAccessibility() {
-        let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-        _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
-    }
 }
 
 enum CustomIconProvider {

@@ -22,9 +22,18 @@ enum Permission: String, CaseIterable {
 
     var reason: String {
         switch self {
-        case .accessibility: "Opens rings the moment you press the keys, pastes from clipboard history and locks the keyboard for cleaning."
-        case .screenRecording: "Takes screenshots. macOS may ask you to reopen Navring afterwards."
-        case .automation: "Switches Dark Mode, locks the Mac, reads the Finder selection and controls Music and Spotify. macOS asks once per app."
+        case .accessibility: "Opens rings instantly, pastes from clipboard history and locks the keyboard."
+        case .screenRecording: "Takes screenshots. macOS may ask to reopen Navring."
+        case .automation: "Dark Mode, Lock, Finder and your music player. macOS asks once for each app."
+        }
+    }
+
+    /// Whether macOS allows it right now. Automation is answered app by app, see `Permissions`.
+    var isAllowed: Bool {
+        switch self {
+        case .accessibility: AXIsProcessTrusted()
+        case .screenRecording: CGPreflightScreenCaptureAccess()
+        case .automation: false
         }
     }
 
@@ -45,7 +54,6 @@ enum Permission: String, CaseIterable {
     @Published private(set) var granted: Set<Permission> = []
     @Published private(set) var askingAutomation = false
     private var automationAnswers: [String: OSStatus] = [:]
-    private var promptedAccessibility = false
 
     private nonisolated static let systemEvents = "com.apple.systemevents"
     private nonisolated static let needed = [systemEvents, "com.apple.finder"]
@@ -55,8 +63,8 @@ enum Permission: String, CaseIterable {
     init() { refreshInstantOnes() }
 
     private func refreshInstantOnes() {
-        set(.accessibility, PermissionStatus.accessibilityTrusted)
-        set(.screenRecording, CGPreflightScreenCaptureAccess())
+        set(.accessibility, Permission.accessibility.isAllowed)
+        set(.screenRecording, Permission.screenRecording.isAllowed)
     }
 
     /// Never makes macOS ask anything.
@@ -68,15 +76,9 @@ enum Permission: String, CaseIterable {
 
     func request(_ permission: Permission) async {
         switch permission {
-        case .accessibility:
-            if promptedAccessibility { openSettings(permission) } else { PermissionStatus.promptForAccessibility() }
-            promptedAccessibility = true
-        case .screenRecording:
-            // macOS shows its own prompt only once, ever.
-            let key = "ring.askedForScreenRecording"
-            let askedBefore = UserDefaults.standard.bool(forKey: key)
-            UserDefaults.standard.set(true, forKey: key)
-            if !CGRequestScreenCaptureAccess(), askedBefore { openSettings(permission) }
+        case .accessibility, .screenRecording:
+            PermissionHelper.shared.show(permission)
+            openSettings(permission)
         case .automation:
             guard !askingAutomation else { return }
             askingAutomation = true

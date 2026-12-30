@@ -15,13 +15,26 @@ enum RingSampleData {
         ]
     }
 
-    static func state(highlighted: Int? = 1, pageCount: Int = 1, pull: CGFloat = 0, chosen: Bool = false) -> RingVisualState {
-        let all = slices()
+    static func quickSlices() -> [RingVisualSlice] {
+        [
+            RingVisualSlice(id: "sample.clipboard", title: "Clipboard", symbol: "clipboard"),
+            RingVisualSlice(id: "sample.screenshot", title: "Screenshot", symbol: "camera.viewfinder", hasChildren: true),
+            RingVisualSlice(id: "sample.focus", title: "Focus", symbol: "eye"),
+            RingVisualSlice(id: "sample.awake", title: "Keep Awake", symbol: "cup.and.saucer", hasChildren: true),
+            RingVisualSlice(id: "sample.missionControl", title: "Mission Control", symbol: "rectangle.3.group"),
+            RingVisualSlice(id: "sample.darkMode", title: "Dark Mode", symbol: "moon.fill"),
+            RingVisualSlice(id: "sample.music", title: "Music", symbol: "music.note", hasChildren: true),
+            RingVisualSlice(id: "sample.utilities", title: "Utilities", symbol: "ellipsis.circle", hasChildren: true),
+        ]
+    }
+
+    static func state(highlighted: Int? = 1, pageCount: Int = 1, pull: CGFloat = 0, chosen: Bool = false, quick: Bool = false) -> RingVisualState {
+        let all = quick ? quickSlices() : slices()
         let highlightedID = highlighted.flatMap { all.indices.contains($0) ? all[$0].id : nil }
         return RingVisualState(
             slices: all,
             highlightedID: highlightedID,
-            centreTitle: highlighted.flatMap { all.indices.contains($0) ? all[$0].title : nil } ?? "Images",
+            centreTitle: highlighted.flatMap { all.indices.contains($0) ? all[$0].title : nil } ?? (quick ? "Navring" : "Images"),
             pageIndex: 0,
             pageCount: pageCount,
             pull: pull,

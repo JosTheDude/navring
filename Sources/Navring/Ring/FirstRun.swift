@@ -26,11 +26,34 @@ import SwiftUI
         self.delegate = delegate
         self.window = window
         Task { await Permissions.launchSystemEvents() }
+        floatIn(window)
+    }
+
+    private static func floatIn(_ window: EscapableWindow) {
+        let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let place = window.frame
+        window.animationBehavior = .none
+        window.alphaValue = 0
+        if !still { window.setFrameOrigin(CGPoint(x: place.minX, y: place.minY - 36)) }
         window.present()
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = still ? 0.2 : 0.8
+            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
+            window.animator().alphaValue = 1
+            window.animator().setFrame(place, display: true)
+        }
+    }
+
+    private static func fadeOut() {
+        guard let window else { return }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.25
+            window.animator().alphaValue = 0
+        } completionHandler: { MainActor.assumeIsolated { window.close() } }
     }
 
     static func makeWindow() -> EscapableWindow {
-        let window = ToolWindow.make("Welcome to Navring", size: FirstRunView.size, resizable: false, FirstRunView(finish: { Self.window?.close() }))
+        let window = ToolWindow.make("Welcome to Navring", size: FirstRunView.size, resizable: false, FirstRunView(finish: fadeOut))
         window.appearance = NSAppearance(named: .darkAqua) // the text is white
         return window
     }
@@ -42,194 +65,237 @@ import SwiftUI
     }
 }
 
+/// One thing at a time: hello, each ring, what macOS has to allow, and where to find Navring.
 struct FirstRunView: View {
-    static let size = CGSize(width: 720, height: 540)
+    static let size = CGSize(width: 620, height: 540)
+    nonisolated static let pages = 5
     /// Saved, because macOS can quit and reopen the app when Screen Recording is allowed.
     static let pageKey = "ring.firstRunPage"
+    /// Shows everything in place at once, for snapshots and tests.
+    let still: Bool
     let finish: () -> Void
     @State private var page: Int
+    @State private var started = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(page: Int = UserDefaults.standard.integer(forKey: Self.pageKey), finish: @escaping () -> Void) {
+    init(page: Int = UserDefaults.standard.integer(forKey: Self.pageKey), still: Bool = false, finish: @escaping () -> Void) {
+        self.still = still
         self.finish = finish
-        _page = State(initialValue: page)
+        _page = State(initialValue: min(max(page, 0), Self.pages - 1))
     }
 
     var body: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                if started || still {
+                    content
+                        .id(page)
+                        .transition(.asymmetric(insertion: .identity, removal: reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -14))))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            footer
+                .opacity(started || still ? 1 : 0)
+        }
+        .padding(.horizontal, 28)
+        .padding(.top, 12)
+        .padding(.bottom, 22)
+        .foregroundStyle(.white.opacity(0.94))
+        .environment(\.arrivesAtOnce, still || reduceMotion)
+        .accessibilityElement(children: .contain)
+        .task {
+            // Until the window has floated in, nobody would see the parts arrive
+            try? await Task.sleep(for: .seconds(0.35))
+            withAnimation(.easeOut(duration: 0.6)) { started = true }
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch page {
+        case 0: FirstRunHello()
+        case 1: FirstRunGesture(shortcut: .drag)
+        case 2: FirstRunGesture(shortcut: .starter)
+        case 3: FirstRunPermissions()
+        default: FirstRunDone()
+        }
+    }
+
+    private var footer: some View {
         ZStack {
-            if page == 0 {
-                FirstRunGestures { show(1) }.transition(.opacity)
-            } else {
-                FirstRunPermissions(back: { show(0) }, finish: finish).transition(.opacity)
+            HStack(spacing: 7) {
+                ForEach(0..<Self.pages, id: \.self) { index in
+                    Capsule()
+                        .fill(.white.opacity(index == page ? 0.85 : 0.2))
+                        .frame(width: index == page ? 18 : 6, height: 6)
+                }
+            }
+            .accessibilityElement()
+            .accessibilityLabel("Step \(page + 1) of \(Self.pages)")
+            HStack {
+                if page > 0 {
+                    Button("Back") { show(page - 1) }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
+                        .transition(.opacity)
+                }
+                Spacer()
+                Button(page == 0 ? "Get started" : page == Self.pages - 1 ? "Start using Navring" : "Continue") {
+                    if page == Self.pages - 1 { finish() } else { show(page + 1) }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .keyboardShortcut(.defaultAction)
             }
         }
-        .foregroundStyle(.white.opacity(0.94))
-        .accessibilityElement(children: .contain)
     }
 
     private func show(_ page: Int) {
-        withAnimation(.easeInOut(duration: 0.2)) { self.page = page }
+        withAnimation(.smooth(duration: 0.35)) { self.page = page }
         UserDefaults.standard.set(page, forKey: Self.pageKey)
     }
 }
 
-private struct FirstRunPermissions: View {
-    let back: () -> Void
-    let finish: () -> Void
-    @State private var arrived = false
+private struct FirstRunTitle: View {
+    let title: String
+    let text: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("Let Navring help")
-                .font(.system(size: 30, weight: .semibold))
-                .modifier(Arrival(arrived: arrived, order: 0))
-            Text("Allow what you want to use. The rings open without any of these, and you can change them later in Settings.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 6)
-                .modifier(Arrival(arrived: arrived, order: 0))
-            VStack(alignment: .leading, spacing: 24) { PermissionRows() }
-                .padding(20)
-                .background(.quaternary.opacity(0.28), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.09), lineWidth: 0.7))
-                .padding(.top, 26)
-                .modifier(Arrival(arrived: arrived, order: 1))
-            Text("Clipboard history is on. What you copy stays on this Mac for 30 days, unencrypted. Turn it off or leave out apps in Settings, Clipboard.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 16)
-                .modifier(Arrival(arrived: arrived, order: 2))
-            Spacer(minLength: 20)
-            HStack {
-                Button("Back", action: back)
-                Spacer()
-                Button("Start using Navring", action: finish)
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
-            }
-            .modifier(Arrival(arrived: arrived, order: 2))
+        VStack(spacing: 8) {
+            Text(title).font(.system(size: 26, weight: .semibold))
+            Text(text).font(.title3).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, 28)
-        .padding(.top, 52)
-        .padding(.bottom, 18)
-        .onAppear { arrived = true }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: 440)
     }
 }
 
-private struct FirstRunGestures: View {
-    let next: () -> Void
-    @State private var arrived = false
+private struct FirstRunHello: View {
+    @Environment(\.arrivesAtOnce) private var still
+    @State private var lifted = false
+
+    var body: some View {
+        VStack(spacing: 30) {
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .frame(width: 136, height: 136)
+                .shadow(color: Look.shared.accent.opacity(lifted ? 0.35 : 0.2), radius: lifted ? 44 : 30)
+                .offset(y: lifted ? -6 : 4)
+                .modifier(Arrival(order: 0))
+                .accessibilityHidden(true)
+            FirstRunTitle(title: "Welcome to Navring", text: "Your files and your Mac, in one ring.")
+                .modifier(Arrival(order: 2))
+        }
+        .onAppear {
+            guard !still else { return }
+            withAnimation(.easeInOut(duration: 2.4).repeatForever(autoreverses: true)) { lifted = true }
+        }
+    }
+}
+
+private struct FirstRunGesture: View {
+    let shortcut: RingShortcut
     @ObservedObject private var settings = RingSettings.shared
-    private var dragKeys: String { settings.keys(for: .drag).title }
+    private var keys: String { settings.keys(for: shortcut).title }
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 20) {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("Welcome to Navring")
-                        .font(.system(size: 30, weight: .semibold))
-                    Text("Two quiet gestures put file tools under the pointer. Click the keys to change them.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 6)
-                    gesture(
-                        title: "Drag ring",
-                        shortcut: .drag,
-                        body: "Drag a file, keep holding it, then press \(dragKeys). Drop on a slice to run it."
-                    )
-                    .padding(.top, 26)
-                    gesture(
-                        title: "Quick ring",
-                        shortcut: .starter,
-                        body: "Hold the keys for a moment with nothing dragged. Release over a slice or click one."
-                    )
-                    .padding(.top, 18)
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .modifier(Arrival(arrived: arrived, order: 0))
-                FirstRunDemo()
-                    .modifier(Arrival(arrived: arrived, order: 1))
+            FirstRunDemo(quick: shortcut == .starter)
+                .modifier(Arrival(order: 0))
+            VStack(spacing: 8) {
+                Text(shortcut == .drag ? "Drag a file, press \(keys)" : "Hold \(keys)")
+                    .font(.system(size: 26, weight: .semibold))
+                ShortcutHint(shortcut: shortcut, text: shortcut == .drag ? "Then drop it on what you want to do." : "Then let go over a tool. No file needed.")
+                    .font(.title3)
             }
-            .padding(.horizontal, 28)
-            .padding(.top, 8)
-
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Try it here")
-                    .font(.headline)
-                HStack(spacing: 16) {
-                    FirstRunDragSource(keys: dragKeys)
-                        .frame(width: 150, height: 78)
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("Drag the sample file, keep holding it, then press \(dragKeys).")
-                            .font(.callout)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text("Or open the Quick ring and release outside a slice to close it.")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer()
-                    Button("Open Quick ring") { RingController.shared.openStarterRingAtMouse() }
+            .multilineTextAlignment(.center)
+            .padding(.top, 18)
+            .modifier(Arrival(order: 1))
+            HStack(spacing: 18) {
+                if shortcut == .drag {
+                    FileDragSource(file: FirstRunSample.file(), title: "Try with this file", help: "Drag this file, keep holding it, then press \(keys).")
+                        .frame(width: 172, height: 44)
+                } else {
+                    Button("Try it") { RingController.shared.openStarterRingAtMouse() }.controlSize(.large)
+                }
+                HStack(spacing: 8) {
+                    Text("Keys").foregroundStyle(.secondary)
+                    ShortcutButton(shortcut: shortcut)
                 }
             }
-            .padding(16)
-            .background(.quaternary.opacity(0.28), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.09), lineWidth: 0.7))
-            .padding(.horizontal, 28)
-            .padding(.top, 16)
-            .modifier(Arrival(arrived: arrived, order: 2))
-
-            HStack {
-                Text("To go back from a second ring, click its middle. Escape closes. After “Open Quick ring”, arrow keys choose a slice and Return runs it.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button("Continue", action: next)
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
-            }
-            .padding(.horizontal, 28)
-            .padding(.vertical, 18)
-            .modifier(Arrival(arrived: arrived, order: 3))
-        }
-        .onAppear { arrived = true }
-    }
-
-    private func gesture(title: String, shortcut: RingShortcut, body: String) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 10) {
-                Text(title).font(.headline)
-                ShortcutButton(shortcut: shortcut)
-            }
-            ShortcutHint(shortcut: shortcut, text: body)
-                .font(.callout)
+            .padding(.top, 18)
+            .modifier(Arrival(order: 2))
         }
     }
 }
 
-/// Each part of the welcome window rises into place just after the one before it.
+private struct FirstRunPermissions: View {
+    var body: some View {
+        VStack(spacing: 28) {
+            FirstRunTitle(title: "A little help from macOS", text: "Allow what you like. You can change it later in Settings.")
+                .modifier(Arrival(order: 0))
+            VStack(alignment: .leading, spacing: 22) { PermissionRows() }
+                .padding(20)
+                .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .modifier(Arrival(order: 1))
+        }
+    }
+}
+
+private struct FirstRunDone: View {
+    var body: some View {
+        VStack(spacing: 26) {
+            TickMark(size: 34, delay: 0.35)
+                .foregroundStyle(Look.shared.accent)
+                .frame(width: 84, height: 84)
+                .background(Look.shared.accent.opacity(0.14), in: Circle())
+                .modifier(Arrival(order: 0))
+            FirstRunTitle(title: "You're all set", text: "Navring is in the menu bar whenever you need it.")
+                .modifier(Arrival(order: 1))
+            Label("Clipboard history keeps what you copy on this Mac for 30 days, unencrypted. You can turn it off in Settings, Clipboard.", systemImage: "clipboard")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 400)
+                .modifier(Arrival(order: 2))
+        }
+    }
+}
+
+private struct ArrivesAtOnceKey: EnvironmentKey { static let defaultValue = false }
+private extension EnvironmentValues {
+    var arrivesAtOnce: Bool {
+        get { self[ArrivesAtOnceKey.self] }
+        set { self[ArrivesAtOnceKey.self] = newValue }
+    }
+}
+
+/// Each part of a page floats into place just after the one before it.
 private struct Arrival: ViewModifier {
-    let arrived: Bool
     let order: Int
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var arrived = false
+    @Environment(\.arrivesAtOnce) private var still
 
     func body(content: Content) -> some View {
         content
-            .opacity(arrived || reduceMotion ? 1 : 0)
-            .offset(y: arrived || reduceMotion ? 0 : 14)
-            .animation(reduceMotion ? nil : .spring(response: 0.5, dampingFraction: 0.86).delay(0.08 * Double(order)), value: arrived)
+            .opacity(arrived || still ? 1 : 0)
+            .blur(radius: arrived || still ? 0 : 6)
+            .offset(y: arrived || still ? 0 : 22)
+            .onAppear {
+                withAnimation(still ? nil : .spring(response: 0.75, dampingFraction: 0.86).delay(0.12 + 0.11 * Double(order))) { arrived = true }
+            }
     }
 }
 
 /// The real ring, played on a loop: a file is dragged in, the key opens the ring, and the file is dropped on a slice.
 struct FirstRunDemo: View {
-    private static let scale: CGFloat = 0.7
+    private static let scale: CGFloat = 0.62
     private static let side = RingOverlayView.diameter * scale
-    private static let start = CGSize(width: -120, height: 125)
+    private static let start = CGSize(width: -150, height: 105)
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The Quick ring opens with nothing dragged, so a pointer takes the place of the file.
+    let quick: Bool
+
+    @Environment(\.arrivesAtOnce) private var still
     @ObservedObject private var look = Look.shared
     @ObservedObject private var settings = RingSettings.shared
     @State private var open = false
@@ -241,33 +307,33 @@ struct FirstRunDemo: View {
     var body: some View {
         ZStack {
             RingOverlayView(
-                state: RingSampleData.state(highlighted: reduceMotion ? 1 : highlighted, chosen: chosen),
+                state: RingSampleData.state(highlighted: still ? 1 : highlighted, chosen: chosen, quick: quick),
                 style: look.style,
                 material: look.material,
                 accent: look.accent,
                 showsLabels: true,
-                presented: open || reduceMotion
+                presented: open || still
             )
             .scaleEffect(Self.scale)
             .frame(width: Self.side, height: Self.side)
-            Image(systemName: "doc.fill")
+            Image(systemName: quick ? "cursorarrow" : "doc.fill")
                 .font(.system(size: 28))
                 .foregroundStyle(.white)
                 .shadow(color: .black.opacity(0.4), radius: 6, y: 3)
                 .scaleEffect(fileShown ? 1 : 0.4)
                 .opacity(fileShown ? 1 : 0)
                 .offset(file)
-            Text(settings.keys(for: .drag).title)
+            Text(settings.keys(for: quick ? .starter : .drag).title)
                 .modifier(KeyCapStyle())
                 .scaleEffect(open ? 0.94 : 1)
                 .opacity(open ? 1 : 0.35)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                .opacity(reduceMotion ? 0 : 1)
+                .opacity(still ? 0 : 1)
         }
         .frame(width: Self.side, height: Self.side)
         .accessibilityHidden(true)
-        .task(id: reduceMotion) {
-            guard !reduceMotion else { fileShown = false; return }
+        .task(id: still) {
+            guard !still else { fileShown = false; return }
             // A cancelled sleep throws, which ends the loop when the window closes.
             do { while true { for target in [1, 3, 5] { try await play(dropOn: target) } } } catch {}
         }
@@ -309,65 +375,62 @@ enum FirstRunSample {
     }
 }
 
-struct FirstRunDragSource: NSViewRepresentable {
-    let keys: String
+/// A file to drag out of a window, drawn as a small chip.
+struct FileDragSource: NSViewRepresentable {
+    let file: URL
+    let title: String
+    let help: String
 
-    func makeNSView(context: Context) -> FirstRunDragView {
-        FirstRunDragView(fileURL: FirstRunSample.file())
-    }
-
-    func updateNSView(_ nsView: FirstRunDragView, context: Context) {
-        nsView.setAccessibilityHelp("Drag this file, keep holding it, then press \(keys).")
-    }
+    func makeNSView(context: Context) -> FileDragView { FileDragView(file: file, title: title) }
+    func updateNSView(_ view: FileDragView, context: Context) { view.setAccessibilityHelp(help) }
 }
 
-final class FirstRunDragView: NSView, NSDraggingSource {
-    private let fileURL: URL
-    private let iconView = NSImageView()
-    private let label = NSTextField(labelWithString: "Navring sample.txt")
+final class FileDragView: NSView, NSDraggingSource {
+    private let file: URL
 
-    init(fileURL: URL) {
-        self.fileURL = fileURL
+    init(file: URL, title: String) {
+        self.file = file
         super.init(frame: .zero)
         wantsLayer = true
-        setAccessibilityLabel("Navring sample file")
-        layer?.cornerRadius = 14
-        layer?.backgroundColor = NSColor.white.withAlphaComponent(0.07).cgColor
+        setAccessibilityElement(true)
+        setAccessibilityRole(.image)
+        setAccessibilityLabel(title)
+        layer?.cornerRadius = 12
+        layer?.cornerCurve = .continuous
+        layer?.backgroundColor = NSColor.white.withAlphaComponent(0.09).cgColor
         layer?.borderWidth = 0.7
-        layer?.borderColor = NSColor.white.withAlphaComponent(0.12).cgColor
-        iconView.image = NSWorkspace.shared.icon(forFile: fileURL.path)
-        iconView.imageScaling = .scaleProportionallyUpOrDown
-        iconView.translatesAutoresizingMaskIntoConstraints = false
-        label.font = .systemFont(ofSize: 11, weight: .medium)
-        label.textColor = .white.withAlphaComponent(0.86)
-        label.alignment = .center
-        label.lineBreakMode = .byTruncatingMiddle
-        label.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(iconView)
-        addSubview(label)
+        layer?.borderColor = NSColor.white.withAlphaComponent(0.16).cgColor
+        let icon = NSImageView(image: NSWorkspace.shared.icon(forFile: file.path))
+        icon.imageScaling = .scaleProportionallyUpOrDown
+        let label = NSTextField(labelWithString: title)
+        label.font = .systemFont(ofSize: 13, weight: .medium)
+        label.textColor = .white.withAlphaComponent(0.9)
+        let row = NSStackView(views: [icon, label])
+        row.spacing = 8
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
         NSLayoutConstraint.activate([
-            iconView.centerXAnchor.constraint(equalTo: centerXAnchor),
-            iconView.topAnchor.constraint(equalTo: topAnchor, constant: 12),
-            iconView.widthAnchor.constraint(equalToConstant: 28),
-            iconView.heightAnchor.constraint(equalToConstant: 28),
-            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
+            row.centerXAnchor.constraint(equalTo: centerXAnchor),
+            row.centerYAnchor.constraint(equalTo: centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 30),
+            icon.heightAnchor.constraint(equalToConstant: 30),
         ])
     }
 
     required init?(coder: NSCoder) { nil }
 
+    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
+
     override func mouseDown(with event: NSEvent) {
         let item = NSPasteboardItem()
-        item.setString(fileURL.absoluteString, forType: .fileURL)
-        let draggingItem = NSDraggingItem(pasteboardWriter: item)
-        let frame = NSRect(x: bounds.midX - 24, y: bounds.midY - 24, width: 48, height: 48)
-        draggingItem.setDraggingFrame(frame, contents: NSWorkspace.shared.icon(forFile: fileURL.path))
-        beginDraggingSession(with: [draggingItem], event: event, source: self)
+        item.setString(file.absoluteString, forType: .fileURL)
+        let dragged = NSDraggingItem(pasteboardWriter: item)
+        dragged.setDraggingFrame(NSRect(x: bounds.midX - 24, y: bounds.midY - 24, width: 48, height: 48), contents: NSWorkspace.shared.icon(forFile: file.path))
+        beginDraggingSession(with: [dragged], event: event, source: self)
     }
 
-    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        .copy
-    }
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
 }

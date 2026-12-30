@@ -121,9 +121,16 @@ enum RingModule: Module {
         result.append(Snapshot(name: "settings-custom-slice-editor", size: CGSize(width: 560, height: 430)) {
             AnyView(CustomSliceEditor(slice: nil) { _ in }.frame(width: 560, height: 430))
         })
-        for (page, name) in ["first-run", "first-run-permissions"].enumerated() {
+        for allowed in [false, true] {
+            result.append(Snapshot(name: allowed ? "permission-helper-allowed" : "permission-helper", size: CGSize(width: 488, height: 128)) {
+                let model = PermissionHelperModel()
+                model.allowed = allowed
+                return AnyView(PermissionHelperView(model: model, close: {}))
+            })
+        }
+        for (page, name) in ["first-run", "first-run-drag", "first-run-quick", "first-run-permissions", "first-run-done"].enumerated() {
             result.append(Snapshot(name: name, size: FirstRunView.size) {
-                AnyView(FirstRunView(page: page, finish: {}).frame(width: FirstRunView.size.width, height: FirstRunView.size.height))
+                AnyView(FirstRunView(page: page, still: true, finish: {}).frame(width: FirstRunView.size.width, height: FirstRunView.size.height))
             })
         }
         return result
