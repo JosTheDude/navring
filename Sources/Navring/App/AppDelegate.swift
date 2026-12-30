@@ -38,11 +38,15 @@ import AppKit
     @objc private func openCredits() { SettingsWindowController.open(pane: AppModule.creditsPane) }
     @objc private func openSettings() { SettingsWindowController.open() }
 
+    /// No window counts as visible while the app is hidden.
+    static func unsaved(in windows: [NSWindow], isHidden: Bool) -> EscapableWindow? {
+        windows.lazy.compactMap { $0 as? EscapableWindow }.first { ($0.isVisible || $0.isMiniaturized || isHidden) && $0.hasEdits }
+    }
+
     /// Quitting waits up to ten seconds until sleep is allowed again. It is called off when sleep is only just being
     /// turned off: that command would finish after the app is gone.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        let edited = sender.windows.lazy.compactMap { $0 as? EscapableWindow }.first { ($0.isVisible || $0.isMiniaturized) && $0.hasEdits }
-        if let edited {
+        if let edited = Self.unsaved(in: sender.windows, isHidden: sender.isHidden) {
             edited.present()
             edited.askToDiscard { edited.close(); sender.terminate(nil) } // asks again for the next one
             return .terminateCancel

@@ -148,3 +148,12 @@ import Testing
         #expect(abs(window.frame.height - start.height) < 1)
     }
 }
+
+extension WindowTests {
+    @Test func quittingWhileHiddenStillFindsUnsavedEdits() {
+        let window = ToolWindow.make("Test", size: CGSize(width: 300, height: 200), resizable: true, Color.clear)
+        window.checkEdits = { true }
+        #expect(AppDelegate.unsaved(in: [window], isHidden: false) == nil)
+        #expect(AppDelegate.unsaved(in: [window], isHidden: true) === window)
+    }
+}
