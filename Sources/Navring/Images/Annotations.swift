@@ -210,7 +210,11 @@ enum AnnotationRenderer {
             break
         case .line, .arrow:
             let a = point(annotation.start, size: size), b = point(annotation.end, size: size)
-            context.beginPath(); context.move(to: a); context.addLine(to: b); context.strokePath()
+            // An arrow's line stops inside the head, or its round end sticks out past the tip
+            let length = hypot(b.x - a.x, b.y - a.y)
+            let reach = annotation.kind == .arrow && length > 0 ? max(0, 1 - lineWidth * 3 / length) : 1
+            context.beginPath(); context.move(to: a)
+            context.addLine(to: CGPoint(x: a.x + (b.x - a.x) * reach, y: a.y + (b.y - a.y) * reach)); context.strokePath()
             if annotation.kind == .arrow { drawArrowhead(from: a, to: b, width: lineWidth, color: color, in: context) }
         case .box:
             context.stroke(rect(from: annotation.start, to: annotation.end, size: size), width: lineWidth)

@@ -787,6 +787,14 @@ extension ImagesTests {
         #expect(regions == [thin] && selected == thin.id)
     }
 
+    @Test func anArrowEndsAtItsTip() throws {
+        let image = try Fixture.quadrants(width: 900, height: 900)
+        let arrow = Annotation(kind: .arrow, start: CGPoint(x: 0.1, y: 0.25), end: CGPoint(x: 0.4, y: 0.25), colorHex: "#00FFFF", width: 20)
+        let output = try AnnotationRenderer.render(image, annotations: [arrow])
+        #expect(try Fixture.pixel(output, x: 365, y: 225) == Fixture.pixel(image, x: 365, y: 225))
+        #expect(try Fixture.pixel(output, x: 340, y: 225) != Fixture.pixel(image, x: 340, y: 225))
+    }
+
     @Test func areasDrawnByHandAreNotCountedAsFound() {
         func area(_ kind: SensitiveKind) -> RedactionRegion { RedactionRegion(rect: .zero, kind: kind, text: "") }
         #expect(ShareSafelyToolView.foundText([area(.manual)]).hasPrefix("No private details"))
