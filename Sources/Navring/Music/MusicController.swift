@@ -76,12 +76,16 @@ import SwiftUI
 
     private func playerDidChange(_ kind: MusicPlayerKind) {
         guard let snapshot = MusicScriptBridge.query(kind) else {
-            if playback.kind == kind {
-                updatePlayback(.inactive(kind), announceSong: false)
-            }
+            if playback.kind == kind { refresh() } // the other player may still have a song
             return
         }
+        guard Self.shows(snapshot, over: playback) || !MusicScriptBridge.isRunning(playback.kind) else { return }
         updatePlayback(snapshot, announceSong: true)
+    }
+
+    /// Pausing one player must not take the song away that the other one is playing.
+    static func shows(_ new: MusicPlaybackSnapshot, over current: MusicPlaybackSnapshot) -> Bool {
+        new.kind == current.kind || new.state == .playing || current.state != .playing
     }
 
     private func updatePlayback(_ snapshot: MusicPlaybackSnapshot, announceSong: Bool) {
@@ -128,6 +132,8 @@ import SwiftUI
             guard showsCard else { return }
             if let snapshot, let track = snapshot.track {
                 Jobs.note(snapshot.state == .playing ? "Playing" : "Paused", detail: "\(track.title) by \(track.artist)")
+            } else if snapshot == nil, MusicScriptBridge.isRunning(kind) {
+                Jobs.warn("\(kind.title) did not answer", detail: "Check that Navring may control it in System Settings, Privacy & Security, Automation.")
             } else {
                 Jobs.warn("Nothing is playing", detail: "Start a song in Music or Spotify first.")
             }

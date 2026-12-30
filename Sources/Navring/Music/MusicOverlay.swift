@@ -244,6 +244,10 @@ struct MusicPlacement: Codable, Equatable, Sendable {
         let host = NSHostingView(rootView: MusicOverlayHost(music: MusicController.shared, window: self))
         host.sizingOptions = [] // the window's size is set here, not by the view
         panel.contentView = host
+        // Kept as long as the panel: a display that is unplugged or resized would leave the player off screen
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.updateLayout() }
+        }
         return panel
     }
 
