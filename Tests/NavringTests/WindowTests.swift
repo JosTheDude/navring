@@ -51,6 +51,30 @@ import Testing
         #expect(abs(window.frame.width - size.width) < 1)
     }
 
+    @Test func aWindowKnowsWhenThereIsSomethingToLose() async throws {
+        let regions = [RedactionRegion(rect: CGRect(x: 0, y: 0, width: 0.5, height: 0.5), kind: .manual, text: "Manual")]
+        let image = try #require(DemoImage.make(width: 90, height: 60))
+        let url = URL(fileURLWithPath: "/nowhere/demo.png")
+        #expect(!open(AnyView(RedactToolView(url: url, initialImage: image, initialRegions: regions)), size: CGSize(width: 700, height: 500)).hasEdits)
+
+        final class Work: ObservableObject { @Published var edited = false }
+        struct Tool: View {
+            @ObservedObject var work: Work
+            var body: some View { Color.clear.asksBeforeDiscarding(work.edited) }
+        }
+        let work = Work()
+        let window = open(AnyView(Tool(work: work)), size: CGSize(width: 300, height: 200))
+        defer { window.close() }
+        settle()
+        #expect(!window.hasEdits && window.mayClose())
+        work.edited = true
+        settle()
+        #expect(window.hasEdits)
+        UserDefaults.standard.set(false, forKey: DiscardPrompt.settingKey)
+        defer { UserDefaults.standard.removeObject(forKey: DiscardPrompt.settingKey) }
+        #expect(window.mayClose())
+    }
+
     /// An invisible window that is laid out like one on screen.
     private func open(_ view: AnyView, size: CGSize) -> EscapableWindow {
         let window = ToolWindow.make("Test", size: size, resizable: true, view)

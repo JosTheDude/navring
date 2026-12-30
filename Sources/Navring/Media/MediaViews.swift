@@ -103,7 +103,7 @@ struct MediaTrimSplitView: View {
                 .disabled(!model.isReady || mode == .split && model.cuts.isEmpty)
         }
         .task { model.load() }
-        .onExitCommand { close() }
+        .asksBeforeDiscarding(model.hasEdits)
     }
 
     private func run() {
@@ -194,7 +194,7 @@ struct MediaGIFView: View {
             .disabled(!model.isReady)
         }
         .task { model.load(longest: 10) }
-        .onExitCommand { close() }
+        .asksBeforeDiscarding(model.hasEdits)
     }
 }
 
@@ -261,7 +261,6 @@ struct MediaSpeedView: View {
             do { duration = try await MediaProbe.firstReadable(of: sources).duration }
             catch { problem = "This cannot be read. \(error.localizedDescription)" }
         }
-        .onExitCommand { close() }
     }
 
     private var subtitle: String {
@@ -372,7 +371,6 @@ struct MediaCompressView: View {
                 .disabled(!canRun)
         }
         .task { await loadProbe() }
-        .onExitCommand { close() }
     }
 
     private func factDetail(_ probe: MediaProbe) -> String {
@@ -498,7 +496,6 @@ struct MediaFramesView: View {
             .buttonStyle(.toolPrimary)
             .keyboardShortcut(.defaultAction)
         }
-        .onExitCommand { close() }
     }
 }
 
@@ -526,7 +523,8 @@ struct MediaCropView: View {
 
     let source: URL
     @StateObject private var model: MediaTimelineModel
-    @State private var crop = CGRect(x: 0.12, y: 0.12, width: 0.76, height: 0.76)
+    private static let startingCrop = CGRect(x: 0.12, y: 0.12, width: 0.76, height: 0.76)
+    @State private var crop = startingCrop
     @State private var ratio = Ratio.free
     @State private var dragStart: CGRect?
     @Environment(\.closeTool) private var close
@@ -564,7 +562,7 @@ struct MediaCropView: View {
                 .disabled(!model.isReady)
         }
         .task { model.load() }
-        .onExitCommand { close() }
+        .asksBeforeDiscarding(crop != Self.startingCrop)
     }
 
     private var cropCanvas: some View {
@@ -826,7 +824,6 @@ struct MediaJoinView: View {
             .keyboardShortcut(.defaultAction)
             .disabled(sources.count < 2)
         }
-        .onExitCommand { close() }
     }
 
     private func move(_ index: Int, by offset: Int) {

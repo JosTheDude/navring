@@ -28,6 +28,11 @@ import SwiftUI
     func movePage(by delta: Int) {
         editor?.movePage(by: delta)
     }
+
+    /// A form field takes its new text when it loses the keyboard.
+    func finishTyping() {
+        editor?.window?.makeFirstResponder(nil)
+    }
 }
 
 final class PDFPlacementEditorView: NSView {

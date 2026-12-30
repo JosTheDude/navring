@@ -76,7 +76,6 @@ struct MergePDFView: View {
         } actions: {
             Button("Merge copy") { merge() }.buttonStyle(.toolPrimary).keyboardShortcut(.defaultAction)
         }
-        .onExitCommand { close() }
     }
 
     private func move(_ url: URL, by offset: Int) {
@@ -212,7 +211,7 @@ struct OrganizePDFView: View {
         } actions: {
             Button("Save copy") { save() }.buttonStyle(.toolPrimary).keyboardShortcut(.defaultAction)
         }
-        .onExitCommand { close() }
+        .asksBeforeDiscarding(pages.map { [$0.sourceIndex, $0.rotation] } != (0..<document.pageCount).map { [$0, 0] })
     }
 
     private static func thumbnail(_ document: PDFDocument, _ index: Int) -> NSImage? {
@@ -328,7 +327,6 @@ struct SplitPDFView: View {
         } actions: {
             Button("Split copy") { split() }.buttonStyle(.toolPrimary).keyboardShortcut(.defaultAction)
         }
-        .onExitCommand { close() }
     }
 
     private func split() {
@@ -371,7 +369,6 @@ struct CompressPDFView: View {
         } actions: {
             Button("Compress copy") { compress() }.buttonStyle(.toolPrimary).keyboardShortcut(.defaultAction)
         }
-        .onExitCommand { close() }
     }
 
     private var qualityText: String {
@@ -417,7 +414,6 @@ struct PageNumbersPDFView: View {
         } actions: {
             Button("Add numbers") { save() }.buttonStyle(.toolPrimary).keyboardShortcut(.defaultAction)
         }
-        .onExitCommand { close() }
     }
 
     private func save() {
@@ -458,6 +454,7 @@ struct SignPDFView: View {
     let useStaticPreview: Bool
     let opened: PDFInput?
     @Environment(\.closeTool) private var close
+    @Environment(\.checkEdits) private var checkEdits
     @StateObject private var controller = SignEditorController()
     @State private var ink: SignatureInk
     @State private var draft = SignatureInk(strokes: [])
@@ -542,7 +539,7 @@ struct SignPDFView: View {
         } actions: {
             Button("Save signed copy") { Task { await save() } }.buttonStyle(.toolPrimary).keyboardShortcut(.defaultAction).disabled(saving)
         }
-        .onExitCommand { close() }
+        .task { await watchEdits() }
         .onAppear {
             if useStaticPreview {
                 controller.pageLabel = document.pageCount > 0 ? "Page 1 of \(document.pageCount)" : "No pages"
@@ -550,6 +547,27 @@ struct SignPDFView: View {
                 controller.canGoToNextPage = document.pageCount > 1
             }
         }
+    }
+
+    /// PDFKit doesn't say when a form field changes, so the form is compared when the window closes.
+    private func watchEdits() async {
+        let controller = controller, document = document
+        var original: [PDFFormFieldValue]?
+        checkEdits {
+            controller.finishTyping()
+            return !controller.placements().isEmpty || original.map { $0 != PDFSignEngine.formValues(in: document) } ?? false
+        }
+        original = await formValues()
+    }
+
+    /// Read on the main thread, which the open document belongs to, a page at a time to keep the window alive.
+    private func formValues() async -> [PDFFormFieldValue] {
+        var values: [PDFFormFieldValue] = []
+        for page in 0..<document.pageCount {
+            values += PDFSignEngine.formValues(in: document, pages: page..<page + 1)
+            await Task.yield()
+        }
+        return values
     }
 
     private func keepSignature() {
@@ -567,12 +585,7 @@ struct SignPDFView: View {
         saving = true
         defer { saving = false }
         let placements = controller.placements()
-        // The open document belongs to the main thread, so its fields are read there, a page at a time to keep the window alive
-        var formValues: [PDFFormFieldValue] = []
-        for page in 0..<document.pageCount {
-            formValues += PDFSignEngine.formValues(in: document, pages: page..<page + 1)
-            await Task.yield()
-        }
+        let formValues = await formValues()
         guard !placements.isEmpty || !formValues.isEmpty else {
             problem = "Place a signature, text, date or tick first."
             return

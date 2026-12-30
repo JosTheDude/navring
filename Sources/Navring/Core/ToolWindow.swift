@@ -6,9 +6,7 @@ import SwiftUI
 
     @discardableResult
     static func show<V: View>(_ title: String, size: CGSize, resizable: Bool = true, onClose: @escaping () -> Void = {}, @ViewBuilder _ view: () -> V) -> EscapableWindow {
-        let box = WindowBox()
-        let window = make(title, size: size, resizable: resizable, view().modifier(ToolArrival()).environment(\.closeTool) { [box] in box.window?.close() })
-        box.window = window
+        let window = make(title, size: size, resizable: resizable, view().modifier(ToolArrival()))
         // The same dark look as the ring, the panels and the settings
         window.appearance = NSAppearance(named: .darkAqua)
         window.animationBehavior = .documentWindow
@@ -32,6 +30,11 @@ import SwiftUI
         window.titlebarAppearsTransparent = true
         // SwiftUI's smallest height is for text wrapped as narrow as it goes, which can be taller than the screen. So a
         // resizable window measures its content at the width it has, and a fixed one pins the width first.
+        let view = view
+            .environment(\.closeTool) { [weak window] in window?.close() }
+            .environment(\.requestClose) { [weak window] in window?.performClose(nil) }
+            .environment(\.markEdited) { [weak window] in window?.isDocumentEdited = $0 }
+            .environment(\.checkEdits) { [weak window] in window?.checkEdits = $0 }
         var full = CGSize(width: size.width, height: size.height + window.titleBarHeight)
         if resizable {
             if let room = NSScreen.main?.visibleFrame.size { full = CGSize(width: min(full.width, room.width), height: min(full.height, room.height)) }
@@ -47,12 +50,10 @@ import SwiftUI
         return window
     }
 
-    /// Lets a view close the window it is about to be put in.
-    private final class WindowBox { weak var window: NSWindow? }
-
     private final class WindowDelegate: NSObject, NSWindowDelegate {
         let onClose: () -> Void
         init(_ onClose: @escaping () -> Void) { self.onClose = onClose }
+        func windowShouldClose(_ sender: NSWindow) -> Bool { (sender as? EscapableWindow)?.mayClose() ?? true }
         func windowWillClose(_ notification: Notification) { onClose() }
     }
 }
@@ -121,6 +122,30 @@ final class EscapableWindow: NSWindow {
         NSApp.activate(ignoringOtherApps: true)
         if isMiniaturized { deminiaturize(nil) }
         makeKeyAndOrderFront(nil)
+    }
+
+    var checkEdits: @MainActor () -> Bool = { false }
+    var hasEdits: Bool { DiscardPrompt.isOn && (isDocumentEdited || checkEdits()) }
+
+    /// Asks first when there are edits. The answer closes the window then.
+    func mayClose() -> Bool {
+        guard attachedSheet == nil else { return false }
+        guard hasEdits else { return true }
+        askToDiscard { [weak self] in self?.close() }
+        return false
+    }
+
+    func askToDiscard(then discarded: @escaping () -> Void) {
+        guard attachedSheet == nil else { return }
+        let sheet = KeyPanel(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+        sheet.isReleasedWhenClosed = false
+        sheet.appearance = appearance
+        let keep = { [weak self, weak sheet] in if let sheet { self?.endSheet(sheet) } }
+        let host = NSHostingView(rootView: DiscardPrompt(keep: keep, discard: { keep(); discarded() }))
+        sheet.contentView = host
+        sheet.setContentSize(host.fittingSize)
+        sheet.onEscape = { _ in keep() }
+        beginSheet(sheet)
     }
 
     override func close() {
@@ -209,8 +234,15 @@ private struct ToolArrival: ViewModifier {
     }
 }
 
+private struct RequestCloseKey: EnvironmentKey { static let defaultValue: @MainActor () -> Void = {} }
 private struct CloseToolKey: EnvironmentKey { static let defaultValue: @MainActor () -> Void = {} }
 extension EnvironmentValues {
+    /// Closes the window like its red button does, so it asks about edits first.
+    var requestClose: @MainActor () -> Void {
+        get { self[RequestCloseKey.self] }
+        set { self[RequestCloseKey.self] = newValue }
+    }
+    /// Closes it at once.
     var closeTool: @MainActor () -> Void {
         get { self[CloseToolKey.self] }
         set { self[CloseToolKey.self] = newValue }
@@ -222,7 +254,7 @@ struct ToolLayout<Preview: View, Controls: View, Actions: View>: View {
     @ViewBuilder var preview: Preview
     @ViewBuilder var controls: Controls
     @ViewBuilder var actions: Actions
-    @Environment(\.closeTool) private var closeTool
+    @Environment(\.requestClose) private var requestClose
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
@@ -233,7 +265,7 @@ struct ToolLayout<Preview: View, Controls: View, Actions: View>: View {
             VStack(alignment: .leading, spacing: 14) {
                 controls.frame(maxWidth: .infinity, alignment: .leading)
                 HStack(spacing: 8) {
-                    Button("Close") { closeTool() }
+                    Button("Close") { requestClose() }
                     Spacer(minLength: 0)
                     actions
                 }
@@ -245,5 +277,6 @@ struct ToolLayout<Preview: View, Controls: View, Actions: View>: View {
             .fixedSize(horizontal: false, vertical: true)
             .layoutPriority(1)
         }
+        .onExitCommand { requestClose() }
     }
 }

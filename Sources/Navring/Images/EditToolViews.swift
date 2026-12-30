@@ -55,6 +55,7 @@ struct CropToolView: View {
     @State private var displayImage: CGImage?
     @StateObject private var document = CropDocument()
     @State private var aspect = CropAspect.free
+    @State private var saved = CropDocument().edits
     @State private var error: String?
 
     init(url: URL, initialImage: CGImage? = nil) {
@@ -92,7 +93,7 @@ struct CropToolView: View {
         }
         .task { await load() }
         .onChange(of: aspect) { applyAspectRatio() }
-        .onExitCommand { closeTool() }
+        .asksBeforeDiscarding(document.edits != saved)
     }
 
     private func load() async {
@@ -151,7 +152,11 @@ struct CropToolView: View {
         }.value
     }
 
-    private func copyOutput() async throws { try copyImage(try await renderFull()) }
+    private func copyOutput() async throws {
+        let copied = document.edits
+        try copyImage(try await renderFull())
+        saved = copied
+    }
 
     private func save() {
         let rotation = document.rotation, horizontal = document.flipHorizontal, vertical = document.flipVertical, crop = document.cropRect, ratio = aspect.ratio
@@ -176,11 +181,13 @@ struct AnnotateToolView: View {
     @AppStorage("images.annotate.width") private var lineWidth = 5.0
     @State private var tool = AnnotationKind.freehand
     @State private var textToPlace = "Text"
+    @State private var saved: [Annotation]
     @State private var error: String?
 
     init(url: URL, initialImage: CGImage? = nil, initialAnnotations: [Annotation] = []) {
         self.url = url
         _image = State(initialValue: initialImage)
+        _saved = State(initialValue: initialAnnotations)
         _document = StateObject(wrappedValue: AnnotationDocument(annotations: initialAnnotations))
     }
 
@@ -238,6 +245,7 @@ struct AnnotateToolView: View {
                 .keyboardShortcut("s", modifiers: .command)
                 .disabled(image == nil)
         }
+        .asksBeforeDiscarding(document.annotations != saved)
         .onAppear { tool = lastTool }
         // A new picture has nothing to select, so that one isn't worth coming back to.
         .onChange(of: tool) { if tool != .select { lastTool = tool } }
@@ -246,7 +254,6 @@ struct AnnotateToolView: View {
             do { image = try await loadImageAsync(url, fullSize: true) }
             catch { self.error = error.localizedDescription }
         }
-        .onExitCommand { closeTool() }
     }
 
     private func addCentreAnnotation() {
@@ -277,7 +284,11 @@ struct AnnotateToolView: View {
         }.value
     }
 
-    private func copyOutput() async throws { try copyImage(try await renderFull()) }
+    private func copyOutput() async throws {
+        let copied = document.annotations
+        try copyImage(try await renderFull())
+        saved = copied
+    }
 
     private func save() {
         // The picture on screen, not the file: it may have changed since, and a cover would then miss what it hides
@@ -300,11 +311,13 @@ struct RedactToolView: View {
     @State private var regions: [RedactionRegion]
     @State private var selectedRedactionID: UUID?
     @State private var style = RedactionStyle.solid
+    @State private var saved: [RedactionRegion]
     @State private var error: String?
 
     init(url: URL, initialImage: CGImage? = nil, initialRegions: [RedactionRegion] = []) {
         self.url = url
         _image = State(initialValue: initialImage)
+        _saved = State(initialValue: initialRegions)
         _regions = State(initialValue: initialRegions)
     }
 
@@ -341,12 +354,12 @@ struct RedactToolView: View {
                 .keyboardShortcut("s", modifiers: .command)
                 .disabled(activeRegions.isEmpty)
         }
+        .asksBeforeDiscarding(regions != saved)
         .task {
             guard image == nil else { return }
             do { image = try await loadImageAsync(url, fullSize: true) }
             catch { self.error = error.localizedDescription }
         }
-        .onExitCommand { closeTool() }
     }
 
     private func addCentreRegion() {
@@ -364,7 +377,11 @@ struct RedactToolView: View {
         }.value
     }
 
-    private func copyOutput() async throws { try copyImage(try await renderFull()) }
+    private func copyOutput() async throws {
+        let copied = regions
+        try copyImage(try await renderFull())
+        saved = copied
+    }
 
     private func save() {
         guard let image else { return }
@@ -427,11 +444,13 @@ struct ShareSafelyToolView: View {
     @State private var analyzing = false
     @State private var didAnalyze = false
     @State private var scanFailed = false
+    @State private var saved: [RedactionRegion]
     @State private var error: String?
 
     init(url: URL, initialImage: CGImage? = nil, initialRegions: [RedactionRegion] = []) {
         self.url = url
         _image = State(initialValue: initialImage)
+        _saved = State(initialValue: initialRegions)
         _regions = State(initialValue: initialRegions)
         _didAnalyze = State(initialValue: !initialRegions.isEmpty)
     }
@@ -486,8 +505,8 @@ struct ShareSafelyToolView: View {
                 .keyboardShortcut("s", modifiers: .command)
                 .disabled(!canExport)
         }
+        .asksBeforeDiscarding(regions != saved)
         .task { await analyze() }
-        .onExitCommand { closeTool() }
     }
 
     private func analyze(force: Bool = false) async {
@@ -499,9 +518,11 @@ struct ShareSafelyToolView: View {
             if let image { loaded = image } else { loaded = try await loadImageAsync(url, fullSize: true) }
             image = loaded
             let found = try await Task.detached(priority: .userInitiated) { try PrivacyAnalyzer.analyze(loaded) }.value
+            let untouched = regions == saved
             regions.append(contentsOf: found.filter { incoming in
                 !regions.contains(where: { $0.rect == incoming.rect && $0.kind == incoming.kind })
             })
+            if untouched { saved = regions } // what the scan finds is not the person's own work
             scanFailed = false
             error = nil
         } catch {
@@ -526,7 +547,11 @@ struct ShareSafelyToolView: View {
         }.value
     }
 
-    private func copyOutput() async throws { try copyImage(try await renderFull()) }
+    private func copyOutput() async throws {
+        let copied = regions
+        try copyImage(try await renderFull())
+        saved = copied
+    }
 
     private func save() {
         guard let image else { return }

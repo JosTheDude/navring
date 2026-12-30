@@ -41,6 +41,12 @@ import AppKit
     /// Quitting waits up to ten seconds until sleep is allowed again. It is called off when sleep is only just being
     /// turned off: that command would finish after the app is gone.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let edited = sender.windows.lazy.compactMap { $0 as? EscapableWindow }.first { ($0.isVisible || $0.isMiniaturized) && $0.hasEdits }
+        if let edited {
+            edited.present()
+            edited.askToDiscard { edited.close(); sender.terminate(nil) } // asks again for the next one
+            return .terminateCancel
+        }
         let awake = AwakeController.shared
         guard awake.needsStopBeforeQuit else { return .terminateNow }
         Task {

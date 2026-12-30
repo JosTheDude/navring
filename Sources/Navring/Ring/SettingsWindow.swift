@@ -134,6 +134,7 @@ private struct SettingsSidebarRow: View {
 }
 
 struct GeneralSettingsView: View {
+    @AppStorage(DiscardPrompt.settingKey) private var asksBeforeDiscarding = true
     @ObservedObject private var settings = RingSettings.shared
     @State private var launchAtLogin = LaunchAtLogin.isEnabled
     @State private var launchError: String?
@@ -159,6 +160,7 @@ struct GeneralSettingsView: View {
                         .foregroundStyle(.secondary)
                 }
                 Toggle("Offer the ring for selected Finder files", isOn: $settings.offerFinderSelection)
+                Toggle("Ask before discarding edits", isOn: $asksBeforeDiscarding)
             }
 
             Section("Opening a ring") {

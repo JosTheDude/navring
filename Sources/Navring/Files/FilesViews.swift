@@ -53,7 +53,6 @@ struct RenameView: View {
                 .keyboardShortcut(.defaultAction)
                 .disabled(plans.isEmpty)
         }
-        .onExitCommand { close() }
         .onAppear(perform: update)
         .onChange(of: pattern) { update() }
     }
@@ -242,7 +241,6 @@ struct OrganizeView: View {
                 .keyboardShortcut(.defaultAction)
                 .disabled(moves.isEmpty || loading)
         }
-        .onExitCommand { close() }
         .task { await load() }
     }
 
@@ -393,7 +391,6 @@ struct UninstallView: View {
                 .keyboardShortcut(.defaultAction)
                 .disabled(model.loading || model.runningApp != nil || !model.candidates.contains(where: \.included))
         }
-        .onExitCommand { close() }
         .task { await model.scanNow() }
     }
 
@@ -468,7 +465,6 @@ struct LeftoversView: View {
                 .keyboardShortcut(.defaultAction)
                 .disabled(loading || !candidates.contains(where: \.included))
         }
-        .onExitCommand { close() }
         .task { await load() }
     }
 

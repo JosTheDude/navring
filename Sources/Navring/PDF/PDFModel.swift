@@ -42,7 +42,7 @@ struct SignPlacement {
     var ink: SignatureInk?
 }
 
-struct PDFFormFieldValue: Sendable {
+struct PDFFormFieldValue: Equatable, Sendable {
     var pageIndex: Int
     var annotationIndex: Int
     var fieldType: String

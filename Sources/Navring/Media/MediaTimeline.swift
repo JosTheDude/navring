@@ -34,6 +34,9 @@ enum TimelineKind {
     var previewPlayer: AVPlayer? { player }
     private var timeObserver: Any?
     private var isSeeking = false
+    /// The selection the file opened with
+    private var opened: ClosedRange<Double>?
+    var hasEdits: Bool { opened.map { !cuts.isEmpty || start != $0.lowerBound || end != $0.upperBound } ?? false }
 
     init(url: URL?, kind: TimelineKind, duration: Double = 8, thumbnails: [NSImage] = [], waveform: [CGFloat] = [], displaySize: CGSize = CGSize(width: 640, height: 360)) {
         self.url = url
@@ -83,6 +86,7 @@ enum TimelineKind {
                 start = 0
                 end = min(duration, longest)
                 cuts = []
+                opened = start...end
                 playhead = 0
                 displaySize = probe.displaySize
                 problem = nil

@@ -103,7 +103,6 @@ struct CompressToolView: View {
         .onChange(of: maxPixels) { schedulePreview() }
         .onChange(of: targetMB) { schedulePreview() }
         .onDisappear { previewTask?.cancel() }
-        .onExitCommand { closeTool() }
     }
 
     private func loadIfNeeded() async {
@@ -216,7 +215,6 @@ struct ConvertPDFToolView: View {
                 .keyboardShortcut("s", modifiers: .command)
             .disabled(ordered.isEmpty)
         }
-        .onExitCommand { closeTool() }
     }
 
     private func move(_ url: URL, offset: Int) {
@@ -264,7 +262,6 @@ struct ResizeExactToolView: View {
         .task {
             if image == nil, let first = urls.first { image = try? await loadImageAsync(first) }
         }
-        .onExitCommand { closeTool() }
     }
 }
 
@@ -302,7 +299,6 @@ struct BackgroundRemoveToolView: View {
                 .disabled(cutout == nil)
         }
         .task { await prepare() }
-        .onExitCommand { closeTool() }
     }
 
     private func prepare() async {
@@ -398,7 +394,6 @@ struct BackgroundAddToolView: View {
         .onChange(of: shadowRadius) { renderPreview() }
         .onChange(of: shadowOpacity) { renderPreview() }
         .onDisappear { task?.cancel() }
-        .onExitCommand { closeTool() }
     }
 
     private static let presets = [
@@ -557,7 +552,6 @@ struct CollageToolView: View {
         .onChange(of: spacing) { renderPreview() }
         .onChange(of: background) { renderPreview() }
         .onDisappear { task?.cancel() }
-        .onExitCommand { closeTool() }
     }
 
     private func renderPreview() {
@@ -664,7 +658,6 @@ struct ReadQRToolView: View {
                 .disabled(values.isEmpty)
         }
         .task { await read() }
-        .onExitCommand { closeTool() }
     }
 
     private func read() async {
@@ -722,7 +715,6 @@ struct CopyTextToolView: View {
                 .disabled(text.isEmpty)
         }
         .task { await recognize() }
-        .onExitCommand { closeTool() }
     }
 
     private func recognize() async {

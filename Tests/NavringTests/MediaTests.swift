@@ -727,12 +727,14 @@ private final class ProgressFlag: @unchecked Sendable {
         model.load()
         for _ in 0..<200 where model.thumbnails.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
         let player = try #require(model.previewPlayer)
+        #expect(!model.hasEdits)
         for step in 0...40 {
             model.moveEnd(to: 2 - Double(step) * 0.01)
             model.moveStart(to: Double(step) * 0.02)
         }
         for _ in 0..<100 where abs(player.currentTime().seconds - 0.8) > 0.01 { try await Task.sleep(for: .milliseconds(20)) }
         #expect(abs(player.currentTime().seconds - 0.8) < 0.01)
+        #expect(model.hasEdits)
         model.togglePlayback()
         var seen: [Double] = []
         for _ in 0..<200 where model.isPlaying {

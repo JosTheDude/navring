@@ -427,6 +427,11 @@ struct AnnotationCanvasView: NSViewRepresentable {
     @Published var flipHorizontal = false
     @Published var flipVertical = false
 
+    /// What was done to the picture, to tell whether anything changed.
+    var edits: [CGFloat] {
+        [cropRect.minX, cropRect.minY, cropRect.width, cropRect.height, CGFloat(rotation), flipHorizontal ? 1 : 0, flipVertical ? 1 : 0]
+    }
+
     func resetCrop() { cropRect = CGRect(x: 0.1, y: 0.1, width: 0.8, height: 0.8) }
 }
 
