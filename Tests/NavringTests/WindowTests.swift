@@ -178,4 +178,56 @@ extension WindowTests {
         #expect(AppDelegate.unsaved(in: [window], isHidden: false) == nil)
         #expect(AppDelegate.unsaved(in: [window], isHidden: true) === window)
     }
+
+    /// The window used to close first, so a save that failed took the edits with it.
+    @Test func aWindowStaysUntilItsSaveWorks() throws {
+        let window = open(AnyView(Color.clear.asksBeforeDiscarding(true)), size: CGSize(width: 300, height: 200))
+        defer { window.close() }
+        settle()
+        window.beginSaving()
+        #expect(window.isVisible && AppDelegate.unsaved(in: [window], isHidden: false) === window)
+        window.endSaving(saved: false)
+        #expect(window.isVisible && window.hasEdits && !window.saving.isOn)
+
+        // Closing early only puts it out of the way, without asking about edits
+        window.beginSaving()
+        #expect(!window.mayClose() && !window.isVisible && window.attachedSheet == nil)
+        #expect(AppDelegate.unsaved(in: [window], isHidden: false) === window)
+        window.orderBack(nil)
+        window.endSaving(saved: true)
+        #expect(!window.isVisible && !window.saving.isOn)
+        // A window that was thrown away does not come back
+        window.endSaving(saved: false)
+        #expect(!window.isVisible)
+    }
+
+    @Test func nothingCanBeChangedWhileSaving() throws {
+        final class Clicks: NSView {
+            var count = 0
+            override var acceptsFirstResponder: Bool { true }
+            override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+            override func mouseDown(with event: NSEvent) { count += 1 }
+            override func keyDown(with event: NSEvent) { count += 1 }
+        }
+        let window = open(AnyView(Color.clear), size: CGSize(width: 300, height: 200))
+        defer { window.close() }
+        let view = Clicks(frame: CGRect(x: 0, y: 0, width: 300, height: 200))
+        window.contentView = view
+        func click() throws {
+            window.sendEvent(try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: CGPoint(x: 50, y: 50), modifierFlags: [], timestamp: 0,
+                                                             windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+            window.sendEvent(try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                                                           context: nil, characters: "a", charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0)))
+        }
+        window.makeFirstResponder(view)
+        try click()
+        #expect(view.count == 2)
+        window.beginSaving()
+        try click()
+        #expect(view.count == 2)
+        window.endSaving(saved: false)
+        window.makeFirstResponder(view)
+        try click()
+        #expect(view.count == 4)
+    }
 }

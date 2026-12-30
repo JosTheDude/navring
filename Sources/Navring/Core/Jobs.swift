@@ -23,10 +23,12 @@ final class ProgressSteps: @unchecked Sendable {
     }
 }
 
+typealias JobWork = @Sendable (_ progress: @escaping @Sendable (Double) -> Void) async throws -> JobResult
+
 /// Runs work off the main thread behind a progress card, then shows the result or the error on the same card.
 @MainActor enum Jobs {
-    static func run(_ title: String,
-                    _ work: @escaping @Sendable (_ progress: @escaping @Sendable (Double) -> Void) async throws -> JobResult) {
+    /// `ended` hears whether there is a result. There is none after a failure or when the person cancelled.
+    static func run(_ title: String, ended: @escaping @MainActor (Bool) -> Void = { _ in }, _ work: @escaping JobWork) {
         let card = ToastCenter.shared.add(title)
         let task = Task.detached(priority: .userInitiated) {
             do {
@@ -34,11 +36,11 @@ final class ProgressSteps: @unchecked Sendable {
                 let result = try await work { value in
                     if steps.shows(value) { Task { @MainActor in card.progress = value } }
                 }
-                await MainActor.run { card.finish(result) }
+                await MainActor.run { card.finish(result); ended(true) }
             } catch is CancellationError {
-                await MainActor.run { ToastCenter.shared.remove(card) }
+                await MainActor.run { ToastCenter.shared.remove(card); ended(false) }
             } catch {
-                await MainActor.run { card.fail(error.localizedDescription) }
+                await MainActor.run { card.fail(error.localizedDescription); ended(false) }
             }
         }
         card.cancel = { task.cancel() }

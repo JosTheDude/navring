@@ -2,7 +2,7 @@ import SwiftUI
 
 struct RenameView: View {
     let urls: [URL]
-    @Environment(\.closeTool) private var close
+    @Environment(\.saveTool) private var saveTool
     @State private var pattern: String
     @State private var plans: [RenamePlan] = []
     @State private var error: String?
@@ -69,8 +69,7 @@ struct RenameView: View {
 
     private func apply() {
         let finalPlans = plans
-        close()
-        Jobs.run("Rename files") { _ in
+        saveTool("Rename files") { _ in
             let outcome = try RenameEngine.apply(finalPlans)
             return JobResult(message: outcome.outputs.count == 1 ? "Renamed 1 file" : "Renamed \(outcome.outputs.count) files",
                              detail: outcome.detail,

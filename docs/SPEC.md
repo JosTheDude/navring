@@ -9,7 +9,7 @@ All code, art and copy here is our own. **Never** decompile another app, or copy
 - Swift 5 mode, macOS 14+, SwiftUI with AppKit where needed. Apple frameworks only, no packages, no bundled binaries, no ffmpeg. Must build with Command Line Tools: `swift build`, `scripts/test.sh`. No Xcode project, no `#Preview`.
 - APIs newer than macOS 14 go behind `if #available`.
 - Originals are never overwritten or deleted. Output goes next to the source through `Output`. Deleting always means the Trash.
-- Long work goes through `Jobs.run`, off the main thread, with progress and cancellation. Errors are shown in plain words. No `try!`, no force unwrap of anything a file or the system can influence.
+- Long work goes through `Jobs.run`, off the main thread, with progress and cancellation. Errors are shown in plain words. A tool window stays until its save has worked, so a failed or cancelled save never loses edits. No `try!`, no force unwrap of anything a file or the system can influence.
 - Only three features may use the network: lyrics (LRCLIB), a custom website slice's icon, and the daily update check (GitHub's newest release; can be turned off; downloads nothing). Never add another.
 - Accessibility: every control has a label, every tool works from the keyboard, Escape closes, Reduce Motion is respected.
 - Copy is short, plain and in sentence case. Buttons say what they do ("Save copy", not "OK").

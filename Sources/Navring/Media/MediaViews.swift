@@ -70,7 +70,7 @@ struct MediaTrimSplitView: View {
     let mode: Mode
     let isAudio: Bool
     @StateObject private var model: MediaTimelineModel
-    @Environment(\.closeTool) private var close
+    @Environment(\.saveTool) private var saveTool
 
     init(source: URL, mode: Mode, isAudio: Bool, demoModel: MediaTimelineModel? = nil) {
         self.source = source
@@ -112,30 +112,29 @@ struct MediaTrimSplitView: View {
         let cuts = model.cuts
         if isAudio {
             if mode == .trim {
-                Jobs.run("Trimming sound") { progress in
+                saveTool("Trimming sound") { progress in
                     let output = try await MediaOperations.trimAudio(source, range: range, progress: progress)
                     return JobResult(message: "Saved trimmed sound", urls: [output])
                 }
             } else {
-                Jobs.run("Splitting sound") { progress in
+                saveTool("Splitting sound") { progress in
                     let outputs = try await MediaOperations.splitAudio(source, cuts: cuts, progress: progress)
                     return JobResult(message: "Saved \(outputs.count) sound parts", urls: outputs)
                 }
             }
         } else {
             if mode == .trim {
-                Jobs.run("Trimming video") { progress in
+                saveTool("Trimming video") { progress in
                     let output = try await MediaOperations.trimVideo(source, range: range, progress: progress)
                     return JobResult(message: "Saved trimmed video", urls: [output])
                 }
             } else {
-                Jobs.run("Splitting video") { progress in
+                saveTool("Splitting video") { progress in
                     let outputs = try await MediaOperations.splitVideo(source, cuts: cuts, progress: progress)
                     return JobResult(message: "Saved \(outputs.count) video parts", urls: outputs)
                 }
             }
         }
-        close()
     }
 }
 
@@ -145,7 +144,7 @@ struct MediaGIFView: View {
     @State private var maxDimension = 480.0
     @State private var framesPerSecond = 12.0
     @State private var loopsForever = true
-    @Environment(\.closeTool) private var close
+    @Environment(\.saveTool) private var saveTool
 
     init(source: URL, demoModel: MediaTimelineModel? = nil) {
         self.source = source
@@ -183,11 +182,10 @@ struct MediaGIFView: View {
         } actions: {
             Button("Save GIF") {
                 let options = GIFOptions(range: model.exportRange(), maxDimension: Int(maxDimension), framesPerSecond: Int(framesPerSecond), loopsForever: loopsForever)
-                Jobs.run("Making GIF") { progress in
+                saveTool("Making GIF") { progress in
                     let output = try await MediaOperations.convertVideo(source, format: .gif, gifOptions: options, progress: progress)
                     return JobResult(message: "Saved GIF", urls: [output])
                 }
-                close()
             }
             .buttonStyle(.toolPrimary)
             .keyboardShortcut(.defaultAction)
@@ -204,7 +202,7 @@ struct MediaSpeedView: View {
     @State private var speed = 1.5
     @State private var duration = 0.0
     @State private var problem: String?
-    @Environment(\.closeTool) private var close
+    @Environment(\.saveTool) private var saveTool
 
     init(sources: [URL], isAudio: Bool, demoDuration: Double? = nil) {
         self.sources = sources
@@ -247,10 +245,9 @@ struct MediaSpeedView: View {
         } actions: {
             Button("Save copy") {
                 let isAudio = isAudio, speed = speed
-                MediaModule.batch(sources, title: "Changing speed", noun: "speed copy", plural: "speed copies") { source, progress in
+                MediaModule.batch(sources, title: "Changing speed", noun: "speed copy", plural: "speed copies", save: saveTool) { source, progress in
                     isAudio ? try await MediaOperations.speedAudio(source, speed: speed, progress: progress) : try await MediaOperations.speedVideo(source, speed: speed, progress: progress)
                 }
-                close()
             }
             .buttonStyle(.toolPrimary)
             .keyboardShortcut(.defaultAction)
@@ -279,7 +276,7 @@ struct MediaCompressView: View {
     @State private var probe: MediaProbe?
     @State private var problem: String?
     private let demoProbe: MediaProbe?
-    @Environment(\.closeTool) private var close
+    @Environment(\.saveTool) private var saveTool
 
     init(sources: [URL], isAudio: Bool, preset: VideoCompressPreset = .balanced, demoProbe: MediaProbe? = nil) {
         _videoPreset = State(initialValue: preset)
@@ -445,10 +442,9 @@ struct MediaCompressView: View {
 
     private func run() {
         let isAudio = isAudio, audioOptions = audioOptions, videoOptions = videoOptions
-        MediaModule.batch(sources, title: "Compressing", noun: "compressed copy", plural: "compressed copies") { source, progress in
+        MediaModule.batch(sources, title: "Compressing", noun: "compressed copy", plural: "compressed copies", save: saveTool) { source, progress in
             isAudio ? try await MediaOperations.compressAudio(source, options: audioOptions, progress: progress) : try await MediaOperations.compressVideo(source, options: videoOptions, progress: progress)
         }
-        close()
     }
 }
 
@@ -456,7 +452,7 @@ struct MediaFramesView: View {
     let source: URL
     @State private var count = 6.0
     @State private var format = StillImageFormat.jpeg
-    @Environment(\.closeTool) private var close
+    @Environment(\.saveTool) private var saveTool
 
     var body: some View {
         ToolLayout {
@@ -487,11 +483,10 @@ struct MediaFramesView: View {
             }
         } actions: {
             Button("Save frames") {
-                Jobs.run("Saving frames") { progress in
+                saveTool("Saving frames") { progress in
                     let outputs = try await MediaOperations.extractFrames(source, count: Int(count), format: format, progress: progress)
                     return JobResult(message: "Saved \(outputs.count) frames", urls: outputs)
                 }
-                close()
             }
             .buttonStyle(.toolPrimary)
             .keyboardShortcut(.defaultAction)
@@ -527,7 +522,7 @@ struct MediaCropView: View {
     @State private var crop = startingCrop
     @State private var ratio = Ratio.free
     @State private var dragStart: CGRect?
-    @Environment(\.closeTool) private var close
+    @Environment(\.saveTool) private var saveTool
 
     init(source: URL, demoModel: MediaTimelineModel? = nil) {
         self.source = source
@@ -753,18 +748,17 @@ struct MediaCropView: View {
                                  y: crop.minY * display.height,
                                  width: crop.width * display.width,
                                  height: crop.height * display.height)
-        Jobs.run("Cropping video") { progress in
+        saveTool("Cropping video") { progress in
             let output = try await MediaOperations.cropVideo(source, crop: topLeftRect, progress: progress)
             return JobResult(message: "Saved cropped video", urls: [output])
         }
-        close()
     }
 }
 
 struct MediaJoinView: View {
     let isAudio: Bool
     @State private var sources: [URL]
-    @Environment(\.closeTool) private var close
+    @Environment(\.saveTool) private var saveTool
 
     init(sources: [URL], isAudio: Bool) {
         self.isAudio = isAudio
@@ -816,11 +810,10 @@ struct MediaJoinView: View {
             }
         } actions: {
             Button("Save joined copy") {
-                Jobs.run("Joining media") { progress in
+                saveTool("Joining media") { progress in
                     let output = isAudio ? try await MediaOperations.joinAudio(sources, progress: progress) : try await MediaOperations.joinVideos(sources, progress: progress)
                     return JobResult(message: "Saved joined copy", urls: [output])
                 }
-                close()
             }
             .buttonStyle(.toolPrimary)
             .keyboardShortcut(.defaultAction)

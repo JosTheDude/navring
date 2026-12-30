@@ -49,7 +49,7 @@ private enum CropAspect: String, CaseIterable, Identifiable {
 }
 
 struct CropToolView: View {
-    @Environment(\.closeTool) private var closeTool
+    @Environment(\.saveTool) private var saveTool
     let url: URL
     @State private var baseImage: CGImage?
     @State private var displayImage: CGImage?
@@ -164,19 +164,18 @@ struct CropToolView: View {
 
     private func save() {
         let rotation = document.rotation, horizontal = document.flipHorizontal, vertical = document.flipVertical, crop = document.cropRect, ratio = aspect.ratio
-        Jobs.run("Crop image") { _ in
+        saveTool("Crop image") { _ in
             var image = try ImageEngine.load(url)
             image = try cropTransformed(image, rotation: rotation, flipHorizontal: horizontal, flipVertical: vertical)
             let cropped = try ImageEngine.cropped(image, normalizedTopLeftRect: crop, aspectRatio: ratio)
             let destination = try await saveEdited(cropped, source: url, suffix: "cropped", stripMetadata: false)
             return JobResult(message: "Crop saved", urls: [destination])
         }
-        closeTool()
     }
 }
 
 struct AnnotateToolView: View {
-    @Environment(\.closeTool) private var closeTool
+    @Environment(\.saveTool) private var saveTool
     let url: URL
     @State private var image: CGImage?
     @StateObject private var document: AnnotationDocument
@@ -298,18 +297,17 @@ struct AnnotateToolView: View {
         // The picture on screen, not the file: it may have changed since, and a cover would then miss what it hides
         guard let image else { return }
         let annotations = document.annotations
-        Jobs.run("Save annotations") { _ in
+        saveTool("Save annotations") { _ in
             let rendered = try AnnotationRenderer.render(image, annotations: annotations)
             let strip = annotations.contains { $0.kind == .redact }
             let destination = try await saveEdited(rendered, source: url, suffix: "annotated", stripMetadata: strip)
             return JobResult(message: "Annotated image saved", urls: [destination])
         }
-        closeTool()
     }
 }
 
 struct RedactToolView: View {
-    @Environment(\.closeTool) private var closeTool
+    @Environment(\.saveTool) private var saveTool
     let url: URL
     @State private var image: CGImage?
     @State private var regions: [RedactionRegion]
@@ -390,12 +388,11 @@ struct RedactToolView: View {
     private func save() {
         guard let image else { return }
         let active = activeRegions
-        Jobs.run("Redact image") { _ in
+        saveTool("Redact image") { _ in
             let rendered = try RedactionEngine.apply(image, regions: active)
             let destination = try await saveEdited(rendered, source: url, suffix: "redacted", stripMetadata: true)
             return JobResult(message: "Redacted image saved", urls: [destination])
         }
-        closeTool()
     }
 }
 
@@ -444,7 +441,7 @@ struct RedactionList: View {
 }
 
 struct ShareSafelyToolView: View {
-    @Environment(\.closeTool) private var closeTool
+    @Environment(\.saveTool) private var saveTool
     let url: URL
     @State private var image: CGImage?
     @State private var regions: [RedactionRegion]
@@ -573,11 +570,10 @@ struct ShareSafelyToolView: View {
         guard let image else { return }
         let active = activeRegions
         let failed = scanFailed
-        Jobs.run("Share safely") { _ in
+        saveTool("Share safely") { _ in
             let rendered = try RedactionEngine.apply(image, regions: active)
             let destination = try await saveEdited(rendered, source: url, suffix: "safe", stripMetadata: true)
             return JobResult(message: failed ? "Redacted copy saved" : "Safe copy saved", urls: [destination])
         }
-        closeTool()
     }
 }

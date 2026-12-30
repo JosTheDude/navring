@@ -183,9 +183,9 @@ enum MediaModule: Module {
     }
 
     /// One bad file must not hide the results of the others.
-    @MainActor static func batch(_ sources: [URL], title: String, noun: String, plural: String,
+    @MainActor static func batch(_ sources: [URL], title: String, noun: String, plural: String, save: SaveTool = { Jobs.run($0, $1) },
                                  _ work: @escaping @Sendable (URL, @escaping @Sendable (Double) -> Void) async throws -> URL) {
-        Jobs.run(title) { progress in
+        save(title) { progress in
             try await Jobs.batch(sources, progress: progress, message: { $0 == 1 ? "Saved \(noun)" : "Saved \($0) \(plural)" }, work)
         }
     }

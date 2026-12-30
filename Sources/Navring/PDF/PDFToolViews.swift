@@ -28,7 +28,7 @@ private struct ReorderDropDelegate<Item: Equatable>: DropDelegate {
 struct MergePDFView: View {
     @State var urls: [URL]
     let password: String?
-    @Environment(\.closeTool) private var close
+    @Environment(\.saveTool) private var saveTool
     @State private var selection: URL?
     @State private var dragging: URL?
 
@@ -88,11 +88,10 @@ struct MergePDFView: View {
     private func merge() {
         let destination = Output.sibling(of: urls[0], suffix: "merged")
         let ordered = urls
-        Jobs.run("Merging PDFs") { progress in
+        saveTool("Merging PDFs") { progress in
             try PDFEngine.merge(ordered, destination: destination, password: password, progress: progress)
             return JobResult(message: "Merged \(ordered.count) PDFs", urls: [destination])
         }
-        close()
     }
 }
 
@@ -110,7 +109,7 @@ struct OrganizePDFView: View {
     let password: String?
     let opened: PDFInput?
     @State var document: PDFDocument
-    @Environment(\.closeTool) private var close
+    @Environment(\.saveTool) private var saveTool
     @State private var pages: [PDFOrganizePageModel]
     @State private var selection: UUID?
     @State private var dragging: PDFOrganizePageModel?
@@ -272,11 +271,10 @@ struct OrganizePDFView: View {
     private func save() {
         let destination = Output.sibling(of: source, suffix: "organized")
         let edits = pages.map { PDFOrganizePage(sourceIndex: $0.sourceIndex, rotation: $0.rotation) }
-        Jobs.run("Organizing PDF") { _ in
+        saveTool("Organizing PDF") { _ in
             try PDFEngine.organize(source, pages: edits, destination: destination, password: password, opened: opened)
             return JobResult(message: "Saved organized copy", urls: [destination])
         }
-        close()
     }
 }
 
@@ -284,7 +282,7 @@ struct SplitPDFView: View {
     let source: URL
     let password: String?
     let pageCount: Int
-    @Environment(\.closeTool) private var close
+    @Environment(\.saveTool) private var saveTool
     @State private var mode = 0
     @State private var everyN = 2
     @State private var ranges = ""
@@ -339,18 +337,17 @@ struct SplitPDFView: View {
             do { splitMode = .choose(try PDFEngine.parseRanges(chosen, pageCount: pageCount).flatMap { $0.map { $0 + 1 } }) }
             catch { problem = "Use pages from 1 to \(pageCount), such as 1, 3, 5-8"; return }
         }
-        Jobs.run("Splitting PDF") { progress in
+        saveTool("Splitting PDF") { progress in
             let urls = try PDFEngine.split(source, mode: splitMode, password: password, progress: progress)
             return JobResult(message: urls.count == 1 ? "Saved extracted pages" : "Split into \(urls.count) PDFs", urls: urls)
         }
-        close()
     }
 }
 
 struct CompressPDFView: View {
     let sources: [URL]
     let password: String?
-    @Environment(\.closeTool) private var close
+    @Environment(\.saveTool) private var saveTool
     @State private var quality = PDFCompressQuality.balanced
 
     var body: some View {
@@ -381,21 +378,20 @@ struct CompressPDFView: View {
 
     private func compress() {
         let selectedQuality = quality
-        Jobs.run("Compressing PDFs") { progress in
+        saveTool("Compressing PDFs") { progress in
             try await Jobs.batch(sources, progress: progress, message: { "Compressed \($0) PDF\($0 == 1 ? "" : "s")" }) { source, step in
                 let destination = Output.sibling(of: source, suffix: "compressed")
                 try PDFEngine.compress(source, destination: destination, quality: selectedQuality, password: password, progress: step)
                 return destination
             }
         }
-        close()
     }
 }
 
 struct PageNumbersPDFView: View {
     let source: URL
     let password: String?
-    @Environment(\.closeTool) private var close
+    @Environment(\.saveTool) private var saveTool
     @State private var position = PDFPageNumberPosition.bottomRight
     @State private var startAt = 1
 
@@ -420,11 +416,10 @@ struct PageNumbersPDFView: View {
         let destination = Output.sibling(of: source, suffix: "numbered")
         let selectedPosition = position
         let firstNumber = startAt
-        Jobs.run("Adding page numbers") { _ in
+        saveTool("Adding page numbers") { _ in
             try PDFEngine.addPageNumbers(source, destination: destination, position: selectedPosition, startAt: firstNumber, password: password)
             return JobResult(message: "Added page numbers", urls: [destination])
         }
-        close()
     }
 }
 
@@ -453,7 +448,7 @@ struct SignPDFView: View {
     let document: PDFDocument
     let useStaticPreview: Bool
     let opened: PDFInput?
-    @Environment(\.closeTool) private var close
+    @Environment(\.saveTool) private var saveTool
     @Environment(\.checkEdits) private var checkEdits
     @StateObject private var controller = SignEditorController()
     @State private var ink: SignatureInk
@@ -595,11 +590,10 @@ struct SignPDFView: View {
         }
         let destination = Output.sibling(of: source, suffix: "signed")
         let savedInk = ink, filled = formValues
-        Jobs.run("Signing PDF") { _ in
+        saveTool("Signing PDF") { _ in
             try PDFSignEngine.sign(source, destination: destination, placements: placements, ink: savedInk, password: password, formValues: filled, opened: opened)
             return JobResult(message: "Saved signed copy", urls: [destination])
         }
-        close()
     }
 }
 

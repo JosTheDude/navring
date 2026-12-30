@@ -28,7 +28,7 @@ struct TickMark: View {
 }
 
 /// `ProgressView` ignores the label's colour, so it can't be seen on a white button.
-private struct Spinner: View {
+struct Spinner: View {
     @State private var turning = false
 
     var body: some View {

@@ -13,7 +13,7 @@ func validTargetBytes(megabytes text: String) -> Int? {
 }
 
 struct CompressToolView: View {
-    @Environment(\.closeTool) private var closeTool
+    @Environment(\.saveTool) private var saveTool
     let urls: [URL]
     @State private var image: CGImage?
     @State private var compressedImage: CGImage?
@@ -147,10 +147,9 @@ struct CompressToolView: View {
     }
 
     private func save() {
-        Jobs.run("Compress images") { progress in
+        saveTool("Compress images") { progress in
             try await ImageEngine.compressAndWrite(urls, quality: quality, maxPixelSize: maxPixelValue, targetBytes: targetBytes, progress: progress)
         }
-        closeTool()
     }
 }
 
@@ -180,7 +179,7 @@ struct PDFPageThumbnail: View {
 }
 
 struct ConvertPDFToolView: View {
-    @Environment(\.closeTool) private var closeTool
+    @Environment(\.saveTool) private var saveTool
     @State private var ordered: [URL]
 
     init(urls: [URL]) { _ordered = State(initialValue: urls) }
@@ -210,8 +209,7 @@ struct ConvertPDFToolView: View {
         } actions: {
             Button("Save PDF") {
                 let urls = ordered
-                Jobs.run("Make PDF") { progress in try await ImageEngine.convertToPDF(urls: urls, progress: progress) }
-                closeTool()
+                saveTool("Make PDF") { progress in try await ImageEngine.convertToPDF(urls: urls, progress: progress) }
             }
             .buttonStyle(.toolPrimary)
                 .keyboardShortcut("s", modifiers: .command)
@@ -228,7 +226,7 @@ struct ConvertPDFToolView: View {
 }
 
 struct ResizeExactToolView: View {
-    @Environment(\.closeTool) private var closeTool
+    @Environment(\.saveTool) private var saveTool
     let urls: [URL]
     @State private var image: CGImage?
     @State private var width = 1920
@@ -253,10 +251,9 @@ struct ResizeExactToolView: View {
             }
         } actions: {
             Button("Save copy") {
-                Jobs.run("Resize images") { progress in
+                saveTool("Resize images") { progress in
                     try await ImageEngine.resizeAndWrite(urls, maxDimension: nil, exact: CGSize(width: width, height: height), mode: mode, suffix: "resized", progress: progress)
                 }
-                closeTool()
             }
             .buttonStyle(.toolPrimary)
                 .keyboardShortcut("s", modifiers: .command)
@@ -268,7 +265,7 @@ struct ResizeExactToolView: View {
 }
 
 struct BackgroundRemoveToolView: View {
-    @Environment(\.closeTool) private var closeTool
+    @Environment(\.saveTool) private var saveTool
     let url: URL
     @State private var source: CGImage?
     @State private var cutout: CGImage?
@@ -319,12 +316,11 @@ struct BackgroundRemoveToolView: View {
 
     private func save() {
         guard let cutout else { return }
-        Jobs.run("Save cutout") { _ in
+        saveTool("Save cutout") { _ in
             let destination = Output.sibling(of: url, suffix: "cutout", ext: ImageFormat.png.ext)
             try await ImageEngine.write(cutout, format: .png, to: destination)
             return JobResult(message: "Cutout saved", urls: [destination])
         }
-        closeTool()
     }
 }
 
@@ -334,7 +330,7 @@ enum GradientDirection: String, CaseIterable, Sendable {
 }
 
 struct BackgroundAddToolView: View {
-    @Environment(\.closeTool) private var closeTool
+    @Environment(\.saveTool) private var saveTool
     let url: URL
     @State private var image: CGImage?
     @State private var output: CGImage?
@@ -506,19 +502,18 @@ struct BackgroundAddToolView: View {
 
     private func save() {
         let setting = settings()
-        Jobs.run("Add background") { _ in
+        saveTool("Add background") { _ in
             let loaded = try ImageEngine.load(url)
             let rendered = try ImageEngine.addBackground(loaded, colors: setting.0, direction: setting.1, padding: setting.2, shadowRadius: setting.3, shadowOpacity: setting.4)
             let destination = Output.sibling(of: url, suffix: "background", ext: ImageFormat.png.ext)
             try await ImageEngine.write(rendered, format: .png, to: destination)
             return JobResult(message: "Image saved", urls: [destination])
         }
-        closeTool()
     }
 }
 
 struct CollageToolView: View {
-    @Environment(\.closeTool) private var closeTool
+    @Environment(\.saveTool) private var saveTool
     let urls: [URL]
     @State private var images: [CGImage]
     @State private var output: CGImage?
@@ -612,19 +607,17 @@ struct CollageToolView: View {
         let gap = Int(spacing)
         let hex = hexString(for: background)
         let chosenFormat = format
-        Jobs.run("Make collage") { _ in
+        saveTool("Make collage") { _ in
             let rendered = try ImageEngine.collage(urls: urls, layout: chosenLayout, spacing: gap, backgroundHex: hex)
             guard let first = urls.first else { throw ToolError("Choose at least two images.") }
             let destination = Output.sibling(of: first, suffix: "collage", ext: chosenFormat.ext)
             try await ImageEngine.write(rendered, format: chosenFormat, quality: 0.9, to: destination)
             return JobResult(message: "Collage saved", urls: [destination])
         }
-        closeTool()
     }
 }
 
 struct ReadQRToolView: View {
-    @Environment(\.closeTool) private var closeTool
     let url: URL
     @State private var image: CGImage?
     @State private var values: [String]
@@ -687,7 +680,6 @@ struct ReadQRToolView: View {
 }
 
 struct CopyTextToolView: View {
-    @Environment(\.closeTool) private var closeTool
     let url: URL
     @State private var image: CGImage?
     @State private var text: String
@@ -751,8 +743,7 @@ struct CopyTextToolView: View {
 
     private func saveText() {
         let value = text
-        saved = value
-        Jobs.run("Save text") { _ in
+        Jobs.run("Save text", ended: { if $0 { saved = value } }) { _ in
             let destination = Output.sibling(of: url, suffix: "text", ext: "txt")
             try await Output.write(to: destination) { temp in try value.write(to: temp, atomically: true, encoding: .utf8) }
             return JobResult(message: "Text saved", urls: [destination])

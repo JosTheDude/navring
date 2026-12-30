@@ -38,9 +38,9 @@ import AppKit
     @objc private func openCredits() { SettingsWindowController.open(pane: AppModule.creditsPane) }
     @objc private func openSettings() { SettingsWindowController.open() }
 
-    /// No window counts as visible while the app is hidden.
+    /// No window counts as visible while the app is hidden. One that is still saving counts too: quitting would stop it.
     static func unsaved(in windows: [NSWindow], isHidden: Bool) -> EscapableWindow? {
-        windows.lazy.compactMap { $0 as? EscapableWindow }.first { ($0.isVisible || $0.isMiniaturized || isHidden) && $0.hasEdits }
+        windows.lazy.compactMap { $0 as? EscapableWindow }.first { $0.saving.isOn || ($0.isVisible || $0.isMiniaturized || isHidden) && $0.hasEdits }
     }
 
     /// Quitting waits up to ten seconds until sleep is allowed again. It is called off when sleep is only just being

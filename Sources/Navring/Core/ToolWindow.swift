@@ -31,6 +31,8 @@ import SwiftUI
         // SwiftUI's smallest height is for text wrapped as narrow as it goes, which can be taller than the screen. So a
         // resizable window measures its content at the width it has, and a fixed one pins the width first.
         let view = view
+            .modifier(SavingShade(saving: window.saving))
+            .environment(\.saveTool) { [weak window] title, work in window?.save(title, work) }
             .environment(\.closeTool) { [weak window] in window?.close() }
             .environment(\.requestClose) { [weak window] in window?.performClose(nil) }
             .environment(\.markEdited) { [weak window] in window?.isDocumentEdited = $0 }
@@ -127,9 +129,49 @@ final class EscapableWindow: NSWindow {
     var checkEdits: @MainActor () -> Bool = { false }
     var hasEdits: Bool { DiscardPrompt.isOn && (isDocumentEdited || checkEdits()) }
 
+    let saving = SavingState()
+
+    /// The window stays until the work is done, so a save that fails or is cancelled does not take the edits with it.
+    func save(_ title: String, _ work: @escaping JobWork) {
+        guard !saving.isOn else { return }
+        beginSaving()
+        Jobs.run(title, ended: endSaving, work)
+    }
+
+    func beginSaving() {
+        saving.isOn = true
+        makeFirstResponder(nil) // changes made now would not be in the copy
+    }
+
+    func endSaving(saved: Bool) {
+        guard saving.isOn else { return } // closed meanwhile
+        saving.isOn = false
+        if saved { return close() }
+        if !isVisible, !isMiniaturized, !NSApp.isHidden { present() }
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        guard saving.isOn else { return super.sendEvent(event) }
+        switch event.type {
+        case .keyDown: if event.keyCode == 53 { performClose(nil) } // Escape
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+            // The title bar still moves, minimises and closes the window
+            if event.locationInWindow.y > frame.height - titleBarHeight { super.sendEvent(event) }
+        default: super.sendEvent(event)
+        }
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool { !saving.isOn && super.performKeyEquivalent(with: event) }
+
     /// Asks first when there are edits. The answer closes the window then.
     func mayClose() -> Bool {
         guard attachedSheet == nil else { return false }
+        if saving.isOn {
+            // Out of the way until the save has ended
+            orderOut(nil)
+            leaveDockIfLast()
+            return false
+        }
         guard hasEdits else { return true }
         askToDiscard { [weak self] in self?.close() }
         return false
@@ -149,7 +191,13 @@ final class EscapableWindow: NSWindow {
     }
 
     override func close() {
+        saving.isOn = false
+        if let attachedSheet { endSheet(attachedSheet) }
         super.close()
+        leaveDockIfLast()
+    }
+
+    private func leaveDockIfLast() {
         DispatchQueue.main.async {
             let isLast = !NSApp.windows.contains { $0 is EscapableWindow && ($0.isVisible || $0.isMiniaturized) }
             if isLast, NSApp.activationPolicy() == .regular { NSApp.setActivationPolicy(.accessory) }
@@ -221,6 +269,31 @@ private struct FittedContent<Content: View>: View {
     }
 }
 
+@MainActor final class SavingState: ObservableObject { @Published var isOn = false }
+
+/// Dims a tool while its copy is being saved. The card shows the progress.
+private struct SavingShade: ViewModifier {
+    @ObservedObject var saving: SavingState
+
+    func body(content: Content) -> some View {
+        content
+            .disabled(saving.isOn)
+            .opacity(saving.isOn ? 0.4 : 1)
+            .overlay {
+                if saving.isOn {
+                    HStack(spacing: 8) { Spinner(); Text("Saving") }
+                        .font(.callout.weight(.medium))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .background(.regularMaterial, in: Capsule())
+                        .transition(.opacity)
+                }
+            }
+            // Most saves are over before this could be seen, and a flash looks like a glitch
+            .animation(.easeOut(duration: 0.2).delay(saving.isOn ? 0.15 : 0), value: saving.isOn)
+    }
+}
+
 /// What is in a tool window settles into place as the window opens.
 private struct ToolArrival: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -235,12 +308,19 @@ private struct ToolArrival: ViewModifier {
 }
 
 private struct RequestCloseKey: EnvironmentKey { static let defaultValue: @MainActor () -> Void = {} }
+typealias SaveTool = @MainActor (_ title: String, _ work: @escaping JobWork) -> Void
+private struct SaveToolKey: EnvironmentKey { static let defaultValue: SaveTool = { Jobs.run($0, $1) } }
 private struct CloseToolKey: EnvironmentKey { static let defaultValue: @MainActor () -> Void = {} }
 extension EnvironmentValues {
     /// Closes the window like its red button does, so it asks about edits first.
     var requestClose: @MainActor () -> Void {
         get { self[RequestCloseKey.self] }
         set { self[RequestCloseKey.self] = newValue }
+    }
+    /// Runs the work like `Jobs.run`. The window closes when it is done, and stays if it fails.
+    var saveTool: SaveTool {
+        get { self[SaveToolKey.self] }
+        set { self[SaveToolKey.self] = newValue }
     }
     /// Closes it at once.
     var closeTool: @MainActor () -> Void {
