@@ -481,7 +481,7 @@ struct ShareSafelyToolView: View {
                 } else if scanFailed {
                     Text(error ?? "The check failed, so nothing was verified.").hint(.orange)
                 } else {
-                    Text(regions.isEmpty ? "No private details found. The copy still leaves out location and camera info." : "\(regions.count) possible details found")
+                    Text(Self.foundText(regions))
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 FlowRow {
@@ -507,6 +507,12 @@ struct ShareSafelyToolView: View {
         }
         .asksBeforeDiscarding(regions != saved)
         .task { await analyze() }
+    }
+
+    static func foundText(_ regions: [RedactionRegion]) -> String {
+        let found = regions.filter { $0.kind != .manual }.count
+        if found == 0 { return "No private details found. The copy still leaves out location and camera info." }
+        return found == 1 ? "1 possible detail found" : "\(found) possible details found"
     }
 
     private func analyze(force: Bool = false) async {

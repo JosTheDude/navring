@@ -151,11 +151,9 @@ enum PrivacyClassifier {
     private static func deduplicated(_ matches: [SensitiveMatch]) -> [SensitiveMatch] {
         var accepted: [SensitiveMatch] = []
         for match in matches.sorted(by: { priority($0.kind) < priority($1.kind) || ($0.range.location < $1.range.location && priority($0.kind) == priority($1.kind)) }) {
-            let overlaps = accepted.contains { existing in
-                let intersection = NSIntersectionRange(existing.range, match.range)
-                return intersection.length > 0
-            }
-            if !overlaps, match.range.length > 0 { accepted.append(match) }
+            // Only what is already covered whole: an address must not be dropped for the postcode inside it
+            let covered = accepted.contains { NSIntersectionRange($0.range, match.range).length == match.range.length }
+            if !covered, match.range.length > 0 { accepted.append(match) }
         }
         return accepted.sorted { $0.range.location < $1.range.location }
     }

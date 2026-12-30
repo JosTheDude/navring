@@ -689,7 +689,7 @@ final class RedactionCanvas: NSView {
         let point = convert(event.locationInWindow, from: nil)
         guard let normalized = normalizedPoint(point, in: imageRect) else { return }
         startPoint = normalized
-        if let hit = regions.last(where: { $0.rect.insetBy(dx: -0.008, dy: -0.008).contains(normalized) }) {
+        if let hit = regions.last(where: { $0.enabled && $0.rect.insetBy(dx: -0.008, dy: -0.008).contains(normalized) }) {
             activeID = hit.id
             startRect = hit.rect
             moving = true
@@ -723,7 +723,7 @@ final class RedactionCanvas: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        if let activeID, let index = regions.firstIndex(where: { $0.id == activeID }), regions[index].rect.width < 0.005 {
+        if let activeID, let index = regions.firstIndex(where: { $0.id == activeID }), min(regions[index].rect.width, regions[index].rect.height) < 0.005 {
             regions.remove(at: index)
             select(nil)
             onChange(regions)
