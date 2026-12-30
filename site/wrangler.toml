@@ -1,0 +1,13 @@
+name = "navring-site"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = false
+preview_urls = false
+routes = [{ pattern = "ring.barnav.pizza", custom_domain = true }]
+
+[assets]
+directory = "./public"
+
+# The guides, privacy policy and terms are written by pages.js
+[build]
+command = "bun pages.js"

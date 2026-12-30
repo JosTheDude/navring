@@ -1,0 +1,143 @@
+# Navring site design
+
+The look: half a citrus sits on a calm, flat colour like a turntable. It is a real 3D shape with dithered shading, like a two-colour print. The app's own ring floats above it and really works. A black island at the top changes shape to say what is happening.
+
+## Fruit and dither
+
+- Drawn in WebGL (`fruit.js`). Without WebGL it is a flat disc.
+- Dither: an 8 by 8 Bayer pattern in 2px squares, 1.5px on a phone. Only flat colours from the fruit's own row below, plus Pith `#fff1d6` and shadow `#331229`. Outlines are always smooth.
+- Leans back 0.86 radians in the opening, 0.8 at the end, 0.42 behind the styles.
+- The ring leans back 10 degrees, has a 5px black edge, and drops a dithered shadow on the fruit.
+- Coloured walls have the same dither rising 300px from the bottom, from flesh to wall.
+- Text never sits on the fruit.
+
+## Colour
+
+| Name | Value | Used for |
+| --- | --- | --- |
+| Plum | `#2a0f33` | Text, dark buttons |
+| Plum, soft | `#6b5670` | Body text on white |
+| Cream | `#fff1dc` | Pith, text on plum |
+| White | `#ffffff` | Page after the opening |
+| Island | `#000000` | The island only |
+| Ring | `#161616`, edge `#3a3a3a` | The ring, and app windows |
+| App window | `#1e1e1e`, title bar and tray the same, edge `#3a3a3a` | The app pieces you can play with |
+| Controls | `#48484b`, `#4a4a4e` chosen, `#333336` keys, `#101010` wells, `#29292b` to `#2f2f2f` hover and lines | Inside app windows |
+| Window text | `#e6e6e6`, quiet `#a9a5ac`, `#c9c9c9` | Inside app windows |
+| Main button in a window | `#e8e8e8` with `#161616` text | One per window |
+| Message blue | `#2f6fed` | Chat bubble, ink |
+| Button hover | `#46204f` | Dark buttons |
+| Lines on white | `#e3dfe5` | Questions |
+| Link | `#c23a0a` | Links on white |
+| Focus | `#2f6fed`, 3px. Plum on fruit and coloured walls | Keyboard focus |
+
+Each ring has a fruit. The accent (`--zest`) follows it everywhere.
+
+| Ring | Fruit | Wall | Rind | Flesh | Accent |
+| --- | --- | --- | --- | --- | --- |
+| Images | Orange | `#ffb42e` | `#f2600c` | `#ff8c1f` | `#ffab40` |
+| Video | Grapefruit | `#ffbe93` | `#f0784a` | `#ff6f61` | `#ff8f7d` |
+| Audio | Blood orange | `#ff9d86` | `#c9301f` | `#f26450` | `#ff8a6b` |
+| PDF | Lemon | `#ffec8a` | `#f2b600` | `#ffd52e` | `#ffdc4a` |
+| Quick | Lime | `#d9f08a` | `#4f9a22` | `#9fd43a` | `#b6e34f` |
+
+Drawings (the photo, film, orange, album covers, paper) use their own flat colours. They never appear on text or controls.
+
+## Type
+
+The Mac's own font (`-apple-system`), so the page and the app match. No web font.
+
+| Use | Size | Weight | Line height | Letter spacing |
+| --- | --- | --- | --- | --- |
+| Page headline | `clamp(44px, 6.7vw, 112px)` | 700 | 1 | -0.042em |
+| Opening headlines | `clamp(54px, 8vw, 132px)` | 700 | 1 | -0.042em |
+| Section headline | `clamp(34px, 4.4vw, 60px)` | 700 | 1.03 | -0.042em |
+| Opening and closing text | 23px, phone 18px. Facts line 16px, phone 14px | 500 | 1.4 | -0.012em |
+| Lead text | 20px, phone 17 to 18px | 500 on fruit, 400 on white | 1.4 to 1.5 | -0.012em |
+| Small heading | 34px beside a picture (30px on a phone), 26px under one | 700 | 1.2 | -0.02em |
+| Lists, questions | 17 to 19px | 400 to 600 | 1.5 | -0.012em |
+| App windows | 15px, quiet 13 to 14px | 400 to 600 | 1.4 | -0.01em |
+| Ring labels (hidden when the ring is under 300px, with bigger icons instead) | 12px and up | 600 | 1 | 0 |
+| Ring middle | 14px and up | 600 | 1 | 0 |
+| Button | 17px | 600 | 1 | -0.01em |
+| Island | 14px, result title 15px | 500 to 600 | 1.35 | -0.01em |
+
+## Space and shape
+
+- Steps: 4, 8, 12, 18, 24, 40, 64, 100, 160px. Page width 1160px, 24px at the sides.
+- Inside app windows: 2 to 16px in small steps, like the app.
+- Coloured walls: 460px tall, 440px in the grids, 740px for the styles, 860px for the last one. Padding 36px, 16px on a phone.
+- Corners: island 22px, buttons 24px (a full pill), walls 32px and 22px on a phone, app windows 16px, rows and pictures 10px, controls 7px, keycaps 6px.
+- Shadows, tinted plum: island `0 8px 24px / .24`, app windows `0 18px 40px / .28`.
+
+## Motion
+
+Springs copy SwiftUI's `spring(response, damping)`.
+
+| What | Value |
+| --- | --- |
+| Island changes shape | spring 0.42, 0.78 |
+| Fruit turns | tied to the scroll, one eighth of a turn per stop, resting for half of the way |
+| Fruit colour | blends with the same scroll |
+| The page steps back into an iMac | tied to the scroll, over 70% of a screen after the last stop, eased at both ends |
+| Headlines change | 20px up and a fade, 360ms in, 200ms out |
+| Fruit leans toward the chosen slice, rocks on a drop | spring, at most about 6 degrees |
+| Ring opens / closes | spring 0.32, 0.76 / 130ms ease-out |
+| A picked slice jumps out | 260ms `cubic-bezier(.2,.74,.26,1)` |
+| Hover and press | 140 to 160ms, press shrinks to 0.96 |
+| App pieces snap (chosen button, music tab, windows) | spring 0.3, 0.82 |
+| Share Safely scan | 1100ms, once when it comes into view |
+| Signature draws | 1200ms, once when it comes into view |
+| Background wipes away | 700ms, once when it comes into view |
+| Laptop lid | 620ms `cubic-bezier(.5,0,.12,1)` |
+| Rows, pages and questions move | 280 to 340ms |
+| Ring's middle ticks | 400ms round, 220ms tick, gone after 2000ms |
+| Result flies to the island | 640ms after the press, for 620ms |
+| Island progress ring | 500ms, then a 220ms tick |
+| A stop drops its file | 900ms after the ring is ready, once per stop |
+| Juice drops | 420ms and up, on a drop or a press |
+| Button to tick | closes to a circle, draws the tick, opens again. 1500ms |
+| Fruit spun by hand | keeps going, slows over about 420ms |
+| Keycaps | go down 2px while the real key is held |
+| Footer letters | lift 7%, take a fruit colour, settle in 700ms |
+| Step number to tick | spring 0.3, 0.82 |
+
+With reduced motion on, things fade or change at once. Nothing turns.
+
+## Rules for the pieces
+
+- Every picture is a real control from the app. It works with a mouse, a finger and the keyboard.
+- The island confirms what a piece did.
+- A ring answers first, in its own middle where you are looking: a line round it, then a tick. Then the result flies up to the island, which opens to catch it. Never only a message somewhere else on the screen.
+- The row of stops under the ring says where you are and jumps there.
+- Every button that works turns into a tick, even when the island says so too.
+- One piece plays by itself once, so it says what it does. After that it waits for you.
+- On a phone the Homebrew button goes away. You can't use it there.
+- In the opening, the ring opens in the middle of the fruit, below the words, never over them.
+
+- After the last stop the opening shrinks into an iMac on white: near-black bezel, chin and stand in the fruit colour, no logo. In a tall window it is only the bezel.
+
+## Footer and credit
+
+- Text links in plain columns. Underlines grow from the left on hover. The copyable command sits on `#f4f1f5`, hover `#e9e4eb`.
+- Credit: round picture (52px, 44px in the opening), "Made by" at 14px, `@barnav` at 20px bold, linked to X. A 21px black X badge sits on the picture, and "Made by" rolls to "Follow on X" on hover. Never wide-spaced capitals.
+- The wordmark is as wide as the page: `min((100vw - 48px) / 3.52, 314px)`.
+
+## Guides, privacy and terms
+
+- Written in `guides.js` and `legal.js`, built by `pages.js`. The menu and footer come from `index.html`.
+- Page headline `clamp(44px, 5.6vw, 84px)`, on a guide `clamp(42px, 4.6vw, 66px)`. Column headings 34px, steps 18px, links 20 to 22px.
+- A guide opens with a ring that takes the real path through the app, on a 540px wall (470px on a phone). The next slice has an accent outline.
+- The way that is built into macOS comes first, with its catch. Then Navring.
+- Steps are numbered in the fruit's wall colour and tick to plum.
+- Privacy and terms are one 720px column. Every claim must match the app's README.
+
+## Never
+
+- A turning pattern that fills the view. It made scrolling disorienting. Only the fruit itself may turn, with the scroll or under your hand.
+- Headlines that rotate, or a ring that disappears between stops.
+- `backdrop-filter` cut with `clip-path`. Some browsers show the uncut square. Blur a copy instead.
+- Two feels side by side: the citrus one won.
+- Anything that moves by itself in a loop.
+- Apple's SF Symbols or SF Pro files on the web. Icons are Lucide.
+- Another product's name, words or pictures.

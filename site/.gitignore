@@ -1,0 +1,6 @@
+public/guides/
+public/privacy/
+public/terms/
+public/sitemap.xml
+node_modules/
+.wrangler/

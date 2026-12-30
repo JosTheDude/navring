@@ -1,0 +1,163 @@
+// What every page shares: the island, buttons that turn into a tick, fruit you can touch, and the live keycaps.
+import { icons } from './icons.js'
+import { spring, still } from './ring.js'
+import { tile } from './fruit.js'
+
+export const $ = (s, el = document) => el.querySelector(s)
+export const icon = n => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${icons[n]}</svg>`
+export const css = ({ duration, easing }) => `${duration.toFixed(0)}ms ${easing}`
+export const brew = 'brew install --cask JosTheDude/tap/navring'
+
+const root = document.documentElement
+root.style.setProperty('--morph', css(spring(0.42, 0.78)))
+root.style.setProperty('--dial', css(spring(0.62, 0.84)))
+root.style.setProperty('--snap', css(spring(0.3, 0.82)))
+root.style.setProperty('--dither', tile())
+
+// The island: one black shape that takes the size of whatever it shows.
+const island = $('#island'), views = Object.fromEntries([...island.querySelectorAll('.view')].map(v => [v.dataset.view, v]))
+let busy = false, calm, parcel
+export function show(name) {
+  for (const [n, v] of Object.entries(views)) { v.classList.toggle('on', n === name); v.inert = n !== name }
+  const { offsetWidth: w, offsetHeight: h } = views[name]
+  Object.assign(island.style, { width: `${w}px`, height: `${h}px`, borderRadius: `${Math.min(h / 2, 30)}px` })
+}
+export const rest = () => { if (!busy) show(scrollY < innerHeight * 0.3 || island.matches(':hover, :focus-within') ? 'nav' : 'small') }
+for (const e of ['pointerenter', 'pointerleave', 'focusin']) island.addEventListener(e, rest)
+island.addEventListener('focusout', () => setTimeout(rest))
+/** Something other than the menu is showing. `relax` brings the menu back. */
+export const hold = () => { clearTimeout(calm); clearTimeout(parcel); busy = true }
+export const relax = ms => { clearTimeout(calm); calm = setTimeout(free, ms) }
+export const free = () => { clearTimeout(calm); clearTimeout(parcel); busy = false; rest() }
+export const holds = () => busy
+/** What to do once a message has been read. The opening also brings its ring back. */
+export const after = { message: relax }
+
+/** The island says what just happened. `works` is false for tools that only open in the app. */
+export function finished(art, title, detail, works = true, time = 500) {
+  const v = views.done, wait = works && !still() ? time : 0
+  $('.mini', v).innerHTML = art; $('.title', v).textContent = title; $('.detail', v).textContent = detail
+  $('.ringed', v).style.display = works ? '' : 'none'
+  $('.bar', v).animate({ strokeDashoffset: [1, 0] }, { duration: wait, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'forwards' })
+  $('.ringed path', v).animate({ strokeDashoffset: [24, 0] }, { duration: still() ? 0 : 220, delay: wait, easing: 'ease-out', fill: 'both' })
+  hold(); show('done'); after.message(wait + 2400)
+}
+/** For something done on a ring. The ring answers first, where you are looking, then hands the result up to the island. */
+export function delivered(ring, art, title, detail, works = true, sub = 'in the app') {
+  hold(); ring.finish(title, works ? '' : sub)
+  if (still()) return finished(art, title, detail, works)
+  parcel = setTimeout(() => {
+    const from = $('.hub', ring.el).getBoundingClientRect(), v = views.done, mini = $('.mini', v), time = 620
+    finished(art, title, detail, works, time)
+    const box = island.getBoundingClientRect(), x = from.left + from.width / 2, y = from.top + from.height / 2
+    const to = [box.left + box.width / 2 - v.offsetWidth / 2 + mini.offsetLeft + mini.offsetWidth / 2, box.top + mini.offsetTop + mini.offsetHeight / 2]
+    const it = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'parcel', ariaHidden: 'true', innerHTML: `<div>${art}</div>` }))
+    mini.animate({ opacity: [0, 0] }, time)
+    it.animate([
+      { translate: `${x}px ${y}px`, scale: 0.4, opacity: 0, easing: 'cubic-bezier(.2,.74,.26,1)' },
+      { translate: `${x}px ${y - 16}px`, scale: 1.3, opacity: 1, offset: 0.3, easing: 'cubic-bezier(.5,0,.2,1)' },
+      { translate: `${to[0]}px ${to[1]}px`, scale: 1, opacity: 1 },
+    ], { duration: time, fill: 'forwards' }).finished.then(() => {
+      it.remove(); if (v.classList.contains('on')) island.animate({ scale: [1, 1.035, 1] }, { duration: 240, easing: 'ease-out' })
+    })
+  }, works ? 640 : 220)
+}
+/** The button itself closes into a tick, then opens again. */
+export function ticked(b) {
+  if (!b) return
+  const { color, borderRadius } = getComputedStyle(b), side = (b.offsetWidth - b.offsetHeight) / 2, run = b.ticking = Symbol()
+  if (!b.classList.contains('ticked')) b.style.setProperty('--ink', color)
+  $('.yes', b)?.remove()
+  b.classList.add('ticked')
+  b.insertAdjacentHTML('beforeend', '<span class="yes" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m5 12.6 4.6 4.6L19 7.4" pathLength="1"/></svg></span>')
+  const yes = $('.yes', b), wide = `inset(0 0 round ${borderRadius})`, round = `inset(0 ${side}px round ${b.offsetHeight / 2}px)`
+  if (!still()) {
+    b.animate([{ clipPath: wide, easing: spring(0.34, 0.8).easing }, { clipPath: round, offset: 0.26 }, { clipPath: round, offset: 0.76, easing: 'cubic-bezier(.2,.74,.26,1)' }, { clipPath: wide }], 1500)
+    $('path', yes).animate({ strokeDashoffset: [1, 0] }, { duration: 260, delay: 170, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'backwards' })
+  }
+  setTimeout(() => { if (b.ticking === run) b.classList.remove('ticked') }, 1160)
+  setTimeout(() => { if (b.ticking === run) yes.remove() }, 1400)
+}
+export const got = () => finished('<img src="/icon.png" width="42" alt="">', 'Downloading Navring', 'Free and open source')
+addEventListener('click', e => {
+  const a = e.target.closest('a[href="/download"]')
+  if (!a || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+  got(); if (a.matches('.btn, .waiting')) ticked(a)
+})
+export async function copyBrew(e) {
+  const b = e?.currentTarget // Gone once the copy has finished
+  try { await navigator.clipboard.writeText(brew); ticked(b); finished(icon('clipboard'), 'Copied', 'Paste it into Terminal') }
+  catch { finished(icon('terminal'), 'Copy this', brew, false) }
+}
+
+/** Leans a fruit toward slice `i` of `n`, and lights that segment. */
+export function aim(f, ring, i, n = 8) {
+  const a = i * 2 * Math.PI / n
+  f.toward(i === null ? 0 : Math.sin(a), i === null ? 0 : Math.cos(a)); f.light(n === 8 ? i : null)
+  ring.style.transform = `perspective(900px) rotateX(${i === null || still() ? 10 : 10 + 5 * Math.cos(a)}deg) rotateY(${i === null || still() ? 0 : 5 * Math.sin(a)}deg)`
+}
+
+/** Juice flies out of a point, starting `near` away from it, spread over an arc around the angle `a`. */
+function splash(where, x, y, near, a, arc) {
+  if (still()) return
+  for (let k = 0; k < 9; k++) {
+    const drop = where.appendChild(Object.assign(document.createElement('i'), { className: near < 10 ? 'drop pith' : 'drop' })), b = a + (k - 4) * arc / 9
+    const from = near, to = from + 60 + (k * 37 % 70), big = 0.5 + (k * 53 % 10) / 10
+    const spot = r => `${x + r * Math.cos(b)}px ${y + r * Math.sin(b)}px`
+    drop.style.rotate = `${b * 180 / Math.PI + 225}deg`
+    drop.animate({ translate: [spot(from), spot(to)], scale: [big, 0], opacity: [1, 1] }, { duration: 420 + k * 17, easing: 'cubic-bezier(.2,.74,.26,1)', fill: 'both' }).finished.then(() => drop.remove())
+  }
+}
+
+export const squeeze = (where, { x, y, size }, i, n = 8) => splash(where, x, y, size * 0.47, (i * 360 / n - 90) * Math.PI / 180, 1.17)
+
+/** Press a fruit and it gives, with a splash under your finger. With `spin` you can also turn it and let it run. */
+export function touchable(f, where, spin) {
+  const { look } = f, spot = e => { const r = where.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top; return { x, y, dx: (x - look.x) / look.radius, dy: (y - look.y) / look.radius / Math.cos(look.tilt) } }
+  const on = e => !e.target.closest('button, a, .slice, .controls') && Math.hypot(spot(e).dx, spot(e).dy) < 1
+  let grip, speed = 0
+  where.addEventListener('pointermove', e => { if (!grip) where.style.cursor = on(e) ? spin ? 'grab' : 'pointer' : '' })
+  where.addEventListener('pointerdown', e => {
+    if (e.button || !on(e)) return
+    const s = spot(e); speed = 0; grip = { far: 0, a: Math.atan2(s.dy, s.dx), t: e.timeStamp }
+    if (spin) { where.setPointerCapture(e.pointerId); where.style.cursor = 'grabbing' }
+  })
+  if (spin) where.addEventListener('pointermove', e => {
+    if (!grip) return
+    const s = spot(e), a = Math.atan2(s.dy, s.dx), by = Math.atan2(Math.sin(a - grip.a), Math.cos(a - grip.a)) * 180 / Math.PI, ms = Math.max(1, e.timeStamp - grip.t)
+    grip.far += Math.abs(by); grip.a = a; grip.t = e.timeStamp
+    speed = speed * 0.6 + by / ms * 0.4; look.turn += by; f.draw()
+  })
+  where.addEventListener('pointerup', e => {
+    if (!grip) return
+    const { far, t } = grip, s = spot(e); grip = null; where.style.cursor = spin ? 'grab' : 'pointer'
+    if (far < 2) { f.push(Math.atan2(s.dx, -s.dy) / Math.PI * 4); return splash(where, s.x, s.y, 6, 0, 2 * Math.PI) }
+    if (still() || e.timeStamp - t > 80) return
+    speed = Math.max(-1.2, Math.min(1.2, speed)); let was = performance.now()
+    requestAnimationFrame(function run(now) {
+      const ms = Math.min(32, Math.max(0, now - was)); was = now
+      if (grip || Math.abs(speed) < 0.004) return
+      look.turn += speed * ms; speed *= Math.exp(-ms / 420); f.draw(); requestAnimationFrame(run)
+    })
+  })
+  where.addEventListener('pointercancel', () => { grip = null })
+}
+
+/** What the island shows while a file is in the hand. */
+export function holding(what, d, a) {
+  const v = views.file
+  if (what === 'lift') {
+    $('.mini', v).innerHTML = $('.thumb', a[0]).innerHTML; $('.what', v).textContent = $('.name', a[0]).textContent
+    $('.tool', v).innerHTML = '<kbd>⌥ option</kbd>'
+    hold()
+  } else $('.tool', v).innerHTML = a[0] === null ? 'Choose a tool' : icon(d.ring.slices[a[0]][1]) + d.ring.slices[a[0]][0]
+  show('file')
+}
+// Hold the real key and the ones on the page go down with it
+const keys = { Alt: '⌥', Meta: '⌘' }
+const press = (e, on) => { if (keys[e.key]) for (const k of document.querySelectorAll('kbd')) if (k.textContent.startsWith(keys[e.key])) k.classList.toggle('down', on) }
+addEventListener('keydown', e => press(e, true)); addEventListener('keyup', e => press(e, false))
+addEventListener('blur', () => { for (const k of document.querySelectorAll('kbd.down')) k.classList.remove('down') })
+
+for (const el of document.querySelectorAll('[data-icon]')) el.insertAdjacentHTML('afterbegin', icon(el.dataset.icon))
+for (const el of document.querySelectorAll('[data-brew]')) el.onclick = copyBrew

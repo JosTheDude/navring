@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en" data-fruit="image">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Navring: your Mac's tools, a flick away</title>
+<meta name="description" content="A radial menu for macOS. Pick up a file, press Option, and drop it on what you want done. Free and open source.">
+<meta property="og:title" content="Navring"><meta property="og:description" content="Your Mac's tools, a flick away. Free and open source."><meta property="og:url" content="https://ring.barnav.pizza/"><meta property="og:image" content="https://ring.barnav.pizza/icon.png">
+<meta name="twitter:card" content="summary"><meta name="twitter:creator" content="@barnav"><meta name="author" content="@barnav">
+<meta name="theme-color" content="#ffb42e">
+<link rel="canonical" href="https://ring.barnav.pizza/"><link rel="icon" href="/icon.png"><link rel="stylesheet" href="/desk.css"><link rel="stylesheet" href="/site.css">
+<link rel="modulepreload" href="/common.js"><link rel="modulepreload" href="/desk.js"><link rel="modulepreload" href="/ring.js"><link rel="modulepreload" href="/fruit.js"><link rel="modulepreload" href="/icons.js"><link rel="modulepreload" href="/art.js">
+<script type="module" src="/stage.js"></script><script type="module" src="/toys.js"></script>
+</head>
+<body>
+<a class="skip" href="#tools">Skip to the tools</a>
+<header class="island" id="island">
+  <nav class="view on" data-view="nav" aria-label="Main"><a class="home" href="#top"><img src="/icon.png" alt=""><b>Navring</b></a><a class="wide" href="#tools">Tools</a><a class="wide" href="/guides/">Guides</a><a class="wide" href="#privacy">Privacy</a><a class="wide" href="#questions">Questions</a><a href="https://github.com/JosTheDude/navring">GitHub</a><a class="get" href="/download">Download</a></nav>
+  <div class="view" data-view="small"><a class="home" href="#top"><img src="/icon.png" alt=""><b>Navring</b></a><a class="get" href="/download">Download</a></div>
+  <div class="view" data-view="file"><span class="mini"></span><b class="what"></b><span class="tool"></span></div>
+  <div class="view tall" data-view="done"><span class="mini"></span><div role="status"><b class="title"></b><span class="detail"></span></div><svg class="ringed" viewBox="0 0 36 36" aria-hidden="true"><circle class="track" cx="18" cy="18" r="15"/><circle class="bar" cx="18" cy="18" r="15" pathLength="1"/><path d="m11.5 18.5 4.5 4.5 9-9.5"/></svg></div>
+</header>
+
+<main>
+<div class="stage" id="top"><div class="imac"><div class="case" aria-hidden="true"><i></i><i></i></div><div class="screen" data-fruit="image">
+  <canvas aria-hidden="true"></canvas>
+  <div class="words">
+    <div class="panel"><h1>Your Mac's tools, a flick away.</h1>
+      <p>Pick up a file, press <kbd>⌥</kbd>, and drop it on what you want done.</p>
+      <div class="actions"><a class="btn dark" href="/download" data-icon="download">Download for Mac</a><button class="btn pale" data-brew data-icon="copy">Copy Homebrew command</button></div>
+      <p class="note">Free and open source. macOS 14 or later, Apple silicon and Intel.</p></div>
+    <div class="panel"><h2>Images</h2><p>Shrink it, crop it, mark it up, or lift the subject off its background.</p></div>
+    <div class="panel"><h2>Video</h2><p>Trim the ends, join two clips, or squeeze it under a size you set.</p></div>
+    <div class="panel"><h2>Audio</h2><p>Change the format, cut it, or speed it up without the chipmunk voice.</p></div>
+    <div class="panel"><h2>PDF</h2><p>Merge, sign and reorder pages, or turn a scan into text you can search.</p></div>
+    <div class="panel"><h2>Nothing in your hand?</h2><p>Hold <kbd>⌥</kbd> and <kbd>⌘</kbd>. The Quick ring has your clipboard, screenshots, music and the rest of the Mac.</p></div>
+  </div>
+  <div class="desk"></div>
+  <a class="made" href="https://x.com/barnav" aria-label="Made by @barnav, on X"><span class="face"><img src="/barnav.png" alt="" width="44" height="44"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg></span><span><i><span>Made by<br>Follow on X</span></i><b>@barnav</b></span></a>
+  <nav class="stops none" aria-label="Kinds of file"><button>Images</button><button>Video</button><button>Audio</button><button>PDF</button><button>Quick</button></nav>
+</div></div></div>
+
+<section id="tools"><h2>Try these first.</h2>
+  <div class="row"><div class="say"><h3>Hide the details before you post.</h3>
+      <ul><li>Looks for faces, names, emails and phone numbers</li><li>Finds addresses, card numbers and codes too</li><li>Covers them in a copy. Give it a last look, since it can miss things</li></ul>
+      <p class="how">Drag a screenshot <i>→</i> <kbd>⌥</kbd> <i>→</i> <b data-icon="eye-off">Share Safely</b></p></div>
+    <div class="wall" data-fruit="image" id="safely"></div></div>
+  <div class="row flip"><div class="say"><h3>That thing you copied an hour ago.</h3>
+      <ul><li>Text, links, colours, images and files, all searchable</li><li>Star the ones you reuse</li><li>Queue a few and paste them in order</li></ul>
+      <p class="how">Hold <kbd>⌥</kbd> <kbd>⌘</kbd> <i>→</i> <b data-icon="clipboard">Clipboard</b></p></div>
+    <div class="wall" data-fruit="quick" id="clipboard"></div></div>
+  <div class="row"><div class="say"><h3>Your music, tucked into the edge.</h3>
+      <ul><li>Works with Apple Music and Spotify</li><li>Folds into a tab when you move away</li><li>Lyrics that keep up with the song</li></ul>
+      <p class="how">Hold <kbd>⌥</kbd> <kbd>⌘</kbd> <i>→</i> <b data-icon="music">Music</b></p></div>
+    <div class="wall" data-fruit="video" id="music"></div></div>
+</section>
+
+<section><h2>Small jobs, finished on the spot.</h2>
+  <div class="bento">
+    <div class="w"><div class="wall" data-fruit="pdf" id="sign"></div><h3>Sign once, use it on every PDF</h3><p>Add dates, ticks and text, or fill in the form fields.</p></div>
+    <div><div class="wall" data-fruit="quick" id="background"></div><h3>Lose the background</h3><p>Keep the subject, or put a colour behind it.</p></div>
+    <div><div class="wall" data-fruit="image" id="merge"></div><h3>Three PDFs in, one out</h3><p>Merge, split, reorder and rotate pages.</p></div>
+    <div class="w"><div class="wall" data-fruit="audio" id="trim"></div><h3>Cut the clip, skip the editor</h3><p>Trim, split, join, crop and change speed.</p></div>
+  </div></section>
+
+<section><h2>And the Mac around them.</h2>
+  <div class="bento">
+    <div><div class="wall" data-fruit="audio" id="uninstall"></div><h3>Throw out the whole app</h3><p>Its caches, settings and data go too. You see the list first.</p></div>
+    <div class="w"><div class="wall" data-fruit="pdf" id="awake"></div><h3>Shut the lid, leave it running</h3><p>Stay awake for 1, 3 or 8 hours. It stops by itself on low battery or heat.</p></div>
+    <div class="w"><div class="wall" data-fruit="quick" id="focus"></div><h3>One window at a time</h3><p>Focus blurs everything except what you're working on.</p></div>
+    <div><div class="wall" data-fruit="image" id="keyboard"></div><h3>Wipe the keyboard in peace</h3><p>Every key is locked until you hold both <kbd>⌘</kbd> keys.</p></div>
+  </div></section>
+
+<section class="mid" id="styles"><h2>Peel it your way.</h2><p class="lead">Five styles, three materials, any colour. Reorder the slices and add your own apps, sites and Shortcuts.</p>
+  <div class="wall" data-fruit="image" id="look"></div></section>
+
+<section class="row" id="privacy"><div class="say"><h2>Your files stay put.</h2><p class="lead">Every tool runs on your Mac. No account, no analytics, and no Navring server to send anything to.</p>
+    <p class="lead">It goes online for song lyrics if you agree, a website slice's icon, and updates. The <a href="https://github.com/JosTheDude/navring">code is on GitHub</a> if you'd like to check.</p></div>
+  <div class="wall" data-fruit="quick" id="offline"></div></section>
+
+<section id="questions" class="faq"><h2>Before you ask.</h2><div>
+  <details name="faq"><summary>Is it really free?</summary><p>Yes. It is open source under the MIT license, with no paid version.</p></details>
+  <details name="faq"><summary>Why does macOS block it the first time?</summary><p>Navring is not notarized by Apple. Homebrew takes care of it. If you download the zip, choose Open Anyway under System Settings, Privacy &amp; Security.</p></details>
+  <details name="faq"><summary>Will it change my originals?</summary><p>No. Edits are saved as new files next to them. Deleting always means the Trash.</p></details>
+  <details name="faq"><summary>What does it ask permission for?</summary><p>Accessibility, Screen Recording and Automation, each for certain tools. All of them are optional.</p></details>
+  <details name="faq"><summary>Which Macs does it run on?</summary><p>Any Mac with macOS 14 or later, Apple silicon or Intel.</p></details>
+</div></section>
+
+<div class="end" data-fruit="image" id="end"><canvas aria-hidden="true"></canvas>
+  <div class="closing"><h2>Go on, drop it.</h2><p>Drop Navring on the ring to download it.</p>
+    <div class="actions"><a class="btn dark" href="/download" data-icon="download">Download for Mac</a><button class="btn pale" data-brew data-icon="copy">Copy Homebrew command</button></div></div>
+  <div class="desk"><button class="file" data-kind="get" aria-label="Navring. Drag it onto the ring, or press Return to choose what to do."><span class="thumb"><img src="/icon.png" alt="" width="72" height="72" draggable="false"></span><span class="name">Navring</span></button></div>
+</div>
+</main>
+<footer>
+  <div class="foot">
+    <p><b>Navring</b>Your Mac's tools, a flick away.<br>Free and open source.</p>
+    <nav aria-label="Navring"><a href="#tools">Tools</a><a href="#styles">Styles</a><a href="/guides/">Guides</a><a href="#questions">Questions</a></nav>
+    <nav aria-label="Project"><a href="https://github.com/JosTheDude/navring">Source code</a><a href="https://github.com/JosTheDude/navring/releases">Releases</a><a href="https://github.com/JosTheDude/navring/issues">Report a problem</a></nav>
+    <nav aria-label="Legal"><a href="/privacy/">Privacy policy</a><a href="/terms/">Terms</a><a href="https://github.com/JosTheDude/navring/blob/main/LICENSE">MIT license</a></nav>
+    <div><a href="/download">Download for Mac</a><button class="brew" data-brew aria-label="Copy brew install --cask JosTheDude/tap/navring"><code>brew install --cask JosTheDude/tap/navring</code></button></div>
+  </div>
+  <div class="credit"><a class="made" href="https://x.com/barnav" aria-label="Made by @barnav, on X"><span class="face"><img src="/barnav.png" alt="" width="52" height="52"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z"/></svg></span><span><i><span>Made by<br>Follow on X</span></i><b>@barnav</b></span></a><a href="https://barnav.pizza">barnav.pizza</a></div>
+  <div class="mark" aria-hidden="true"><span>N</span><span>a</span><span>v</span><span>r</span><span>i</span><span>n</span><span>g</span></div>
+</footer>
+</body></html>
