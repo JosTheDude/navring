@@ -1071,3 +1071,16 @@ extension FilesTests {
     model.clear()
     #expect(model.urls.isEmpty && !model.expanded && reported == [])
 }
+
+extension FilesTests {}
+
+extension FilesTests {
+    @Test(arguments: [String.Encoding.isoLatin1, .utf16, .utf8]) func textFilesKeepTheirLettersWhateverTheirEncoding(encoding: String.Encoding) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("a.md")
+        try #require("Café olé".data(using: encoding)).write(to: source)
+        #expect(try String(contentsOf: await DocumentConverter.convert(source, to: .text), encoding: .utf8) == "Café olé")
+    }
+}
