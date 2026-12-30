@@ -364,7 +364,8 @@ enum ZipArchive {
         while remaining > 0 {
             try Task.checkCancellation()
             let amount = Int(min(remaining, 64 * 1024))
-            let data = try input.read(upToCount: amount) ?? Data()
+            // Without a pool every block read stays in memory until the whole file is done
+            let data = try autoreleasepool { try input.read(upToCount: amount) } ?? Data()
             if data.isEmpty { throw ToolError("The archive is truncated.") }
             crc.update(data)
             try output.write(contentsOf: data)
@@ -437,7 +438,7 @@ private enum Deflate {
         while true {
             try Task.checkCancellation()
             let amount = Int(min(remaining, UInt64(capacity)))
-            let data = amount == 0 ? Data() : (try input.read(upToCount: amount) ?? Data())
+            let data = amount == 0 ? Data() : (try autoreleasepool { try input.read(upToCount: amount) } ?? Data())
             if amount > 0 && data.isEmpty { throw ToolError("The archive is truncated.") }
             remaining -= UInt64(data.count)
             compressed += UInt64(data.count)

@@ -170,7 +170,7 @@ struct PermissionRows: View {
         .task {
             while !Task.isCancelled {
                 await permissions.refresh()
-                try? await Task.sleep(for: .seconds(1.5))
+                try? await Task.sleep(for: .seconds(1.5), tolerance: .milliseconds(300))
             }
         }
     }

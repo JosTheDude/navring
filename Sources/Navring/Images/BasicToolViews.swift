@@ -122,14 +122,16 @@ struct CompressToolView: View {
             try? await Task.sleep(for: .milliseconds(180))
             guard !Task.isCancelled else { return }
             do {
-                let result = try await Task.detached(priority: .userInitiated) {
+                let work = Task.detached(priority: .userInitiated) {
                     if let targetCopy {
                         let compressed = try ImageEngine.compressToTarget(image, targetBytes: targetCopy, maxPixelSize: maxCopy)
                         return (compressed.data, compressed.quality, compressed.pixelSize)
                     }
                     let data = try ImageEngine.compressedData(image, quality: qualityCopy, maxPixelSize: maxCopy)
                     return (data, qualityCopy, maxCopy ?? max(image.width, image.height))
-                }.value
+                }
+                // A detached task does not hear about the cancellation on its own
+                let result = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
                 guard !Task.isCancelled else { return }
                 let decoded = try ImageEngine.decode(result.0)
                 compressedImage = decoded
@@ -172,7 +174,7 @@ struct PDFPageThumbnail: View {
         }
         .frame(width: 42, height: 54)
         .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-        .task { image = try? await loadImageAsync(url) }
+        .task { image = try? await loadImageAsync(url, maxPixelSize: 160) }
         .accessibilityLabel("\(url.lastPathComponent) page thumbnail")
     }
 }

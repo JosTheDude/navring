@@ -233,6 +233,8 @@ enum RenameEngine {
         guard !trimmed.contains("/") && !trimmed.contains("\0") else { throw ToolError("Names cannot contain slashes.") }
         var plans: [RenamePlan] = []
         var plannedNames = Set<String>()
+        // Where the search for a free number got to, so a thousand files with one name do not each start again at 2
+        var numbers: [URL: Int] = [:]
         for (index, source) in urls.enumerated() {
             var rendered = trimmed
                 .replacingOccurrences(of: "{name}", with: source.deletingPathExtension().lastPathComponent)
@@ -251,7 +253,7 @@ enum RenameEngine {
             }
             var target = source.deletingLastPathComponent().appendingPathComponent(rendered)
             if target != source && !isCaseOnlyRename(from: source, to: target) {
-                target = freeTarget(target, plannedNames: &plannedNames)
+                target = freeTarget(target, plannedNames: plannedNames, number: &numbers[target, default: 2])
             }
             plannedNames.insert(target.standardizedFileURL.path)
             if target != source { plans.append(RenamePlan(source: source, target: target)) }
@@ -266,13 +268,12 @@ enum RenameEngine {
         return values?.volumeSupportsCaseSensitiveNames == false
     }
 
-    private static func freeTarget(_ desired: URL, plannedNames: inout Set<String>) -> URL {
+    private static func freeTarget(_ desired: URL, plannedNames: Set<String>, number: inout Int) -> URL {
         let manager = FileManager.default
         guard manager.fileExists(atPath: desired.path) || plannedNames.contains(desired.standardizedFileURL.path) else { return desired }
         let folder = desired.deletingLastPathComponent()
         let base = desired.deletingPathExtension().lastPathComponent
         let ext = desired.pathExtension
-        var number = 2
         while true {
             let name = "\(base) \(number)" + (ext.isEmpty ? "" : ".\(ext)")
             let candidate = folder.appendingPathComponent(name)
@@ -289,7 +290,8 @@ enum RenameEngine {
             if outcome.stopIfCancelled() { break }
             var target = plan.target
             if FileManager.default.fileExists(atPath: target.path), !isCaseOnlyRename(from: plan.source, to: target) {
-                target = freeTarget(target, plannedNames: &plannedNames)
+                var number = 2
+                target = freeTarget(target, plannedNames: plannedNames, number: &number)
                 outcome.notes.append("\(plan.source.lastPathComponent) was renamed to \(target.lastPathComponent) because the planned name was taken.")
             }
             do {
@@ -391,7 +393,8 @@ enum FileInfoEngine {
         var hash = SHA256()
         while true {
             try Task.checkCancellation()
-            let data = try handle.read(upToCount: 1024 * 1024) ?? Data()
+            // Without a pool every block read stays in memory until the whole file is done
+            let data = try autoreleasepool { try handle.read(upToCount: 1024 * 1024) } ?? Data()
             if data.isEmpty { break }
             hash.update(data: data)
         }

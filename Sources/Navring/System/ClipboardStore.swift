@@ -134,7 +134,7 @@ enum ClipboardPasteOutcome: Equatable {
             while !Task.isCancelled {
                 guard let self else { return }
                 self.captureNow()
-                try? await Task.sleep(for: pollInterval)
+                try? await Task.sleep(for: pollInterval, tolerance: pollInterval / 5)
             }
         }
     }

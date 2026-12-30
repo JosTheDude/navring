@@ -1,9 +1,9 @@
 import AppKit
 import SwiftUI
 
-func loadImageAsync(_ url: URL, fullSize: Bool = false) async throws -> CGImage {
+func loadImageAsync(_ url: URL, fullSize: Bool = false, maxPixelSize: Int = 1600) async throws -> CGImage {
     try await Task.detached(priority: .userInitiated) {
-        try ImageEngine.load(url, maxPixelSize: fullSize ? nil : 1600)
+        try ImageEngine.load(url, maxPixelSize: fullSize ? nil : maxPixelSize)
     }.value
 }
 

@@ -17,6 +17,28 @@ import Testing
         #expect(height >= FirstRunView.size.height && height < FirstRunView.size.height + 40)
     }
 
+    /// Kept windows went on asking macOS about permissions until the app quit.
+    @Test func closedSettingsAreReleasedAndOpenWhereTheyWere() async throws {
+        weak var closed: NSWindow?
+        var frame = NSRect.zero
+        autoreleasepool {
+            let window = SettingsWindowController.makeWindow()
+            window.alphaValue = 0
+            window.ignoresMouseEvents = true
+            window.orderBack(nil)
+            settle()
+            window.setFrame(window.frame.insetBy(dx: 20, dy: 20), display: true)
+            frame = window.frame
+            window.close()
+            closed = window
+        }
+        for _ in 0..<40 where closed != nil { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(closed == nil)
+        let window = SettingsWindowController.makeWindow()
+        defer { window.close() }
+        #expect(window.frame == frame)
+    }
+
     @Test func colourHandlesStayPutWhenAColourCannotDescribeThem() throws {
         var hsb = HSB(hue: 0.6, saturation: 0.8, brightness: 0.5)
         hsb.adopt(.white)

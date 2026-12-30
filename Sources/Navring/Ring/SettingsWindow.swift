@@ -4,6 +4,10 @@ import UniformTypeIdentifiers
 
 @MainActor enum SettingsWindowController {
     private static var window: EscapableWindow?
+    private static var delegate: ToolWindow.WindowDelegate?
+    /// Where the person left the window, for when it opens again.
+    fileprivate static var lastPane: String?
+    private static var lastFrame: NSRect?
     /// Tells a window that is already open which pane to show.
     static let showPane = Notification.Name("navring.settings.showPane")
 
@@ -13,13 +17,27 @@ import UniformTypeIdentifiers
             window.present()
             return
         }
-        let size = CGSize(width: 900, height: 600)
-        let window = ToolWindow.make("Navring settings", size: size, resizable: true, SettingsRootView(selection: pane))
-        window.titleVisibility = .hidden // each pane shows its own title
-        window.contentMinSize = CGSize(width: 760, height: 500)
-        self.window = window
+        let window = makeWindow(pane: pane)
         Task { await Permissions.launchSystemEvents() }
         window.present()
+    }
+
+    static func makeWindow(pane: String? = nil) -> EscapableWindow {
+        let size = CGSize(width: 900, height: 600)
+        let window = ToolWindow.make("Navring settings", size: size, resizable: true, SettingsRootView(selection: pane ?? lastPane))
+        window.titleVisibility = .hidden // each pane shows its own title
+        window.contentMinSize = CGSize(width: 760, height: 500)
+        if let lastFrame, NSScreen.screens.contains(where: { $0.visibleFrame.intersects(lastFrame) }) { window.setFrame(lastFrame, display: false) }
+        // A window that is kept goes on asking macOS about permissions long after it closed.
+        let delegate = ToolWindow.WindowDelegate { [weak window] in
+            lastFrame = window?.frame
+            self.window = nil
+            self.delegate = nil
+        }
+        window.delegate = delegate
+        self.delegate = delegate
+        self.window = window
+        return window
     }
 }
 
@@ -90,6 +108,7 @@ struct SettingsRootView: View {
         .ignoresSafeArea(.container, edges: .top)
         .foregroundStyle(.white.opacity(0.92))
         .preferredColorScheme(.dark)
+        .onChange(of: selection, initial: true) { SettingsWindowController.lastPane = selection }
         .onReceive(NotificationCenter.default.publisher(for: SettingsWindowController.showPane)) { note in
             if let pane = panes.first(where: { $0.id == note.object as? String }) { select(pane) }
         }

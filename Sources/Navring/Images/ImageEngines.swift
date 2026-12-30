@@ -273,18 +273,26 @@ enum ImageEngine {
 
     static func write(_ image: CGImage, format: ImageFormat, quality: Double = 0.85,
                       to destination: URL, metadata: CFDictionary = [:] as CFDictionary) async throws {
-        let data = try encode(image, format: format, quality: quality, metadata: metadata)
-        try await Output.write(to: destination) { temp in
-            try data.write(to: temp, options: .atomic)
+        try await write(encode(image, format: format, quality: quality, metadata: metadata), to: destination)
+    }
+
+    static func write(_ data: Data, to destination: URL) async throws {
+        try await Output.write(to: destination) { temp in try data.write(to: temp, options: .atomic) }
+    }
+
+    /// Loads, edits and encodes one picture of a batch. The pool frees its bitmaps before the next picture is loaded.
+    static func reencoded(_ url: URL, format: ImageFormat, edit: (CGImage) throws -> CGImage = { $0 }) throws -> Data {
+        try autoreleasepool {
+            let sourceMetadata = cleanedMetadata((try? metadata(from: url)) ?? [:], stripAll: false)
+            return try encode(edit(load(url)), format: format, metadata: sourceMetadata)
         }
     }
 
     static func convert(_ urls: [URL], to format: ImageFormat, progress: @escaping @Sendable (Double) -> Void) async throws -> JobResult {
         try await Jobs.batch(urls, progress: progress, message: { $0 == 1 ? "Image converted" : "\($0) images converted" }) { url, _ in
-            let image = try load(url)
-            let sourceMetadata = cleanedMetadata((try? metadata(from: url)) ?? [:], stripAll: false)
+            let data = try reencoded(url, format: format)
             let destination = Output.sibling(of: url, suffix: "converted", ext: format.ext)
-            try await write(image, format: format, to: destination, metadata: sourceMetadata)
+            try await write(data, to: destination)
             return destination
         }
     }
@@ -307,6 +315,7 @@ enum ImageEngine {
             var best: (data: Data, quality: Double)?
             var smallest = Data()
             for _ in 0..<14 {
+                try Task.checkCancellation()
                 let q = (low + high) / 2
                 let data = try encode(working, format: .jpg, quality: q)
                 if smallest.isEmpty || data.count < smallest.count { smallest = data }
@@ -333,15 +342,13 @@ enum ImageEngine {
         var totalBefore = 0
         var totalAfter = 0
         var result = try await Jobs.batch(urls, progress: progress, message: { $0 == 1 ? "Image compressed" : "\($0) images compressed" }) { url, _ in
-            let image = try load(url)
-            let data: Data
-            if let targetBytes {
-                data = try compressToTarget(image, targetBytes: targetBytes, maxPixelSize: maxPixelSize).data
-            } else {
-                data = try compressedData(image, quality: quality, maxPixelSize: maxPixelSize)
+            let data = try autoreleasepool {
+                let image = try load(url)
+                if let targetBytes { return try compressToTarget(image, targetBytes: targetBytes, maxPixelSize: maxPixelSize).data }
+                return try compressedData(image, quality: quality, maxPixelSize: maxPixelSize)
             }
             let destination = Output.sibling(of: url, suffix: "compressed", ext: ImageFormat.jpg.ext)
-            try await Output.write(to: destination) { temp in try data.write(to: temp, options: .atomic) }
+            try await write(data, to: destination)
             totalBefore += ((try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize) ?? 0
             totalAfter += data.count
             return destination
@@ -354,13 +361,14 @@ enum ImageEngine {
     static func resizeAndWrite(_ urls: [URL], maxDimension: Int?, exact: CGSize? = nil, mode: ResizeMode = .fit,
                                suffix: String, progress: @escaping @Sendable (Double) -> Void) async throws -> JobResult {
         try await Jobs.batch(urls, progress: progress, message: { $0 == 1 ? "Image resized" : "\($0) images resized" }) { url, _ in
-            var image = try load(url)
-            if let exact { image = try resizedExact(image, width: Int(exact.width), height: Int(exact.height), mode: mode) }
-            else if let maxDimension { image = try resized(image, maxDimension: maxDimension) }
-            let sourceMetadata = cleanedMetadata((try? metadata(from: url)) ?? [:], stripAll: false)
             let format = imageFormat(forFileExtension: url.pathExtension)
+            let data = try reencoded(url, format: format) { image in
+                if let exact { return try resizedExact(image, width: Int(exact.width), height: Int(exact.height), mode: mode) }
+                if let maxDimension { return try resized(image, maxDimension: maxDimension) }
+                return image
+            }
             let destination = Output.sibling(of: url, suffix: suffix, ext: format.ext)
-            try await write(image, format: format, to: destination, metadata: sourceMetadata)
+            try await write(data, to: destination)
             return destination
         }
     }

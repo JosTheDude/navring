@@ -169,6 +169,15 @@ private func write(_ text: String, to url: URL) throws {
         }
     }
 
+    @Test func manyFilesWithOneNameAreNumberedAroundTakenNames() throws {
+        try inTemp { root in
+            try write("taken", to: root.appendingPathComponent("Trip 3.txt"))
+            let urls = (1...5).map { root.appendingPathComponent("\($0).txt") } + [root.appendingPathComponent("6.md")]
+            let plans = try RenameEngine.plan(urls, pattern: "Trip")
+            #expect(plans.map(\.target.lastPathComponent) == ["Trip.txt", "Trip 2.txt", "Trip 4.txt", "Trip 5.txt", "Trip 6.txt", "Trip.md"])
+        }
+    }
+
     @Test func renamePatternsAndCollisions() throws {
         try inTemp { root in
             let first = root.appendingPathComponent("first.txt")
