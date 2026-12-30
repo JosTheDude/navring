@@ -10,11 +10,11 @@
 </p>
 
 <p align="center">
-  <img src="docs/ring.png" width="420" alt="The ring for an image, with Compress highlighted">
+  <code>brew install --cask JosTheDude/tap/navring</code>
 </p>
 
 <p align="center">
-  <code>brew install --cask JosTheDude/tap/navring</code>
+  <img src="docs/ring.png" width="420" alt="The ring for an image, with Compress highlighted">
 </p>
 
 <p align="center">
