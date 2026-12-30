@@ -55,7 +55,7 @@ All of them AVFoundation, batch where it makes sense, rotation and frame rate ke
 
 ## 5. Files (`Sources/Navring/Files`)
 
-`file.menu` (rings image, video, audio, pdf; children are the file operations below) and the same operations at top level in the file ring: `file.convert` (Word, RTF, text, Markdown, HTML and web archives to PDF, and between Word, RTF, HTML and text), `file.float`, `file.airdrop`, `file.moveTo`, `file.copyTo` (recent and favourite folders as children, or choose; both with Undo), `file.terminal`, `file.copyPath`, `file.copyName`, `file.rename` (one or batch pattern), `file.duplicate`, `file.zip`, `file.unzip`, `file.shelf`, `file.info` (size, kind, dates, dimensions, SHA-256), `file.trash` (with Undo).
+`file.menu` (rings image, video, audio, pdf; children are the file operations below) and the same operations at top level in the file ring: `file.convert` (Word, RTF, text, Markdown, HTML and web archives to PDF, and between Word, RTF, HTML and text), `file.float` (its X or a right-click closes it and leaves the files alone), `file.airdrop`, `file.moveTo`, `file.copyTo` (recent and favourite folders as children, or choose; both with Undo), `file.terminal`, `file.copyPath`, `file.copyName`, `file.rename` (one or batch pattern), `file.duplicate`, `file.zip`, `file.unzip`, `file.shelf`, `file.info` (size, kind, dates, dimensions, SHA-256), `file.trash` (with Undo).
 
 - **Float.** Files float above every window on every Space as a stack; open it into thumbnails, Quick Look on click, drag out to any app, drop more in.
 - **Shelf.** A parking place for files that keeps them across restarts using bookmarks.

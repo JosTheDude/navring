@@ -1048,3 +1048,13 @@ extension FilesTests {
         }
     }
 }
+
+@MainActor @Test func closingFloatingFilesLetsGoOfAllAndFolds() {
+    let model = FloatModel()
+    var reported: [URL]?
+    model.add([URL(fileURLWithPath: "/tmp/one"), URL(fileURLWithPath: "/tmp/two")])
+    model.setExpanded(true)
+    model.onURLsChange = { reported = $0 }
+    model.clear()
+    #expect(model.urls.isEmpty && !model.expanded && reported == [])
+}

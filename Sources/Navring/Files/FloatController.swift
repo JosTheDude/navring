@@ -22,6 +22,13 @@ import UniformTypeIdentifiers
         onURLsChange?(urls)
     }
 
+    /// Lets go of every file, which takes the panel away. The files themselves are not touched.
+    func clear() {
+        urls = []
+        expanded = false
+        onURLsChange?(urls)
+    }
+
     func setExpanded(_ value: Bool) {
         expanded = value
         onExpandedChange?(value)
@@ -136,6 +143,7 @@ struct FloatView: View {
                     .strokeBorder(Color.accentColor, lineWidth: 2)
             }
         }
+        .contextMenu { Button("Close Floating Files", action: model.clear) }
     }
 
     private var collapsedView: some View {
@@ -173,8 +181,14 @@ struct FloatView: View {
                     Image(systemName: "chevron.down")
                 }
                 .buttonStyle(.borderless)
-                .help("Close thumbnails")
-                .accessibilityLabel("Close thumbnails")
+                .help("Fold thumbnails")
+                .accessibilityLabel("Fold thumbnails")
+                Button(action: model.clear) {
+                    Image(systemName: "xmark")
+                }
+                .buttonStyle(.borderless)
+                .help("Close floating files. The files stay where they are.")
+                .accessibilityLabel("Close floating files")
             }
             .padding(14)
             Divider()
