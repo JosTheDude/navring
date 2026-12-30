@@ -172,7 +172,7 @@ struct PDFPageThumbnail: View {
         }
         .frame(width: 42, height: 54)
         .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-        .task { image = try? await loadImageAsync(url) }
+        .task { image = try? await loadImageAsync(url, maxPixelSize: 160) }
         .accessibilityLabel("\(url.lastPathComponent) page thumbnail")
     }
 }
