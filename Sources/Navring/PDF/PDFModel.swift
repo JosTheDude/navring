@@ -164,8 +164,13 @@ enum PDFRenderer {
     static func image(of page: PDFPage, dpi: CGFloat = 200) -> NSImage? {
         let size = PDFGeometry.displaySize(for: page)
         guard size.width > 0, size.height > 0 else { return nil }
-        let pixels = CGSize(width: max(1, size.width * dpi / 72), height: max(1, size.height * dpi / 72))
-        return page.thumbnail(of: pixels, for: .cropBox)
+        return page.thumbnail(of: pixels(for: size, dpi: dpi), for: .cropBox)
+    }
+
+    /// At most 100 megapixels, which an A0 page at 200 dpi fits in: the file chooses the page size, and a huge one would fill the memory.
+    static func pixels(for size: CGSize, dpi: CGFloat) -> CGSize {
+        let scale = min(dpi / 72, sqrt(100_000_000 / (size.width * size.height)), 30_000 / max(size.width, size.height))
+        return CGSize(width: max(1, size.width * scale), height: max(1, size.height * scale))
     }
 
     static func cgImage(of page: PDFPage, dpi: CGFloat = 200) -> CGImage? {

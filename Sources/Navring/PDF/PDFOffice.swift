@@ -55,8 +55,8 @@ enum PDFOfficeEngine {
             }
         }
 
-        let widthTwips = Int((pageSize.width * 20).rounded())
-        let heightTwips = Int((pageSize.height * 20).rounded())
+        let widthTwips = whole(pageSize.width * 20)
+        let heightTwips = whole(pageSize.height * 20)
         let documentXML = """
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
         <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>\(body)<w:sectPr><w:pgSz w:w="\(widthTwips)" w:h="\(heightTwips)"/><w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720" w:header="360" w:footer="360" w:gutter="0"/></w:sectPr></w:body></w:document>
@@ -138,8 +138,8 @@ enum PDFOfficeEngine {
                 try writer.add(ZipEntry(path: "ppt/media/\(image.name)", data: image.data))
             }
         }
-        let slideWidth = Int((pageSize.width * CGFloat(emuPerPoint)).rounded())
-        let slideHeight = Int((pageSize.height * CGFloat(emuPerPoint)).rounded())
+        let slideWidth = whole(pageSize.width * CGFloat(emuPerPoint))
+        let slideHeight = whole(pageSize.height * CGFloat(emuPerPoint))
 
         let presentation = """
         <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -204,8 +204,8 @@ enum PDFOfficeEngine {
                 if rendered == nil { rendered = PDFRenderer.cgImage(of: page, dpi: 160) }
                 guard let cropped = rendered.flatMap({ PDFRenderer.crop($0, of: page, to: visibleFrame) }),
                       let data = NSBitmapImageRep(cgImage: cropped).representation(using: .png, properties: [:]) else { continue }
-                let width = max(1, Int((visibleFrame.width * CGFloat(emuPerPoint)).rounded()))
-                let height = max(1, Int((visibleFrame.height * CGFloat(emuPerPoint)).rounded()))
+                let width = max(1, whole(visibleFrame.width * CGFloat(emuPerPoint)))
+                let height = max(1, whole(visibleFrame.height * CGFloat(emuPerPoint)))
                 images.append(OfficeImage(name: "image\(index + 1)-\(imageNumber).png", data: data, widthEMU: width, heightEMU: height, frame: visibleFrame))
                 imageNumber += 1
             }
@@ -217,8 +217,8 @@ enum PDFOfficeEngine {
             ocr = PDFTextExtraction.ocrLines(on: page)
             if let rendered = PDFRenderer.image(of: page, dpi: 160), let data = rendered.jpegData(compression: 0.82) {
                 scanImage = OfficeImage(name: "scan\(index + 1).jpeg", data: data,
-                                        widthEMU: Int((size.width * CGFloat(emuPerPoint)).rounded()),
-                                        heightEMU: Int((size.height * CGFloat(emuPerPoint)).rounded()),
+                                        widthEMU: whole(size.width * CGFloat(emuPerPoint)),
+                                        heightEMU: whole(size.height * CGFloat(emuPerPoint)),
                                         frame: CGRect(origin: .zero, size: size))
             }
         }
@@ -253,7 +253,7 @@ enum PDFOfficeEngine {
 
     private static func wordParagraph(runs: [PDFTextRun]) -> String {
         "<w:p>" + runs.map { run in
-            let size = Int((run.fontSize * 2).rounded())
+            let size = whole(run.fontSize * 2)
             return "<w:r><w:rPr><w:rFonts w:ascii=\"\(run.fontName.xmlEscaped)\" w:hAnsi=\"\(run.fontName.xmlEscaped)\"/><w:color w:val=\"\(run.colorHex)\"/><w:sz w:val=\"\(size)\"/></w:rPr><w:t xml:space=\"preserve\">\(run.text.xmlEscaped)</w:t></w:r>"
         }.joined() + "</w:p>"
     }
@@ -326,11 +326,11 @@ enum PDFOfficeEngine {
         var imageID = 2
 
         func addText(_ text: String, rect: CGRect, run: PDFTextRun?) {
-            let x = Int((rect.minX * CGFloat(emuPerPoint)).rounded())
-            let y = Int(((page.size.height - rect.maxY) * CGFloat(emuPerPoint)).rounded())
-            let width = max(20, Int((rect.width * CGFloat(emuPerPoint)).rounded()))
-            let height = max(12, Int((rect.height * CGFloat(emuPerPoint) * 1.3).rounded()))
-            let size = Int(((run?.fontSize ?? 12) * 100).rounded())
+            let x = whole(rect.minX * CGFloat(emuPerPoint))
+            let y = whole((page.size.height - rect.maxY) * CGFloat(emuPerPoint))
+            let width = max(20, whole(rect.width * CGFloat(emuPerPoint)))
+            let height = max(12, whole(rect.height * CGFloat(emuPerPoint) * 1.3))
+            let size = whole((run?.fontSize ?? 12) * 100)
             let font = run?.fontName.xmlEscaped ?? "Helvetica"
             let color = run?.colorHex ?? "000000"
             shapes += """
@@ -341,8 +341,8 @@ enum PDFOfficeEngine {
 
 
         func addPicture(_ image: OfficeImage) {
-            let x = Int((image.frame.minX * CGFloat(emuPerPoint)).rounded())
-            let y = Int(((page.size.height - image.frame.maxY) * CGFloat(emuPerPoint)).rounded())
+            let x = whole(image.frame.minX * CGFloat(emuPerPoint))
+            let y = whole((page.size.height - image.frame.maxY) * CGFloat(emuPerPoint))
             shapes += """
             <p:pic><p:nvPicPr><p:cNvPr id="\(shapeID)" name="\(image.name.xmlEscaped)"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId\(imageID)"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="\(x)" y="\(y)"/><a:ext cx="\(image.widthEMU)" cy="\(image.heightEMU)"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>
             """
@@ -403,6 +403,9 @@ enum PDFOfficeEngine {
         <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">\(defaultXML)\(overrideXML)</Types>
         """
     }
+
+    /// Page boxes and font sizes come from the file, and a number too large for Int would end the app.
+    private static func whole(_ value: CGFloat) -> Int { Int(max(-1e9, min(1e9, value)).rounded()) }
 
     private static func xmlData(_ xml: String) -> Data { Data(xml.utf8) }
 
