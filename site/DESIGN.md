@@ -111,10 +111,9 @@ With reduced motion on, things fade or change at once. Nothing turns.
 - The island confirms what a piece did.
 - A ring answers first, in its own middle where you are looking: a line round it, then a tick. Then the result flies up to the island, which opens to catch it. Never only a message somewhere else on the screen.
 - Every slice on every ring does something when pressed. Never only a highlight.
-- "What is it?" answers in one plain paragraph, `clamp(24px, 3vw, 38px)`, and nothing else.
 - The row of stops under the ring says where you are and jumps there.
 - Every button that works turns into a tick, even when the island says so too.
-- The menu is What is it?, Tools, Security, FAQ, Guides, then GitHub as its own button (`#2b2b2e`, hover `#434347`), then Download. Scrolling folds the links away and GitHub down to its icon. Up to 360px wide, GitHub is always only the icon.
+- The menu is About, Tools, Security, FAQ, Guides, each its own page. The page you are on sits on `#2b2b2e`. Then GitHub as its own button (`#2b2b2e`, hover `#434347`), then Download. Scrolling folds the links away and GitHub down to its icon. Up to 360px wide, GitHub is always only the icon.
 - One piece plays by itself once, so it says what it does. After that it waits for you.
 - On a phone the Homebrew button goes away. You can't use it there.
 - In the opening, the ring opens in the middle of the fruit, below the words, never over them.
@@ -126,6 +125,13 @@ With reduced motion on, things fade or change at once. Nothing turns.
 - Text links in plain columns. Underlines grow from the left on hover. The copyable command sits on `#f4f1f5`, hover `#e9e4eb`.
 - Credit: round picture (52px, 44px in the opening), "Made by" at 14px, `@barnav` at 20px bold, linked to X. A 21px black X badge sits on the picture, and "Made by" rolls to "Follow on X" on hover. Never wide-spaced capitals.
 - The page ends in "Navring", as wide as the window, half sunk in dithered juice made of 3px squares in the fruit's colours. A press changes the fruit and splashes. The letters themselves never move.
+
+## About, Tools, Security and FAQ
+
+- The words are in `about.js`, built by `pages.js`. Each page has one headline, one plain paragraph and one thing to play with. The rest is text.
+- Facts sit in rows: 22px term, 19px answer, a `#e3dfe5` line between them. The three moves on About are the same rows with a 38 to 68px term.
+- On Tools the ring stays beside the list and follows it. Pointing at a tool lights its slice. Pressing a slice colours its row in the wall colour for 2200ms. Up to 1000px wide the ring sits above the list.
+- Security says the weak spots too: no notarization, clipboard history not encrypted.
 
 ## Guides, privacy and terms
 
