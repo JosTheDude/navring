@@ -1,3 +1,4 @@
+import Accelerate
 import AVFoundation
 import AVKit
 import AppKit
@@ -248,15 +249,20 @@ enum TimelineKind {
         let capacity: AVAudioFrameCount = 16_384
         guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: capacity) else { return [] }
         var framePosition: AVAudioFramePosition = 0
+        let length = max(1, Int(file.length))
         while file.framePosition < file.length {
             do { try file.read(into: buffer, frameCount: capacity) } catch { break }
             if buffer.frameLength == 0 { break }
             let frames = Int(buffer.frameLength)
             for channelIndex in 0..<Int(buffer.format.channelCount) {
                 if let data = buffer.floatChannelData?[channelIndex] {
-                    for index in 0..<frames {
-                        let bucket = min(buckets - 1, Int(Double(framePosition + AVAudioFramePosition(index)) / max(1, Double(file.length)) * Double(buckets)))
-                        values[bucket] = max(values[bucket], abs(data[index]))
+                    var start = 0
+                    while start < frames {
+                        let bucket = min(buckets - 1, (Int(framePosition) + start) * buckets / length)
+                        // Where the next bucket begins, rounded up
+                        let next = bucket == buckets - 1 ? frames : min(frames, ((bucket + 1) * length + buckets - 1) / buckets - Int(framePosition))
+                        values[bucket] = max(values[bucket], vDSP.maximumMagnitude(UnsafeBufferPointer(start: data + start, count: next - start)))
+                        start = next
                     }
                 }
             }

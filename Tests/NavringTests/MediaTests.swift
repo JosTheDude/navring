@@ -1144,3 +1144,28 @@ extension MediaTests {
         await #expect(throws: (any Error).self) { _ = try await MediaProbe.firstReadable(of: [broken]) }
     }
 }
+
+extension MediaTests {
+    @MainActor @Test func waveformShowsWhereTheSoundIs() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("navring-waveform-\(UUID().uuidString).wav")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 2))
+        // Longer than one read, and not a multiple of the number of bars
+        let count = 100_003
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)))
+        buffer.frameLength = AVAudioFrameCount(count)
+        let channels = try #require(buffer.floatChannelData)
+        for index in 0..<count {
+            channels[0][index] = index < count / 2 ? 0 : -0.25
+            channels[1][index] = index < count - 200 ? 0 : 0.5
+        }
+        do { try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer) }
+        let model = MediaTimelineModel(url: url, kind: .waveform)
+        model.load()
+        for _ in 0..<100 where model.waveform.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(model.waveform.count == 240)
+        #expect(model.waveform.prefix(119).allSatisfy { abs($0 - 0.035) < 0.001 })
+        #expect(model.waveform[121..<239].allSatisfy { abs($0 - 0.5) < 0.001 })
+        #expect(model.waveform.last == 1)
+    }
+}
