@@ -59,7 +59,7 @@ struct MusicScrubber: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(timeString(position))
+            Text(timeString(editedPosition ?? position))
                 .font(.caption2.monospacedDigit())
                 .foregroundStyle(.secondary)
                 .frame(width: 34, alignment: .leading)

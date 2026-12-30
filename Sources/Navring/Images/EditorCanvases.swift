@@ -181,7 +181,16 @@ final class AnnotationCanvas: NSView {
         let rect = imageRect
         guard rect.width > 1 else { return }
         NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height)).draw(in: rect)
-        for annotation in document.annotations { draw(annotation, in: rect) }
+        // Drawn by the code that saves them, so the copy looks like the editor
+        if let context = NSGraphicsContext.current?.cgContext {
+            let size = CGSize(width: image.width, height: image.height)
+            context.saveGState()
+            context.translateBy(x: rect.minX, y: rect.maxY)
+            context.scaleBy(x: rect.width / size.width, y: -rect.height / size.height)
+            context.textMatrix = .identity
+            for annotation in document.annotations { AnnotationRenderer.draw(annotation, in: context, imageSize: size) }
+            context.restoreGState()
+        }
         if let selected = document.annotations.first(where: { $0.id == document.selectedID }) {
             let box = viewRect(for: selected.bounds, in: rect).insetBy(dx: -4, dy: -4)
             NSColor.controlAccentColor.setStroke()
@@ -196,63 +205,6 @@ final class AnnotationCanvas: NSView {
     private func viewRect(for normalized: CGRect, in rect: CGRect) -> CGRect {
         let origin = viewPoint(normalized.origin, in: rect)
         return CGRect(x: origin.x, y: origin.y, width: normalized.width * rect.width, height: normalized.height * rect.height)
-    }
-
-    private func draw(_ annotation: Annotation, in rect: CGRect) {
-        let color = NSColor(cgColor: annotationCGColor(annotation.colorHex)) ?? .red
-        let width = max(1, CGFloat(annotation.width) * rect.width / 900)
-        switch annotation.kind {
-        case .select: break
-        case .line, .arrow:
-            let a = viewPoint(annotation.start, in: rect), b = viewPoint(annotation.end, in: rect)
-            color.setStroke()
-            let path = NSBezierPath(); path.lineWidth = width; path.lineCapStyle = .round
-            path.move(to: a); path.line(to: b); path.stroke()
-            if annotation.kind == .arrow {
-                let angle = atan2(b.y - a.y, b.x - a.x)
-                let length = max(width * 4, 12)
-                let spread = CGFloat.pi / 7
-                let head = NSBezierPath()
-                head.move(to: b)
-                head.line(to: CGPoint(x: b.x - cos(angle - spread) * length, y: b.y - sin(angle - spread) * length))
-                head.line(to: CGPoint(x: b.x - cos(angle + spread) * length, y: b.y - sin(angle + spread) * length))
-                head.close()
-                color.setFill(); head.fill()
-            }
-        case .box:
-            color.setStroke()
-            let path = NSBezierPath(rect: viewRect(for: annotation.bounds, in: rect)); path.lineWidth = width; path.stroke()
-        case .circle:
-            color.setStroke()
-            let path = NSBezierPath(ovalIn: viewRect(for: annotation.bounds, in: rect)); path.lineWidth = width; path.stroke()
-        case .highlight:
-            color.withAlphaComponent(0.32).setFill()
-            viewRect(for: annotation.bounds, in: rect).fill()
-        case .redact:
-            NSColor.black.setFill()
-            viewRect(for: annotation.bounds, in: rect).fill()
-        case .freehand:
-            guard annotation.points.count > 1 else { break }
-            color.setStroke()
-            let path = NSBezierPath(); path.lineWidth = width; path.lineCapStyle = .round; path.lineJoinStyle = .round
-            path.move(to: viewPoint(annotation.points[0], in: rect))
-            for point in annotation.points.dropFirst() { path.line(to: viewPoint(point, in: rect)) }
-            path.stroke()
-        case .step:
-            let center = viewPoint(annotation.start, in: rect)
-            let radius = max(width * 2.5, rect.width * 0.025)
-            color.setFill()
-            NSBezierPath(ovalIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)).fill()
-            let text = String(annotation.step) as NSString
-            let font = NSFont.boldSystemFont(ofSize: radius * 1.1)
-            let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.white]
-            let size = text.size(withAttributes: attributes)
-            text.draw(at: CGPoint(x: center.x - size.width / 2, y: center.y - size.height / 2), withAttributes: attributes)
-        case .text:
-            let fontSize = max(14, width * 4)
-            let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: fontSize), .foregroundColor: color]
-            (annotation.text as NSString).draw(at: viewPoint(annotation.start, in: rect), withAttributes: attributes)
-        }
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -311,6 +263,8 @@ final class AnnotationCanvas: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        // A click without a drag leaves nothing to see
+        if !moving, let activeID { document.dropIfEmpty(activeID) }
         document.endInteraction()
         activeID = nil
         moving = false
@@ -433,6 +387,9 @@ struct AnnotationCanvasView: NSViewRepresentable {
     }
 
     func resetCrop() { cropRect = CGRect(x: 0.1, y: 0.1, width: 0.8, height: 0.8) }
+
+    /// Flips are applied after the rotation, so in a mirrored picture the turn has to go the other way.
+    func rotateRight() { rotation = (rotation + (flipHorizontal == flipVertical ? 1 : 3)) % 4 }
 }
 
 final class CropCanvas: NSView {
@@ -504,11 +461,6 @@ final class CropCanvas: NSView {
                height: normalized.height * rect.height)
     }
 
-    private func normalizedRect(_ view: CGRect, in rect: CGRect) -> CGRect {
-        CGRect(x: (view.minX - rect.minX) / rect.width, y: (view.minY - rect.minY) / rect.height,
-               width: view.width / rect.width, height: view.height / rect.height).integralClampedUnit
-    }
-
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         let point = convert(event.locationInWindow, from: nil)
@@ -561,7 +513,9 @@ final class CropCanvas: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if mode == .create, document.cropRect.isEmpty { document.cropRect = startRect } // a click, not a drag
         mode = .none
+        needsDisplay = true
         updateAccessibilityValue()
     }
 
@@ -689,7 +643,7 @@ final class RedactionCanvas: NSView {
         let point = convert(event.locationInWindow, from: nil)
         guard let normalized = normalizedPoint(point, in: imageRect) else { return }
         startPoint = normalized
-        if let hit = regions.last(where: { $0.rect.insetBy(dx: -0.008, dy: -0.008).contains(normalized) }) {
+        if let hit = regions.last(where: { $0.enabled && $0.rect.insetBy(dx: -0.008, dy: -0.008).contains(normalized) }) {
             activeID = hit.id
             startRect = hit.rect
             moving = true
@@ -723,7 +677,8 @@ final class RedactionCanvas: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        if let activeID, let index = regions.firstIndex(where: { $0.id == activeID }), regions[index].rect.width < 0.005 {
+        // Only a stray new area: one that was found can be this thin in a tall picture, and must stay covered
+        if !moving, let activeID, let index = regions.firstIndex(where: { $0.id == activeID }), min(regions[index].rect.width, regions[index].rect.height) < 0.005 {
             regions.remove(at: index)
             select(nil)
             onChange(regions)

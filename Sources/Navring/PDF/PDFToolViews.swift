@@ -463,6 +463,7 @@ struct SignPDFView: View {
     @State private var typedName = ""
     @State private var problem: String?
     @State private var saving = false
+    @State private var untouched: [PDFFormFieldValue]?
 
     init(source: URL, password: String?, document: PDFDocument, initialInk: SignatureInk? = nil, useStaticPreview: Bool = false, opened: PDFInput? = nil) {
         self.opened = opened
@@ -558,6 +559,7 @@ struct SignPDFView: View {
             return !controller.placements().isEmpty || original.map { $0 != PDFSignEngine.formValues(in: document) } ?? false
         }
         original = await formValues()
+        untouched = original
     }
 
     /// Read on the main thread, which the open document belongs to, a page at a time to keep the window alive.
@@ -584,10 +586,11 @@ struct SignPDFView: View {
     private func save() async {
         saving = true
         defer { saving = false }
+        controller.finishTyping() // or the last field is saved without its new text
         let placements = controller.placements()
         let formValues = await formValues()
-        guard !placements.isEmpty || !formValues.isEmpty else {
-            problem = "Place a signature, text, date or tick first."
+        guard !placements.isEmpty || (!formValues.isEmpty && formValues != untouched) else {
+            problem = "Place a signature, text, date or tick, or fill in a field first."
             return
         }
         let destination = Output.sibling(of: source, suffix: "signed")

@@ -7,7 +7,7 @@ private func fileSize(_ url: URL) -> Int {
 
 func validTargetBytes(megabytes text: String) -> Int? {
     guard let value = Double(text), value.isFinite, value > 0 else { return nil }
-    let bytes = (value * 1024 * 1024).rounded(.down)
+    let bytes = (value * 1_000_000).rounded(.down)
     guard bytes.isFinite, bytes >= 1, let output = Int(exactly: bytes), output > 0 else { return nil }
     return output
 }
@@ -344,6 +344,8 @@ struct BackgroundAddToolView: View {
     @State private var padding = 48.0
     @State private var shadowRadius = 18.0
     @State private var shadowOpacity = 0.35
+    @State private var fullWidth: CGFloat?
+    @State private var error: String?
     @State private var task: Task<Void, Never>?
 
     init(url: URL, initialImage: CGImage? = nil) {
@@ -376,6 +378,7 @@ struct BackgroundAddToolView: View {
                     Slider(value: $shadowRadius, in: 0...80).accessibilityLabel("Shadow blur")
                     Slider(value: $shadowOpacity, in: 0...1).frame(width: 100).accessibilityLabel("Shadow opacity")
                 }
+                if let error { Text(error).hint(.orange) }
             }
         } actions: {
             DoneButton("Copy image") { try await copyOutput() }.disabled(image == nil)
@@ -461,7 +464,9 @@ struct BackgroundAddToolView: View {
 
     private func load() async {
         guard image == nil else { renderPreview(); return }
-        image = try? await loadImageAsync(url)
+        fullWidth = ImageEngine.size(of: url)?.width
+        do { image = try await loadImageAsync(url) }
+        catch { self.error = error.localizedDescription }
         renderPreview()
     }
 
@@ -473,12 +478,17 @@ struct BackgroundAddToolView: View {
         task?.cancel()
         guard let image else { return }
         let setting = settings()
+        // The preview is smaller than the picture, and padding and shadow are pixels of the picture
+        let scale = fullWidth.map { Double(image.width) / $0 } ?? 1
         task = Task {
             try? await Task.sleep(for: .milliseconds(100))
             guard !Task.isCancelled else { return }
-            output = try? await Task.detached(priority: .userInitiated) {
-                try ImageEngine.addBackground(image, colors: setting.0, direction: setting.1, padding: setting.2, shadowRadius: setting.3, shadowOpacity: setting.4)
+            let drawn = try? await Task.detached(priority: .userInitiated) {
+                try ImageEngine.addBackground(image, colors: setting.0, direction: setting.1, padding: Int((Double(setting.2) * scale).rounded()),
+                                              shadowRadius: setting.3 * scale, shadowOpacity: setting.4)
             }.value
+            guard !Task.isCancelled else { return }
+            output = drawn
         }
     }
 
@@ -679,12 +689,14 @@ struct CopyTextToolView: View {
     let url: URL
     @State private var image: CGImage?
     @State private var text: String
+    @State private var saved: String
     @State private var error: String?
 
     init(url: URL, initialImage: CGImage? = nil, initialText: String = "") {
         self.url = url
         _image = State(initialValue: initialImage)
         _text = State(initialValue: initialText)
+        _saved = State(initialValue: initialText)
     }
 
     var body: some View {
@@ -706,8 +718,11 @@ struct CopyTextToolView: View {
                 Text("Edit before copying if recognition missed a character").hint()
             }
         } actions: {
-            DoneButton("Copy text") { try copyTextToPasteboard(text) }
-                .keyboardShortcut("c", modifiers: .command)
+            DoneButton("Copy text") {
+                try copyTextToPasteboard(text)
+                saved = text
+            }
+                .keyboardShortcut("c", modifiers: [.command, .shift]) // plain Command-C copies the selected words
                 .disabled(text.isEmpty)
             Button("Save text") { saveText() }
                 .buttonStyle(.toolPrimary)
@@ -715,6 +730,7 @@ struct CopyTextToolView: View {
                 .disabled(text.isEmpty)
         }
         .task { await recognize() }
+        .asksBeforeDiscarding(text != saved)
     }
 
     private func recognize() async {
@@ -724,6 +740,7 @@ struct CopyTextToolView: View {
             if let image { loaded = image } else { loaded = try await loadImageAsync(url, fullSize: true) }
             image = loaded
             text = try await Task.detached(priority: .userInitiated) { try ImageEngine.recognizeText(loaded) }.value
+            saved = text
             if text.isEmpty { error = "No text was found." }
         } catch {
             self.error = error.localizedDescription
@@ -732,6 +749,7 @@ struct CopyTextToolView: View {
 
     private func saveText() {
         let value = text
+        saved = value
         Jobs.run("Save text") { _ in
             let destination = Output.sibling(of: url, suffix: "text", ext: "txt")
             try await Output.write(to: destination) { temp in try value.write(to: temp, atomically: true, encoding: .utf8) }

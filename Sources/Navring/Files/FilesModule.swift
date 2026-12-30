@@ -290,9 +290,15 @@ enum FilesModule: Module {
         }
     }
 
+    /// What follows the dot in a folder's name is not an extension: "v1.2" is not a "v1".
+    static func zipName(for url: URL) -> String {
+        let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+        return values?.isDirectory == true && values?.isPackage != true ? url.lastPathComponent : url.deletingPathExtension().lastPathComponent
+    }
+
     private static func zip(_ urls: [URL]) {
         guard let first = urls.first else { Jobs.fail("Choose a file first."); return }
-        let base = urls.count == 1 ? first.deletingPathExtension().lastPathComponent : "Archive"
+        let base = urls.count == 1 ? zipName(for: first) : "Archive"
         let destination = Output.free(in: Output.folder(for: first), base: base, ext: "zip")
         Jobs.run("Zip files") { progress in
             try ZipArchive.zip(urls, to: destination)

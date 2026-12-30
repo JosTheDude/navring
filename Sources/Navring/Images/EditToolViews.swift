@@ -18,7 +18,7 @@ private func saveEdited(_ image: CGImage, source url: URL, suffix: String, strip
     return destination
 }
 
-private func cropTransformed(_ image: CGImage, rotation: Int, flipHorizontal: Bool, flipVertical: Bool) throws -> CGImage {
+func cropTransformed(_ image: CGImage, rotation: Int, flipHorizontal: Bool, flipVertical: Bool) throws -> CGImage {
     var output = try ImageEngine.rotated(image, quarterTurnsClockwise: rotation)
     if flipHorizontal { output = try ImageEngine.flipped(output, horizontal: true) }
     if flipVertical { output = try ImageEngine.flipped(output, horizontal: false) }
@@ -115,8 +115,12 @@ struct CropToolView: View {
     }
 
     private func refreshTransform() {
+        let turn = document.edits.suffix(3) // rotation and flips, without the crop
         Task {
-            displayImage = try? await transformed(baseImage)
+            let turned = try? await transformed(baseImage)
+            // Pressed again meanwhile: that turn draws its own picture
+            guard turn == document.edits.suffix(3) else { return }
+            displayImage = turned
             document.resetCrop()
             applyAspectRatio()
         }
@@ -134,7 +138,7 @@ struct CropToolView: View {
     }
 
     private func rotate() {
-        document.rotation = (document.rotation + 1) % 4
+        document.rotateRight()
         refreshTransform()
     }
 
@@ -486,7 +490,7 @@ struct ShareSafelyToolView: View {
                 } else if scanFailed {
                     Text(error ?? "The check failed, so nothing was verified.").hint(.orange)
                 } else {
-                    Text(regions.isEmpty ? "No private details found. The copy still leaves out location and camera info." : "\(regions.count) possible details found")
+                    Text(Self.foundText(regions))
                         .fixedSize(horizontal: false, vertical: true)
                     Text("The check can miss things, so look over the image yourself.").hint()
                 }
@@ -513,6 +517,12 @@ struct ShareSafelyToolView: View {
         }
         .asksBeforeDiscarding(regions != saved)
         .task { await analyze() }
+    }
+
+    static func foundText(_ regions: [RedactionRegion]) -> String {
+        let found = regions.filter { $0.kind != .manual }.count
+        if found == 0 { return "No private details found. The copy still leaves out location and camera info." }
+        return found == 1 ? "1 possible detail found" : "\(found) possible details found"
     }
 
     private func analyze(force: Bool = false) async {

@@ -157,7 +157,7 @@ enum PrivacyClassifier {
     private static func deduplicated(_ matches: [SensitiveMatch]) -> [SensitiveMatch] {
         var accepted: [SensitiveMatch] = []
         for match in matches.sorted(by: { priority($0.kind) < priority($1.kind) || ($0.range.location < $1.range.location && priority($0.kind) == priority($1.kind)) }) {
-            // Only what is covered already: a link with an email inside still has the rest of the link to hide
+            // Only what is covered already: a link with an email inside still has the rest of the link to hide, and an address the street beside its postcode
             let isCovered = accepted.contains { NSIntersectionRange($0.range, match.range) == match.range }
             if !isCovered, match.range.length > 0 { accepted.append(match) }
         }

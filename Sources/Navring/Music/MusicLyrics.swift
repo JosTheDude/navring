@@ -35,9 +35,8 @@ enum LRCParser {
         let shifted: [LyricsLine] = synced.map { line in
             LyricsLine(time: max(0, line.time - shift), text: line.text)
         }
-        let adjusted = shifted.sorted { lhs, rhs in
-            lhs.time == rhs.time ? lhs.text < rhs.text : lhs.time < rhs.time
-        }
+        // Lines sung at the same time stay in the order they were written
+        let adjusted = shifted.enumerated().sorted { ($0.element.time, $0.offset) < ($1.element.time, $1.offset) }.map(\.element)
         return ParsedLyrics(synced: adjusted, plain: [])
     }
 

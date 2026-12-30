@@ -1085,3 +1085,34 @@ extension FilesTests {
     model.clear()
     #expect(model.urls.isEmpty && !model.expanded && reported == [])
 }
+
+extension FilesTests {
+    @MainActor @Test func aFolderKeepsItsWholeNameInItsZip() throws {
+        try inTemp { root in
+            let folder = root.appendingPathComponent("v1.2"), file = root.appendingPathComponent("notes.txt")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data().write(to: file)
+            #expect(FilesModule.zipName(for: folder) == "v1.2")
+            #expect(FilesModule.zipName(for: file) == "notes")
+        }
+    }
+
+    @Test func infoGivesTheSizeAPictureIsShownAt() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).jpg")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try ImagesTests.Fixture.write(try ImagesTests.Fixture.quadrants(width: 80, height: 60), to: file, format: .jpg,
+                                      metadata: [kCGImagePropertyOrientation as String: 6])
+        #expect(try await FileInfoEngine.info(for: file).dimensions == CGSize(width: 60, height: 80))
+    }
+}
+
+extension FilesTests {
+    @Test(arguments: [String.Encoding.isoLatin1, .utf16, .utf8]) func textFilesKeepTheirLettersWhateverTheirEncoding(encoding: String.Encoding) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("a.md")
+        try #require("Café olé".data(using: encoding)).write(to: source)
+        #expect(try String(contentsOf: await DocumentConverter.convert(source, to: .text), encoding: .utf8) == "Café olé")
+    }
+}

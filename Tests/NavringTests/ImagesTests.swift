@@ -541,8 +541,8 @@ import UniformTypeIdentifiers
     }
 
     @Test func targetMegabytesMustBeFinitePositiveAndRepresentable() {
-        #expect(validTargetBytes(megabytes: "1") == 1024 * 1024)
-        #expect(validTargetBytes(megabytes: "0.5") == 512 * 1024)
+        #expect(validTargetBytes(megabytes: "1") == 1_000_000)
+        #expect(validTargetBytes(megabytes: "0.5") == 500_000)
         #expect(validTargetBytes(megabytes: "inf") == nil)
         #expect(validTargetBytes(megabytes: "nan") == nil)
         #expect(validTargetBytes(megabytes: "1e20") == nil)
@@ -715,5 +715,81 @@ extension ImagesTests {
             }
         }
         #expect(ImageEngine.collageMetrics(count: 4, layout: .grid, spacing: 24, maxPixels: ImageEngine.collagePixelLimit).cell == 1000)
+    }
+}
+
+extension ImagesTests {
+    @Test func anAddressIsCoveredWholeWhenItsPostcodeLooksLikeACode() throws {
+        let text = "5 Orchard Road, Singapore 238801"
+        let address = try #require(PrivacyClassifier.matches(in: text).first { $0.kind == .address })
+        #expect(address.range == NSRange(location: 0, length: text.count))
+    }
+
+    @MainActor @Test(arguments: [false, true]) func rotatingTurnsRightEvenWhenMirrored(mirrored: Bool) throws {
+        let document = CropDocument()
+        document.flipHorizontal = mirrored
+        func shown() throws -> CGImage {
+            try cropTransformed(try Fixture.quadrants(width: 80, height: 60), rotation: document.rotation,
+                                flipHorizontal: document.flipHorizontal, flipVertical: document.flipVertical)
+        }
+        let before = try Fixture.pixel(try shown(), x: 5, y: 5)
+        document.rotateRight()
+        // A turn to the right takes the top left corner to the top right
+        let after = try shown()
+        #expect(try Fixture.pixel(after, x: after.width - 5, y: 5) == before)
+    }
+
+    @Test func aSmallerCopyHasNoFadedEdge() throws {
+        let output = try ImageEngine.resized(try Fixture.quadrants(width: 1001, height: 667), maxDimension: 500)
+        #expect(output.width == 500 && output.height == 333)
+        #expect(try Fixture.pixel(output, x: output.width - 1, y: output.height - 1).alpha == 255)
+        #expect(try Fixture.pixel(output, x: 0, y: 0).alpha == 255)
+    }
+
+    @MainActor @Test func stepsStayInOrderAfterUndo() {
+        let document = AnnotationDocument()
+        for _ in 1...2 {
+            document.beginInteraction()
+            document.insert(document.make(.step, at: .zero, colorHex: "#FF0000", width: 4))
+            document.endInteraction()
+        }
+        document.undo()
+        #expect(document.make(.step, at: .zero, colorHex: "#FF0000", width: 4).step == 2)
+    }
+
+    @MainActor @Test func aClickWithoutADragChangesNothing() throws {
+        let image = try Fixture.quadrants(width: 100, height: 100)
+        func click(_ view: NSView) throws {
+            let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 200), styleMask: [.borderless], backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            window.contentView = view
+            func event(_ type: NSEvent.EventType) throws -> NSEvent {
+                try #require(NSEvent.mouseEvent(with: type, location: CGPoint(x: 100, y: 185), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                                                context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            }
+            view.mouseDown(with: try event(.leftMouseDown))
+            view.mouseUp(with: try event(.leftMouseUp))
+        }
+        let crop = CropDocument(), before = crop.cropRect
+        try click(CropCanvas(image: image, document: crop))
+        #expect(crop.cropRect == before)
+
+        let annotations = AnnotationDocument()
+        let canvas = AnnotationCanvas(image: image, document: annotations)
+        canvas.tool = .box
+        try click(canvas)
+        #expect(annotations.annotations.isEmpty && !annotations.canUndo)
+
+        // A found area as thin as a line of text in a very tall screenshot must stay covered
+        let thin = RedactionRegion(rect: CGRect(x: 0.498, y: 0, width: 0.004, height: 1), kind: .email, text: "")
+        var regions = [thin], selected: UUID?
+        try click(RedactionCanvas(image: image, regions: regions, selectedID: nil, onChange: { regions = $0 }, onSelectionChange: { selected = $0 }))
+        #expect(regions == [thin] && selected == thin.id)
+    }
+
+    @Test func areasDrawnByHandAreNotCountedAsFound() {
+        func area(_ kind: SensitiveKind) -> RedactionRegion { RedactionRegion(rect: .zero, kind: kind, text: "") }
+        #expect(ShareSafelyToolView.foundText([area(.manual)]).hasPrefix("No private details"))
+        #expect(ShareSafelyToolView.foundText([area(.manual), area(.email)]) == "1 possible detail found")
     }
 }

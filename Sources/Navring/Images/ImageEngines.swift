@@ -128,8 +128,9 @@ enum ImageEngine {
         let largest = max(image.width, image.height)
         guard largest > maxDimension else { return image }
         let scale = Double(maxDimension) / Double(largest)
-        let transform = CGAffineTransform(scaleX: scale, y: scale)
-        return try render(CIImage(cgImage: image).transformed(by: transform), colorSpace: image.colorSpace)
+        // Whole pixels, or the last row and column come out half transparent
+        func scaled(_ side: Int) -> Int { max(1, Int((Double(side) * scale).rounded())) }
+        return try resizedExact(image, width: scaled(image.width), height: scaled(image.height), mode: .stretch)
     }
 
     static func resizedExact(_ image: CGImage, width: Int, height: Int, mode: ResizeMode) throws -> CGImage {
@@ -205,7 +206,7 @@ enum ImageEngine {
         guard width > 0, height > 0 else { throw ToolError("The image is empty.") }
         guard let sRGB = CGColorSpace(name: CGColorSpace.sRGB) else { throw ToolError("The system colour space is unavailable.") }
         let space: CGColorSpace
-        if let colorSpace, colorSpace.model == .rgb { space = colorSpace } else { space = sRGB }
+        if let colorSpace, colorSpace.model == .rgb, colorSpace.supportsOutput { space = colorSpace } else { space = sRGB }
         let alphaInfo = alpha ? CGImageAlphaInfo.premultipliedLast.rawValue : CGImageAlphaInfo.noneSkipLast.rawValue
         guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                       space: space, bitmapInfo: alphaInfo) else {

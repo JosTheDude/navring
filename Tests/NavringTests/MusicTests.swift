@@ -204,3 +204,19 @@ import Testing
         #expect((attributes[.posixPermissions] as? Int) == 0o600)
     }
 }
+
+extension MusicTests {
+    @MainActor @Test func aPausedPlayerDoesNotHideTheOnePlaying() {
+        func snapshot(_ kind: MusicPlayerKind, _ state: MusicPlaybackState) -> MusicPlaybackSnapshot {
+            MusicPlaybackSnapshot(kind: kind, state: state, track: nil, position: 0, updatedAt: Date())
+        }
+        #expect(!MusicController.shows(snapshot(.spotify, .paused), over: snapshot(.appleMusic, .playing)))
+        #expect(MusicController.shows(snapshot(.spotify, .playing), over: snapshot(.appleMusic, .playing)))
+        #expect(MusicController.shows(snapshot(.appleMusic, .paused), over: snapshot(.appleMusic, .playing)))
+        #expect(MusicController.shows(snapshot(.spotify, .paused), over: snapshot(.appleMusic, .paused)))
+    }
+
+    @Test func lyricsSungTogetherStayInTheirOrder() {
+        #expect(LRCParser.parse("[00:05.00]Zebra\n[00:05.00]Apple\n[00:01.00]First").synced.map(\.text) == ["First", "Zebra", "Apple"])
+    }
+}

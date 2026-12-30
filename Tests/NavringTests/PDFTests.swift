@@ -434,6 +434,19 @@ import Foundation
         #expect(changedPixelBounds(before, after, threshold: 35) != nil)
     }
 
+    @Test func pageNumbersAreUprightOnATurnedPage() throws {
+        let area = try TempArea()
+        let source = area.file("a.pdf"), numbered = area.file("b.pdf")
+        try makeTextPDF(source, pageText: ["x"], table: false)
+        try rotatePDF(at: source)
+        try PDFEngine.addPageNumbers(source, destination: numbered, startAt: 1000)
+        let before = try #require(PDFDocument(url: source)?.page(at: 0).flatMap { PDFRenderer.cgImage(of: $0, dpi: 72) })
+        let after = try #require(PDFDocument(url: numbered)?.page(at: 0).flatMap { PDFRenderer.cgImage(of: $0, dpi: 72) })
+        let changed = try #require(changedPixelBounds(before, after, threshold: 35))
+        #expect(changed.width > changed.height, "\(changed) of \(after.width) by \(after.height)")
+        #expect(changed.minX > CGFloat(after.width) * 0.75)
+    }
+
     /// The window is never shown.
     @MainActor @Test func placedItemsKeepTheirSpotWhenTheWindowOrPageChanges() throws {
         let area = try TempArea()

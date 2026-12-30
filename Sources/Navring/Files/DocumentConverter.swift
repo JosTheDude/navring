@@ -98,9 +98,10 @@ enum DocumentConverter {
             case "rtfd": type = .rtfd
             default: type = .plain
             }
-            return try NSAttributedString(url: source,
-                                          options: [.documentType: type, .characterEncoding: String.Encoding.utf8.rawValue],
-                                          documentAttributes: nil)
+            let options: [NSAttributedString.DocumentReadingOptionKey: Any] = [.documentType: type, .characterEncoding: String.Encoding.utf8.rawValue]
+            // Older text files are not UTF-8
+            if type == .plain { return try NSAttributedString(data: Data(stringContents(of: source).utf8), options: options, documentAttributes: nil) }
+            return try NSAttributedString(url: source, options: options, documentAttributes: nil)
         default:
             throw ToolError("\(source.lastPathComponent) is not a document Navring can convert.")
         }
@@ -262,7 +263,10 @@ enum DocumentConverter {
     }
 
     private static func decodeText(_ data: Data) -> String? {
-        String(data: data, encoding: .utf8) ?? String(data: data, encoding: .utf16) ?? String(data: data, encoding: .isoLatin1)
+        if let text = String(data: data, encoding: .utf8) { return text }
+        // Nearly any bytes pass as UTF-16, so it needs its mark
+        if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) { return String(data: data, encoding: .utf16) }
+        return String(data: data, encoding: .windowsCP1252) ?? String(data: data, encoding: .isoLatin1)
     }
 }
 
