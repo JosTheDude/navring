@@ -1,7 +1,7 @@
 import { Ring, spring, still } from './ring.js'
 import { icons } from './icons.js'
 
-const results = {
+export const results = {
   Convert: f => ['Converted', `${f.to} is ready`],
   Compress: f => ['Compressed', `${f.small}, was ${f.size}`],
   Background: () => ['Background removed', 'Saved as a new file'],

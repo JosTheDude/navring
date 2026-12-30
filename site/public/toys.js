@@ -1,10 +1,10 @@
 // The small working pieces further down the page. Each one does what the app does, with pretend files.
-import { $, icon, finished, ticked, got, touchable, copyBrew, css, squeeze, holding, aim } from './common.js'
+import { $, icon, finished, ticked, got, touchable, copyBrew, css, squeeze, holding, aim, delivered } from './common.js'
 import { release } from './stage.js'
 import { Fruit } from './fruit.js'
 import { photo, video, pdf } from './art.js'
-import { rings, wedge, spring, still } from './ring.js'
-import { Desk } from './desk.js'
+import { Ring, rings, wedge, spring, still } from './ring.js'
+import { Desk, results } from './desk.js'
 
 const all = (s, el = document) => [...el.querySelectorAll(s)]
 const fill = (id, html) => { const el = $('#' + id); el.innerHTML = html; return el }
@@ -329,7 +329,7 @@ addEventListener('resize', segs)
     Mono: { r: 152, shape: (i, x, y) => disc(x, y, 27), hub: tile(0, 0, 140, 66, 33), out: 44, bare: true },
   }
   const colours = [['White', '#ffffff'], ['Orange', '#ffab40'], ['Lime', '#b6e34f'], ['Sky', '#7cc4ff']]
-  const el = fill('look', `<canvas class="ground" aria-hidden="true"></canvas><div class="big"><div class="blur"><canvas></canvas></div><svg class="ring fixed" viewBox="-250 -250 500 500" role="slider" tabindex="0" aria-label="Chosen slice" aria-valuemin="1" aria-valuemax="8"></svg></div>
+  const el = fill('look', `<canvas class="ground" aria-hidden="true"></canvas><div class="big"><div class="blur"><canvas></canvas></div><svg class="ring fixed" viewBox="-250 -250 500 500" role="slider" tabindex="0" aria-label="Slice. Return uses it" aria-valuemin="1" aria-valuemax="8"></svg></div>
     <div class="win plain controls">${seg('Style', Object.keys(styles))}${seg('Material', ['Clear', 'Frosted', 'Solid'], 2)}
       <div class="colours" role="group" aria-label="Accent colour">${colours.map(([n, c], i) => `<button aria-pressed="${i === 1}" aria-label="${n}" title="${n}" style="--c:${c}"></button>`).join('')}<label title="Any colour">${icon('plus')}<input type="color" value="#ff7a5c" aria-label="Any colour"></label></div></div>`)
   const big = $('.big', el), svg = $('svg', big), blur = $('.blur', big)
@@ -343,26 +343,37 @@ addEventListener('resize', segs)
     copy.getContext('2d').drawImage(ground, (b.left - a.left) * k, (b.top - a.top) * k, b.width * k, b.height * k, 0, 0, 500, 500)
   }
   new ResizeObserver(lay).observe(ground); lay(); touchable(under, el, true)
+  // These slices are drawn in five styles, but they answer a press like every other ring
+  const teller = Object.assign(Object.create(Ring.prototype), { el: svg, slices, name() { this.label.style.fontSize = ''; this.label.textContent = slices[on][0] } })
+  function press(i) {
+    on = i; draw()
+    const [name, mark] = slices[i], known = results[name], a = svg.getBoundingClientRect(), b = el.getBoundingClientRect()
+    teller.choose(i); squeeze(el, { x: a.left + a.width / 2 - b.left, y: a.top + a.height / 2 - b.top, size: a.width * 0.9 }, i); under.push(i)
+    delivered(teller, known ? photo : icon(mark), ...(known ? known({ to: 'Mountains.jpg' }) : [name, 'Opens a window in the app']), !!known)
+  }
   function draw(fresh) {
     const s = styles[style], at = i => [Math.cos, Math.sin].map(f => +(s.r * f(ang(i))).toFixed(2)) // Rounded, so no number is written like 9e-15
     const shapes = slices.map((_, i) => s.shape(i, ...at(i), i === on))
     if (fresh) {
+      teller.clear()
       svg.innerHTML = slices.map(([name, ic], i) => {
         const [x, y] = at(i), o = s.out ? [(s.r + s.out) * Math.cos(ang(i)), (s.r + s.out) * Math.sin(ang(i))] : [x, y + 19]
         const side = s.out ? Math.cos(ang(i)) > 0.3 ? 'start' : Math.cos(ang(i)) < -0.3 ? 'end' : 'middle' : 'middle'
         return `<g class="slice" data-n="${i}"><path/><svg x="${x - 13}" y="${s.out ? y - 13 : y - 25}" width="26" height="26" viewBox="0 0 24 24" class="icon">${icon(ic).replace(/<\/?svg[^>]*>/g, '')}</svg><text x="${s.out ? o[0] - (side === 'start' ? 12 : side === 'end' ? -12 : 0) : x}" y="${s.out ? o[1] + 4 : o[1]}" style="text-anchor:${side}">${name}</text></g>`
       }).join('') + `<path class="hub" d="${s.hub}"/><text class="title" y="6"></text>`
+      teller.label = $('.title', svg); teller.groups = all('.slice', svg)
       svg.classList.toggle('bare', !!s.bare); svg.classList.toggle('outside', !!s.out)
       if (!still()) svg.animate({ scale: [0.86, 1], rotate: ['-24deg', '0deg'], opacity: [0, 1] }, spring(0.42, 0.8))
     }
     all('.slice', svg).forEach((g, i) => { g.classList.toggle('on', i === on); $('path', g).setAttribute('d', shapes[i]) })
-    $('.title', svg).textContent = svg.ariaValueText = slices[on][0]; svg.ariaValueNow = String(on + 1)
+    if (!teller.telling) teller.name()
+    svg.ariaValueText = slices[on][0]; svg.ariaValueNow = String(on + 1)
     blur.style.clipPath = `path('${shapes.concat(s.hub).join('').replace(/([MLA])([^A-Za-z]*)/g, (_, c, n) => { n = n.trim().split(/[\s,]+/).map(Number); return c + n.map((v, i) => i < n.length - 2 ? v : v + 250).join(' ') })}')`
   }
   svg.addEventListener('pointerover', e => { const g = e.target.closest('.slice'); if (g && +g.dataset.n !== on) { on = +g.dataset.n; draw() } })
-  svg.addEventListener('click', e => { const g = e.target.closest('.slice'); if (g) { on = +g.dataset.n; draw() } })
+  svg.addEventListener('click', e => { const g = e.target.closest('.slice'); if (g) press(+g.dataset.n) })
   svg.addEventListener('pointerdown', () => svg.classList.add('touched')); svg.addEventListener('blur', () => svg.classList.remove('touched'))
-  svg.addEventListener('keydown', e => { svg.classList.remove('touched'); if (/^Arrow/.test(e.key)) { e.preventDefault(); on = (on + (/Right|Down/.test(e.key) ? 1 : N - 1)) % N; draw() } })
+  svg.addEventListener('keydown', e => { svg.classList.remove('touched'); if (/^Arrow/.test(e.key)) { e.preventDefault(); on = (on + (/Right|Down/.test(e.key) ? 1 : N - 1)) % N; draw() } else if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) { e.preventDefault(); press(on) } })
   const paint = c => { big.style.setProperty('--zest', c); $('.controls', el).style.setProperty('--zest', c) }
   el.addEventListener('change', e => {
     if (e.target.name === 'Style') { style = e.target.value; draw(true) }

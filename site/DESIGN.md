@@ -110,6 +110,7 @@ With reduced motion on, things fade or change at once. Nothing turns.
 - Every picture is a real control from the app. It works with a mouse, a finger and the keyboard.
 - The island confirms what a piece did.
 - A ring answers first, in its own middle where you are looking: a line round it, then a tick. Then the result flies up to the island, which opens to catch it. Never only a message somewhere else on the screen.
+- Every slice on every ring does something when pressed. Never only a highlight.
 - The row of stops under the ring says where you are and jumps there.
 - Every button that works turns into a tick, even when the island says so too.
 - The menu is Tools, Privacy, Questions, Guides, then GitHub as its own button (`#2b2b2e`, hover `#434347`), then Download. Scrolling folds the links away and GitHub down to its icon. Up to 360px wide, GitHub is always only the icon.
