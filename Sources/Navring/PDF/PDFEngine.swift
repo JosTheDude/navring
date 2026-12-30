@@ -136,11 +136,14 @@ enum PDFEngine {
         guard document.pageCount > 0 else { throw ToolError("That PDF has no pages") }
         func render(_ index: Int, to url: URL) throws -> URL {
             try throwIfCancelled()
-            guard let page = document.page(at: index),
-                  let data = PDFRenderer.bitmapData(of: page, format: format, dpi: dpi) else {
-                throw ToolError("Page \(index + 1) could not be rendered")
+            // Without a pool the bitmap of every page stays in memory until the last one is done
+            try autoreleasepool {
+                guard let page = document.page(at: index),
+                      let data = PDFRenderer.bitmapData(of: page, format: format, dpi: dpi) else {
+                    throw ToolError("Page \(index + 1) could not be rendered")
+                }
+                try writeData(data, to: url)
             }
-            try writeData(data, to: url)
             progress(Double(index + 1) / Double(document.pageCount))
             return url
         }
@@ -156,15 +159,17 @@ enum PDFEngine {
         // Only scans are replaced; every other page stays put so bookmarks and form fields survive
         for index in 0..<document.pageCount {
             try throwIfCancelled()
-            if quality == .smallest, let page = document.page(at: index), isScanOnly(page), let image = PDFRenderer.image(of: page, dpi: 144) {
-                let options: [PDFPage.ImageInitializationOption: Any] = [
-                    .mediaBox: NSValue(rect: CGRect(origin: .zero, size: PDFGeometry.displaySize(for: page))),
-                    .upscaleIfSmaller: true,
-                    .compressionQuality: 0.42,
-                ]
-                if let imagePage = PDFPage(image: image, options: options) {
-                    document.removePage(at: index)
-                    document.insert(imagePage, at: index)
+            autoreleasepool {
+                if quality == .smallest, let page = document.page(at: index), isScanOnly(page), let image = PDFRenderer.image(of: page, dpi: 144) {
+                    let options: [PDFPage.ImageInitializationOption: Any] = [
+                        .mediaBox: NSValue(rect: CGRect(origin: .zero, size: PDFGeometry.displaySize(for: page))),
+                        .upscaleIfSmaller: true,
+                        .compressionQuality: 0.42,
+                    ]
+                    if let imagePage = PDFPage(image: image, options: options) {
+                        document.removePage(at: index)
+                        document.insert(imagePage, at: index)
+                    }
                 }
             }
             progress(Double(index + 1) / Double(max(1, document.pageCount)) * 0.7)

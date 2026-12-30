@@ -388,7 +388,8 @@ enum FileInfoEngine {
         var hash = SHA256()
         while true {
             try Task.checkCancellation()
-            let data = try handle.read(upToCount: 1024 * 1024) ?? Data()
+            // Without a pool every block read stays in memory until the whole file is done
+            let data = try autoreleasepool { try handle.read(upToCount: 1024 * 1024) } ?? Data()
             if data.isEmpty { break }
             hash.update(data: data)
         }

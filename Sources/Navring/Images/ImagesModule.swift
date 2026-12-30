@@ -113,11 +113,11 @@ enum ImagesModule: Module {
 
     private static func resizeHalf(_ urls: [URL], progress: @escaping @Sendable (Double) -> Void) async throws -> JobResult {
         try await Jobs.batch(urls, progress: progress, message: { $0 == 1 ? "Image resized" : "\($0) images resized" }) { url, _ in
-            var image = try ImageEngine.load(url)
-            image = try ImageEngine.resized(image, maxDimension: max(1, max(image.width, image.height) / 2))
+            let data = try ImageEngine.reencoded(url, format: format(for: url)) {
+                try ImageEngine.resized($0, maxDimension: max(1, max($0.width, $0.height) / 2))
+            }
             let destination = Output.sibling(of: url, suffix: "half", ext: format(for: url).ext)
-            let metadata = ImageEngine.cleanedMetadata((try? ImageEngine.metadata(from: url)) ?? [:], stripAll: false)
-            try await ImageEngine.write(image, format: format(for: url), to: destination, metadata: metadata)
+            try await ImageEngine.write(data, to: destination)
             return destination
         }
     }
