@@ -54,6 +54,20 @@ The Homebrew version skips steps 2 and 3 by removing the mark macOS puts on down
 </details>
 
 <details>
+<summary><b>Try the beta</b></summary>
+
+Betas have new features early, and more bugs.
+
+```sh
+brew uninstall --cask navring   # if you have it; your settings stay
+brew install --cask JosTheDude/tap/navring@beta
+```
+
+`brew upgrade --cask navring@beta` gets you newer betas, and the finished version once it is out. Navring also tells you about both while **Settings → General → Get beta updates** is on, which it is from your first beta.
+
+</details>
+
+<details>
 <summary><b>Build from source</b></summary>
 
 Apple's Command Line Tools are enough (`xcode-select --install`). You don't need Xcode.
@@ -252,6 +266,13 @@ swift build && .build/debug/Navring --snapshot out ring
 ```
 
 Each folder in `Sources/Navring` is one part of the app (`Ring`, `Images`, `Media`, `PDF`, `Files`, `System`, `Music`, `Keyboard`), and `Core` holds what they share. [`docs/SPEC.md`](docs/SPEC.md) describes every feature and the rules the code follows.
+
+### Releasing
+
+Set the version in `Resources/Info.plist`, commit, and push a tag that matches it. GitHub builds, signs and publishes it, and updates the Homebrew casks.
+
+- `v0.2.0` is a finished version. Everyone is told about it.
+- `v0.2.0-beta.1` is a beta. Only people who asked for betas are told.
 
 ### Contributing
 

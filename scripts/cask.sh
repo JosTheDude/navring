@@ -1,11 +1,18 @@
 #!/bin/sh
-# Prints the Homebrew cask for the zip build.sh made. The release workflow pushes it to JosTheDude/homebrew-tap.
+# Prints the Homebrew cask for the zip build.sh made: navring, or navring@beta if given as $1. The release workflow pushes it to JosTheDude/homebrew-tap.
 set -eu
 cd "$(dirname "$0")/.."
 VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" Resources/Info.plist)
 SHA=$(shasum -a 256 "build/Navring-$VERSION.zip" | cut -d' ' -f1)
+NAME=${1:-navring}
+case $NAME in
+navring) OTHER=navring@beta LIVECHECK='url :url
+    strategy :github_latest' ;;
+navring@beta) OTHER=navring LIVECHECK='skip "Updated by the release workflow"' ;;
+*) echo "unknown cask $NAME" >&2; exit 1 ;;
+esac
 cat <<CASK
-cask "navring" do
+cask "$NAME" do
   version "$VERSION"
   sha256 "$SHA"
 
@@ -15,10 +22,10 @@ cask "navring" do
   homepage "https://github.com/JosTheDude/navring"
 
   livecheck do
-    url :url
-    strategy :github_latest
+    $LIVECHECK
   end
 
+  conflicts_with cask: "$OTHER"
   depends_on macos: :sonoma
 
   app "Navring.app"

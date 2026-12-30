@@ -69,7 +69,10 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" build/*.zip --generate-notes
+        # A tag with a hyphen, such as v0.2.0-beta.1, is a beta. It is never the latest release, so only people who ask for betas hear of it.
+        run: |
+          gh release create "$GITHUB_REF_NAME" build/*.zip --generate-notes --title "Navring ${GITHUB_REF_NAME#v}" \
+            ${{ contains(github.ref_name, '-') && '--prerelease --latest=false' || '' }}
       - name: Update Homebrew cask
         env:
           TAP_KEY: ${{ secrets.HOMEBREW_TAP_KEY }}
@@ -78,8 +81,10 @@ jobs:
           echo "$TAP_KEY" > "$RUNNER_TEMP/tap_key" && chmod 600 "$RUNNER_TEMP/tap_key"
           export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/tap_key -o StrictHostKeyChecking=accept-new"
           git clone --depth 1 git@github.com:JosTheDude/homebrew-tap.git "$RUNNER_TEMP/tap"
-          ./scripts/cask.sh > "$RUNNER_TEMP/tap/Casks/navring.rb"
+          # navring@beta follows every release, so people on it get the finished version too. navring skips betas.
+          ./scripts/cask.sh navring@beta > "$RUNNER_TEMP/tap/Casks/navring@beta.rb"
+          case "$GITHUB_REF_NAME" in *-*) ;; *) ./scripts/cask.sh > "$RUNNER_TEMP/tap/Casks/navring.rb" ;; esac
           cd "$RUNNER_TEMP/tap"
-          git add Casks/navring.rb
+          git add Casks
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit -m "chore: navring ${GITHUB_REF_NAME#v}" && git push
