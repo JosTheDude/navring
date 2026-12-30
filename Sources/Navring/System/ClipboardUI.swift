@@ -193,7 +193,7 @@ struct ClipboardSettingsView: View {
                     DoneButton("Clear unstarred", done: "Cleared") { store.clear(includeStarred: false) }
                     DoneButton("Clear all", done: "Cleared") { store.clear(includeStarred: true) }
                 }
-                Text("History is stored owner-only in Application Support. Images are capped at 50 MB in total.")
+                Text("History is stored in Application Support, where only your account can read it. It is not encrypted, and backups of your Mac include it. Images are capped at 50 MB in total.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
