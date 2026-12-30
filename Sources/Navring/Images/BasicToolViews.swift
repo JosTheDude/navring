@@ -7,7 +7,7 @@ private func fileSize(_ url: URL) -> Int {
 
 func validTargetBytes(megabytes text: String) -> Int? {
     guard let value = Double(text), value.isFinite, value > 0 else { return nil }
-    let bytes = (value * 1024 * 1024).rounded(.down)
+    let bytes = (value * 1_000_000).rounded(.down)
     guard bytes.isFinite, bytes >= 1, let output = Int(exactly: bytes), output > 0 else { return nil }
     return output
 }

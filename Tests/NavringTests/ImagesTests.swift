@@ -527,8 +527,8 @@ import UniformTypeIdentifiers
     }
 
     @Test func targetMegabytesMustBeFinitePositiveAndRepresentable() {
-        #expect(validTargetBytes(megabytes: "1") == 1024 * 1024)
-        #expect(validTargetBytes(megabytes: "0.5") == 512 * 1024)
+        #expect(validTargetBytes(megabytes: "1") == 1_000_000)
+        #expect(validTargetBytes(megabytes: "0.5") == 500_000)
         #expect(validTargetBytes(megabytes: "inf") == nil)
         #expect(validTargetBytes(megabytes: "nan") == nil)
         #expect(validTargetBytes(megabytes: "1e20") == nil)
@@ -701,5 +701,14 @@ extension ImagesTests {
             }
         }
         #expect(ImageEngine.collageMetrics(count: 4, layout: .grid, spacing: 24, maxPixels: ImageEngine.collagePixelLimit).cell == 1000)
+    }
+}
+
+extension ImagesTests {
+    @Test func aSmallerCopyHasNoFadedEdge() throws {
+        let output = try ImageEngine.resized(try Fixture.quadrants(width: 1001, height: 667), maxDimension: 500)
+        #expect(output.width == 500 && output.height == 333)
+        #expect(try Fixture.pixel(output, x: output.width - 1, y: output.height - 1).alpha == 255)
+        #expect(try Fixture.pixel(output, x: 0, y: 0).alpha == 255)
     }
 }
