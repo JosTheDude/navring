@@ -111,9 +111,10 @@ With reduced motion on, things fade or change at once. Nothing turns.
 - The island confirms what a piece did.
 - A ring answers first, in its own middle where you are looking: a line round it, then a tick. Then the result flies up to the island, which opens to catch it. Never only a message somewhere else on the screen.
 - Every slice on every ring does something when pressed. Never only a highlight.
+- "What is it?" answers in one plain paragraph, `clamp(24px, 3vw, 38px)`, and nothing else.
 - The row of stops under the ring says where you are and jumps there.
 - Every button that works turns into a tick, even when the island says so too.
-- The menu is Tools, Privacy, Questions, Guides, then GitHub as its own button (`#2b2b2e`, hover `#434347`), then Download. Scrolling folds the links away and GitHub down to its icon. Up to 360px wide, GitHub is always only the icon.
+- The menu is What is it?, Tools, Security, FAQ, Guides, then GitHub as its own button (`#2b2b2e`, hover `#434347`), then Download. Scrolling folds the links away and GitHub down to its icon. Up to 360px wide, GitHub is always only the icon.
 - One piece plays by itself once, so it says what it does. After that it waits for you.
 - On a phone the Homebrew button goes away. You can't use it there.
 - In the opening, the ring opens in the middle of the fruit, below the words, never over them.
