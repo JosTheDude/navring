@@ -45,7 +45,7 @@ Orientation, colour profile, transparency and animated or huge images must be ha
 
 `pdf.convert` with children JPG and PNG (200 dpi, a folder when several pages), Word, Excel, PowerPoint, text. `pdf.merge` (order files), `pdf.split` (every page, every N, ranges, choose pages and extract), `pdf.organize` (reorder, rotate, delete by thumbnail), `pdf.sign` (draw a signature once and keep it, add text, date and ticks, place, resize; fill form fields), `pdf.compress` (high, balanced, smallest; recompress pictures and keep text selectable), `pdf.password` and `pdf.unlock`, `pdf.searchable` (Vision text under the scan, invisible, aligned), `pdf.pageNumbers`, `pdf.copyText`.
 
-Office files are written as minimal valid OOXML zipped with our own small stored/deflate zip writer or `/usr/bin/ditto`. Word keeps fonts, sizes, colours, pictures and joins lines into paragraphs; scanned pages go through OCR. Locked PDFs ask for the password. Encryption is AES-256 where the system supports it.
+Office files are written as minimal valid OOXML zipped with our own small stored/deflate zip writer or `/usr/bin/ditto`. Word keeps fonts, sizes, colours, pictures and joins lines into paragraphs; scanned pages go through OCR. Locked PDFs ask for the password. Encryption is AES-128, the strongest macOS can write.
 
 ## 4. Media (`Sources/Navring/Media`)
 

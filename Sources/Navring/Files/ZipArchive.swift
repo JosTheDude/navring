@@ -75,7 +75,8 @@ enum ZipArchive {
         let input = try FileHandle(forReadingFrom: archive)
         defer { try? input.close() }
         var outputs: [URL] = []
-        for record in withoutMacMetadata(records) {
+        let wanted = withoutMacMetadata(records)
+        for record in wanted {
             try Task.checkCancellation()
             let target = try safeTarget(for: record.name, in: folder)
             if record.isDirectory {
@@ -102,14 +103,15 @@ enum ZipArchive {
             }
         }
         if let quarantine {
-            for output in outputs + [folder] {
+            // Read from the disk, because an archive need not list the folders its files are in
+            for output in try [folder] + FileManager.default.subpathsOfDirectory(atPath: folder.path).map(folder.appendingPathComponent) {
                 let marked = quarantine.withUnsafeBytes { setxattr(output.path, "com.apple.quarantine", $0.baseAddress, $0.count, 0, XATTR_NOFOLLOW) }
                 let isLink = (try? output.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true
                 guard marked == 0 || isLink else { throw ToolError("\(output.lastPathComponent) could not be marked as downloaded.") }
             }
         }
         // Last, because a read-only file cannot be marked
-        for (record, output) in Swift.zip(records.filter { !$0.name.hasPrefix("__MACOSX/") }, outputs) where !record.isDirectory && !record.isSymbolicLink {
+        for (record, output) in Swift.zip(wanted, outputs) where !record.isDirectory && !record.isSymbolicLink {
             let permissions = Int((record.externalAttributes >> 16) & 0o777)
             if permissions != 0 { try? FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: output.path) }
         }

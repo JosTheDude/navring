@@ -40,6 +40,34 @@ import Foundation
         #expect(items.first { $0.id == "pdf.unlock" }?.accepts([ownerOnly]) == true)
     }
 
+    @Test func aHugePageSizeNeitherCrashesNorFillsTheMemory() throws {
+        let area = try TempArea()
+        let source = area.file("huge.pdf")
+        let huge = "1" + String(repeating: "0", count: 21), text = "BT /F1 12 Tf 10 10 Td (Hello) Tj ET"
+        // No cross-reference table: PDFKit rebuilds it
+        try Data("""
+        %PDF-1.4
+        1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+        2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj
+        3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 \(huge) \(huge)]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj
+        4 0 obj<</Length \(text.count)>>stream
+        \(text)
+        endstream endobj
+        5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj
+        trailer<</Size 6/Root 1 0 R>>
+        %%EOF
+        """.utf8).write(to: source)
+        #expect(try PDFEngine.copyText(from: source).contains("Hello"))
+        try PDFOfficeEngine.convertToWord(source, destination: area.file("huge.docx"))
+        try PDFOfficeEngine.convertToPowerPoint(source, destination: area.file("huge.pptx"))
+
+        #expect(PDFRenderer.pixels(for: CGSize(width: 612, height: 792), dpi: 200) == CGSize(width: 1700, height: 2200))
+        for size in [CGSize(width: 14_400, height: 14_400), CGSize(width: 1e21, height: 1)] {
+            let pixels = PDFRenderer.pixels(for: size, dpi: 200)
+            #expect(pixels.width * pixels.height < 100_000_001 && pixels.width < 30_001)
+        }
+    }
+
     @Test func mergeSplitOrganizeAndCopyText() throws {
         let area = try TempArea()
         let first = area.file("first.pdf")

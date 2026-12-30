@@ -42,6 +42,15 @@ import Testing
         #expect(parsed.synced.allSatisfy { $0.text == "Repeated line" })
     }
 
+    /// Anyone can publish lyrics, so a hostile line must not keep a processor busy.
+    @Test func lrcReadsManyOpenBracketsQuickly() {
+        let line = String(repeating: "<", count: 20_000)
+        var parsed: ParsedLyrics?
+        let time = ContinuousClock().measure { parsed = LRCParser.parse("[00:01.00]<00:01.50>Word \(line)") }
+        #expect(parsed?.synced.first?.text == "Word " + line)
+        #expect(time < .seconds(2))
+    }
+
     @Test func lrcOffsetsShiftEveryTimestamp() {
         let earlier = LRCParser.parse("[offset:+2000]\n[00:10.00]First")
         #expect(earlier.synced.first?.time == 8)

@@ -344,6 +344,20 @@ import UniformTypeIdentifiers
         #expect(kinds.contains(.name))
     }
 
+    @Test func aLinkIsCoveredWholeEvenWithAnEmailInside() throws {
+        let link = "https://example.com/reset?email=jane@example.com&token=opensesame"
+        let covered = PrivacyClassifier.matches(in: "Open \(link) now")
+        #expect(covered.contains { NSUnionRange($0.range, (("Open \(link) now") as NSString).range(of: link)) == $0.range })
+        // An address that is only an email is still one match, not an email and a link
+        #expect(PrivacyClassifier.matches(in: "jane@example.com").map(\.kind) == [.email])
+    }
+
+    @Test(arguments: ["4111 1111 1111 1111 12/27", "4111 1111 1111 1111 123", "12 4111-1111-1111-1111", "4111111111111111 12/27 123"])
+    func cardNumbersAreFoundBesideOtherDigits(text: String) throws {
+        let card = try #require(PrivacyClassifier.matches(in: text).first { $0.kind == .card }, "\(text)")
+        #expect(card.text.filter(\.isNumber).contains("4111111111111111"))
+    }
+
     @Test func luhnAcceptsOnlyValidCardNumbers() {
         #expect(PrivacyClassifier.luhn("4111111111111111"))
         #expect(!PrivacyClassifier.luhn("4111111111111112"))

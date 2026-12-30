@@ -80,7 +80,8 @@ enum LRCParser {
         var result = ""
         var index = text.startIndex
         while index < text.endIndex {
-            if text[index] == "<", let close = text[index...].firstIndex(of: ">") {
+            // A timestamp is short, and looking further would read the rest of the line again for every "<"
+            if text[index] == "<", let close = text[index...].prefix(24).firstIndex(of: ">") {
                 let content = String(text[text.index(after: index)..<close])
                 if parseTimestamp(content) != nil {
                     index = text.index(after: close)
@@ -146,7 +147,8 @@ struct LRCLibClient: Sendable {
     let cache: LyricsCache
     let maximumResponseBytes: Int
 
-    init(session: URLSession = .shared, cache: LyricsCache = LyricsCache(), maximumResponseBytes: Int = 256 * 1024) {
+    /// Ephemeral, because the shared session would keep every song requested in a cache file, and cookies with it.
+    init(session: URLSession = URLSession(configuration: .ephemeral), cache: LyricsCache = LyricsCache(), maximumResponseBytes: Int = 256 * 1024) {
         self.session = session
         self.cache = cache
         self.maximumResponseBytes = maximumResponseBytes
