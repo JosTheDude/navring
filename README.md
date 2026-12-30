@@ -5,7 +5,20 @@
 <h1 align="center">Navring</h1>
 
 <p align="center">
-  Everything you need for files and your Mac, in one ring.
+  <b>Your Mac's tools, a flick away.</b><br>
+  Pick up a file, press <kbd>⌥</kbd>, and drop it on what you want done.
+</p>
+
+<p align="center">
+  <img src="docs/ring.png" width="420" alt="The ring for an image, with Compress highlighted">
+</p>
+
+```sh
+brew install --cask JosTheDude/tap/navring
+```
+
+<p align="center">
+  Free and open source · macOS 14 or later · Apple silicon and Intel
 </p>
 
 <p align="center">
@@ -16,21 +29,186 @@
 
 <p align="center">
   <a href="#install">Install</a> ·
-  <a href="#how-it-works">How it works</a> ·
-  <a href="#tools">Tools</a> ·
-  <a href="#privacy">Privacy</a> ·
+  <a href="#six-rings-you-only-see-the-one-you-need">Rings</a> ·
+  <a href="#yours-to-rearrange">Customize</a> ·
+  <a href="#your-files-stay-put">Privacy</a> ·
   <a href="#development">Development</a>
 </p>
 
+Navring is a radial menu for macOS. It waits in the menu bar until you need it, opens under your pointer, and is gone again once you choose.
+
+## Six rings. You only see the one you need.
+
+| Drag this and press <kbd>⌥</kbd> | To do this |
+| --- | --- |
+| **Images** | Convert, compress, crop, annotate, change the background, hide private details |
+| **Video** | Convert, compress, trim, split, join, crop, change the speed |
+| **Audio** | Convert, compress, trim, split, join, change the speed |
+| **PDFs** | Merge, split, organize, sign, compress, turn into Word or images |
+| **Other files and apps** | Move, copy, AirDrop, float, zip, rename, uninstall |
+
+The sixth is the **Quick ring**, for the Mac itself. With nothing dragged, hold <kbd>⌥</kbd> <kbd>⌘</kbd> for your clipboard, screenshots, music, Focus and Keep Awake.
+
+Drag several files at once to convert, merge or move them together. Your originals stay as they are: edits are saved as new files next to them.
+
+## Try these first
+
+### Hide the details before you post
+
+Drop a screenshot on Share Safely. It looks for faces, names, emails, phone numbers, addresses, card numbers and codes, then covers them in a copy. It can miss things, so check the picture before you share it.
+
+**Drag a screenshot** → <kbd>⌥</kbd> → **Share Safely**
+
+### Cut the clip. Skip the video editor.
+
+Pull the handles to the part you want and save. Trim, split, join, crop and speed each open one small window with a preview.
+
+**Drag a video** → <kbd>⌥</kbd> → **Trim**
+
 <p align="center">
-  <img src="docs/ring.png" width="420" alt="The ring for an image, with Compress highlighted">
+  <img src="docs/trim.png" width="560" alt="The Trim window, with a filmstrip and two handles around the part to keep">
 </p>
 
-Navring is a radial menu for macOS. Drag a file, press Option, and a ring of tools for that kind of file opens under your pointer. Drop the file on a slice to convert it, compress it, trim it, sign it or send it somewhere.
+### Sign once. Use it on every PDF.
 
-With nothing dragged, hold Option and Command for the Quick ring: clipboard history, screenshots, music, Keep Awake and other tools for the Mac itself.
+Draw your signature a single time, then place it on any page. Add text, dates and ticks, or fill in the form fields.
 
-It is a native app that lives in the menu bar, with no account and no subscription. Your files are processed on your Mac.
+**Drag a PDF** → <kbd>⌥</kbd> → **Sign**
+
+### That thing you copied an hour ago
+
+Text, links, colours, images and files, all searchable. Star the ones you reuse, or queue a few and paste them in order. Your hands never have to leave the keyboard.
+
+**Hold** <kbd>⌥</kbd> <kbd>⌘</kbd> → **Clipboard**, or press <kbd>⌃</kbd> <kbd>⌘</kbd> <kbd>V</kbd>
+
+<p align="center">
+  <img src="docs/clipboard.png" width="640" alt="Clipboard history, with search, filters and a preview">
+</p>
+
+### Your music, tucked into the edge
+
+A small player for Apple Music and Spotify. It folds away when you move off it, and can show lyrics in time with the song.
+
+**Hold** <kbd>⌥</kbd> <kbd>⌘</kbd> → **Music**
+
+<p align="center">
+  <img src="docs/music.png" width="320" alt="The music player, with lyrics and the current line highlighted">
+</p>
+
+### Throw out the whole app
+
+Uninstall gathers the app's settings, caches and other data, and shows you the list with sizes. Anything that might belong to another app starts unticked. What you leave ticked goes to the Trash.
+
+**Drag an app** → <kbd>⌥</kbd> → **Uninstall**
+
+### Shut the lid and leave it running
+
+Keep Awake lasts 1, 3 or 8 hours, or until you turn it off. With your permission it carries on with the lid closed. It stops by itself when the battery drops below 15% or the Mac gets too hot.
+
+**Hold** <kbd>⌥</kbd> <kbd>⌘</kbd> → **Keep Awake**
+
+## Everything in the rings
+
+<details>
+<summary><b>Images</b></summary>
+
+- **Convert** to JPG, PNG, HEIC, TIFF or PDF, one file or many.
+- **Compress** with a live preview, or to a target size.
+- **Resize** by half, to a common size, or to exact pixels.
+- **Background:** cut out the subject, or add a colour or gradient with padding and a shadow.
+- **Crop, rotate and flip**, freely or to a set ratio.
+- **Annotate** with arrows, shapes, freehand, text, highlights and numbered steps.
+- **Redact** what you choose, or use **Share Safely** to look for faces, names, emails, phone numbers, addresses, card numbers and codes first. It can miss things, so check the picture before you share it.
+- **Collage**, **read QR codes**, and **copy text** out of a picture.
+
+</details>
+
+<details>
+<summary><b>Video and audio</b></summary>
+
+- **Convert** video to MP4, MOV or GIF, or keep only its sound. Convert audio to M4A, WAV, AIFF or FLAC.
+- **Compress** by quality, or make a video fit under a size you set.
+- **Trim, split and join**, including videos of different sizes.
+- **Change speed** without changing the pitch.
+- **Crop** a video, **save frames** as pictures, or **mute** it.
+
+</details>
+
+<details>
+<summary><b>PDF</b></summary>
+
+- **Convert** to images, Word, Excel, PowerPoint or plain text. Scanned pages are read with text recognition.
+- **Merge, split and organize:** reorder, rotate, delete or extract pages.
+- **Sign and fill in forms**, with a signature you draw once.
+- **Compress**, **add page numbers**, and **make scans searchable**.
+- **Add or remove a password.**
+
+</details>
+
+<details>
+<summary><b>Files and apps</b></summary>
+
+- **Float** files above every window, then drag them out wherever you need them.
+- **Shelf:** park files and find them again after a restart.
+- **Move or copy** to recent and favourite folders, **AirDrop**, **rename** in bulk, **duplicate**, **zip** and **unzip**.
+- **Convert** between Word, RTF, HTML and text, or to PDF.
+- **Info** with dimensions and SHA-256, **copy the path or name**, or **open in Terminal**.
+- **Uninstall an app** together with its settings, caches and other data. You see the full list, with sizes, before anything moves to the Trash.
+
+</details>
+
+<details>
+<summary><b>Quick ring</b></summary>
+
+- **Clipboard history** for text, links, colours, images and files, with search, stars and a queue that pastes items in order. It works entirely from the keyboard.
+- **Screenshot** an area, window or screen, then annotate it or make it safe to share.
+- **Music** at the edge of the screen for Apple Music and Spotify, with synced lyrics.
+- **Focus** blurs every window except the one you're using.
+- **Keep Awake** for a few hours or until you turn it off, even with the lid closed if you allow it.
+- **Clean keyboard** locks the keys while you wipe them. Hold both Command keys to unlock.
+- **Organize folder** sorts loose files by kind, with a preview first. **App leftovers** finds data from apps you've deleted.
+- **Dark Mode, Mission Control, Lock, Mute, Emoji** and a **colour picker**.
+
+</details>
+
+## Yours to rearrange
+
+<p align="center">
+  <img src="docs/styles.png" alt="The five ring styles side by side: ring, solar, glass, liquid and mono">
+</p>
+
+- **Look:** five styles, three materials (clear, frosted and solid) and any accent colour.
+- **Rings:** reorder, add or remove slices in every ring. What you leave out is still there, under More or Utilities.
+- **Your own slices:** add an app, a website, a folder or a Shortcut from the Shortcuts app.
+- **Feel:** change both sets of keys, the hold delay, and how far you pull to choose.
+
+## Your files stay put
+
+Every tool runs on your Mac. There is no account, no analytics and no Navring server to send anything to. The app goes online for three things only:
+
+| What | Where | When |
+| --- | --- | --- |
+| Song lyrics | [LRCLIB](https://lrclib.net) | After you agree. It sends the title, artist, album and length of the song that is playing. |
+| A website slice's icon | That website | Once, when you add the slice |
+| New versions | GitHub | It checks once a day, which you can turn off in Settings. It downloads a new version only when you choose to update. |
+
+**Clipboard history** is on by default and keeps items for 30 days, which you can change. It is stored in a folder only your account can read, but it is **not encrypted**. It skips anything a password manager marks as private. Time Machine leaves it out, but other backup apps may not. You can turn it off or exclude apps under **Settings → Clipboard**.
+
+**Keep Awake with the lid closed** is off by default. Turning it on asks for your password once and adds a rule for your account in `/etc/sudoers.d`, which allows exactly two commands: `pmset -a disablesleep 0` and `pmset -a disablesleep 1`. You can remove it under **Settings → Awake**.
+
+**Changes are easy to take back.** Deleting always means the Trash. Moving, copying, organizing and uninstalling can be undone.
+
+### Permissions
+
+Each one is optional. The welcome window and **Settings → General** offer them, or macOS asks when you first use a tool that needs one.
+
+| Permission | Used for |
+| --- | --- |
+| Accessibility | Pasting from clipboard history, locking the keyboard, and Lock. The rings work without it, but open a little less promptly. |
+| Screen Recording | Screenshots |
+| Automation | Controlling Music and Spotify, Dark Mode, Lock, and reading the Finder folder or selection |
+
+If Music or Spotify is already open when Navring starts, macOS asks about it then.
 
 ## Install
 
@@ -90,7 +268,7 @@ export SIGN_IDENTITY="My Code Signing"
 
 </details>
 
-## How it works
+## All the controls
 
 | To | Do this |
 | --- | --- |
@@ -103,100 +281,6 @@ export SIGN_IDENTITY="My Code Signing"
 | Open clipboard history | <kbd>⌃ Control</kbd> + <kbd>⌘ Command</kbd> + <kbd>V</kbd> |
 
 Tools that need a choice, such as where to trim, open a small window with a preview. The rest run straight away and show a result you can open.
-
-**Your originals stay as they are.** Edits are saved as new files next to the source. Deleting always means the Trash. Moving, copying, organizing and uninstalling can be undone.
-
-### Make it yours
-
-<p align="center">
-  <img src="docs/styles.png" alt="The five ring styles side by side: ring, solar, glass, liquid and mono">
-</p>
-
-- **Look:** five styles, three materials (clear, frosted and solid) and any accent colour.
-- **Rings:** reorder, add or remove slices in every ring. What you leave out is still there, under More or Utilities.
-- **Your own slices:** add an app, a website, a folder or a Shortcut from the Shortcuts app.
-- **Feel:** change both sets of keys, the hold delay, and how far you pull to choose.
-
-## Tools
-
-The ring matches what you drag, so an image never shows PDF tools.
-
-### Images
-
-- **Convert** to JPG, PNG, HEIC, TIFF or PDF, one file or many.
-- **Compress** with a live preview, or to a target size.
-- **Resize** by half, to a common size, or to exact pixels.
-- **Background:** cut out the subject, or add a colour or gradient with padding and a shadow.
-- **Crop, rotate and flip**, freely or to a set ratio.
-- **Annotate** with arrows, shapes, freehand, text, highlights and numbered steps.
-- **Redact** what you choose, or use **Share Safely** to look for faces, names, emails, phone numbers, addresses, card numbers and codes first. It can miss things, so check the picture before you share it.
-- **Collage**, **read QR codes**, and **copy text** out of a picture.
-
-### Video and audio
-
-- **Convert** video to MP4, MOV or GIF, or keep only its sound. Convert audio to M4A, WAV, AIFF or FLAC.
-- **Compress** by quality, or make a video fit under a size you set.
-- **Trim, split and join**, including videos of different sizes.
-- **Change speed** without changing the pitch.
-- **Crop** a video, **save frames** as pictures, or **mute** it.
-
-### PDF
-
-- **Convert** to images, Word, Excel, PowerPoint or plain text. Scanned pages are read with text recognition.
-- **Merge, split and organize:** reorder, rotate, delete or extract pages.
-- **Sign and fill in forms**, with a signature you draw once.
-- **Compress**, **add page numbers**, and **make scans searchable**.
-- **Add or remove a password.**
-
-### Files
-
-- **Float** files above every window, then drag them out wherever you need them.
-- **Shelf:** park files and find them again after a restart.
-- **Move or copy** to recent and favourite folders, **AirDrop**, **rename** in bulk, **duplicate**, **zip** and **unzip**.
-- **Convert** between Word, RTF, HTML and text, or to PDF.
-- **Info** with dimensions and SHA-256, **copy the path or name**, or **open in Terminal**.
-- **Uninstall an app** together with its settings, caches and other data. You see the full list, with sizes, before anything moves to the Trash.
-
-### Quick ring
-
-<p align="center">
-  <img src="docs/clipboard.png" width="640" alt="Clipboard history, with search, filters and a preview">
-</p>
-
-- **Clipboard history** for text, links, colours, images and files, with search, stars and a queue that pastes items in order. It works entirely from the keyboard.
-- **Screenshot** an area, window or screen, then annotate it or make it safe to share.
-- **Music** at the edge of the screen for Apple Music and Spotify, with synced lyrics.
-- **Focus** blurs every window except the one you're using.
-- **Keep Awake** for a few hours or until you turn it off, even with the lid closed if you allow it.
-- **Clean keyboard** locks the keys while you wipe them. Hold both Command keys to unlock.
-- **Organize folder** sorts loose files by kind, with a preview first. **App leftovers** finds data from apps you've deleted.
-- **Dark Mode, Mission Control, Lock, Mute, Emoji** and a **colour picker**.
-
-## Permissions
-
-Each one is optional. The welcome window and **Settings → General** offer them, or macOS asks when you first use a tool that needs one.
-
-| Permission | Used for |
-| --- | --- |
-| Accessibility | Pasting from clipboard history, locking the keyboard, and Lock. The rings work without it, but open a little less promptly. |
-| Screen Recording | Screenshots |
-| Automation | Controlling Music and Spotify, Dark Mode, Lock, and reading the Finder folder or selection |
-
-If Music or Spotify is already open when Navring starts, macOS asks about it then.
-
-## Privacy
-
-Navring has no analytics and no servers of its own. It goes online for three things only:
-
-| What | Where | When |
-| --- | --- | --- |
-| Song lyrics | [LRCLIB](https://lrclib.net) | After you agree. It sends the title, artist, album and length of the song that is playing. |
-| A website slice's icon | That website | Once, when you add the slice |
-| New versions | GitHub | It checks once a day, which you can turn off in Settings. It downloads a new version only when you choose to update. |
-
-**Clipboard history** is on by default and keeps items for 30 days, which you can change. It is stored in a folder only your account can read, but it is **not encrypted**. It skips anything a password manager marks as private. Time Machine leaves it out, but other backup apps may not. You can turn it off or exclude apps under **Settings → Clipboard**.
-
-**Keep Awake with the lid closed** is off by default. Turning it on asks for your password once and adds a rule for your account in `/etc/sudoers.d`, which allows exactly two commands: `pmset -a disablesleep 0` and `pmset -a disablesleep 1`. You can remove it under **Settings → Awake**.
 
 ## Good to know
 
