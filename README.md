@@ -13,13 +13,9 @@
   <img src="docs/ring.png" width="420" alt="The ring for an image, with Compress highlighted">
 </p>
 
-<div align="center">
-
-```sh
-brew install --cask JosTheDude/tap/navring
-```
-
-</div>
+<p align="center">
+  <code>brew install --cask JosTheDude/tap/navring</code>
+</p>
 
 <p align="center">
   Free and open source · macOS 14 or later · Apple silicon and Intel
