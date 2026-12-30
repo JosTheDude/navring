@@ -4,7 +4,7 @@ A free, open source radial menu for the Mac. Drag a file, press Option, and a ri
 
 <img src="docs/ring.png" width="380" alt="The image ring, with Compress highlighted">
 
-Needs macOS 14 or later. Files are processed on your Mac. The app uses the network for two things only: song lyrics from LRCLIB, after asking, and the icon of a website you add as a slice.
+Needs macOS 14 or later. Files are processed on your Mac. The app uses the network for three things only: song lyrics from LRCLIB, after asking, the icon of a website you add as a slice, and a daily look at GitHub for a newer version, which you can turn off in Settings.
 
 ## What it does
 

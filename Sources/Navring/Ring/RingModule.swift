@@ -109,8 +109,8 @@ enum RingModule: Module {
                 AnyView(SettingsRootView(selection: pane).frame(width: 900, height: 600))
             })
         }
-        result.append(Snapshot(name: "settings-general", size: CGSize(width: 760, height: 520)) {
-            AnyView(GeneralSettingsView().frame(width: 760, height: 520))
+        result.append(Snapshot(name: "settings-general", size: CGSize(width: 760, height: 860)) {
+            AnyView(GeneralSettingsView().frame(width: 760, height: 860))
         })
         result.append(Snapshot(name: "settings-look", size: CGSize(width: 760, height: 520)) {
             AnyView(LookSettingsView().frame(width: 760, height: 520))

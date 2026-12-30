@@ -69,3 +69,41 @@ extension CoreTests {
         #expect(card.title == "Undone")
     }
 }
+
+@MainActor @Suite struct UpdateTests {
+    private func checker(_ defaults: UserDefaults, reply: @escaping () throws -> (Int, String), announce: @escaping (String) -> Void = { _ in }) -> UpdateChecker {
+        UpdateChecker(current: "0.9.0", defaults: defaults, fetch: { request in
+            let (status, body) = try reply()
+            return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+        }, announce: announce)
+    }
+
+    @Test func versionsCompareByNumberAndOddTagsAreRefused() throws {
+        #expect(UpdateChecker.isNewer("0.10.0", than: "0.9.0"))
+        #expect(!UpdateChecker.isNewer("0.9.0", than: "0.9.0"))
+        #expect(!UpdateChecker.isNewer("0.8.9", than: "0.9.0"))
+        #expect(try UpdateChecker.version(from: Data(#"{"tag_name":"v1.2.3"}"#.utf8), status: 200) == "1.2.3")
+        #expect(try UpdateChecker.version(from: Data(), status: 404) == nil)
+        #expect(throws: (any Error).self) { try UpdateChecker.version(from: Data(#"{"tag_name":"nightly now"}"#.utf8), status: 200) }
+        #expect(throws: (any Error).self) { try UpdateChecker.version(from: Data(), status: 500) }
+    }
+
+    @Test func aReleaseIsAnnouncedOnceAndRememberedAndFailuresAreRetried() async throws {
+        let suite = "navring-tests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var announced: [String] = []
+        var reply: () throws -> (Int, String) = { throw URLError(.notConnectedToInternet) }
+        let updates = checker(defaults, reply: { try reply() }, announce: { announced.append($0) })
+        await updates.check(quietly: true)
+        #expect(updates.isDue && updates.status == .idle)
+        await updates.check()
+        #expect(updates.status == .failed)
+        reply = { (200, #"{"tag_name":"v0.10.0"}"#) }
+        await updates.check(quietly: true)
+        await updates.check(quietly: true)
+        #expect(announced == ["0.10.0"])
+        #expect(!updates.isDue)
+        #expect(checker(defaults, reply: { try reply() }).available == "0.10.0")
+    }
+}

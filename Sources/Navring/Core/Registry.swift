@@ -3,7 +3,7 @@ import AppKit
 @MainActor enum Registry {
     static let modules: [Module.Type] = [
         RingModule.self, ImagesModule.self, PDFModule.self, MediaModule.self, FilesModule.self,
-        SystemModule.self, MusicModule.self, KeyboardModule.self,
+        SystemModule.self, MusicModule.self, KeyboardModule.self, AppModule.self,
     ]
 
     /// Computed so a custom slice shows up as soon as it is added or edited.

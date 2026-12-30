@@ -10,7 +10,7 @@ All code, art and copy here is our own. **Never** decompile another app, or copy
 - APIs newer than macOS 14 go behind `if #available`.
 - Originals are never overwritten or deleted. Output goes next to the source through `Output`. Deleting always means the Trash.
 - Long work goes through `Jobs.run`, off the main thread, with progress and cancellation. Errors are shown in plain words. No `try!`, no force unwrap of anything a file or the system can influence.
-- Only two features may use the network: lyrics (LRCLIB) and a custom website slice's icon. Never add another.
+- Only three features may use the network: lyrics (LRCLIB), a custom website slice's icon, and the daily update check (GitHub's newest release; can be turned off; downloads nothing). Never add another.
 - Accessibility: every control has a label, every tool works from the keyboard, Escape closes, Reduce Motion is respected.
 - Copy is short, plain and in sentence case. Buttons say what they do ("Save copy", not "OK").
 - Keep code small and direct. No layers, protocols or options that nothing uses. Comment only the why.
@@ -31,7 +31,7 @@ Item ids in `Registry.defaultLayout` are contracts. Items not in the layout appe
 - **Look.** Five styles: ring (classic wheel), solar (orbiting balls), glass (rounded tiles), liquid (a wheel whose rim swells toward the pointer), mono (bare icons). Three materials: clear, frosted, solid. Accent from four presets or any colour; the slice under the pointer lights up with it. Smooth open, close and highlight at display refresh rate. The centre names the highlighted item. Slices carry an icon and, in a setting, a label.
 - **Choosing.** A chosen slice fills with the accent and springs outward while the others fade, then the ring closes and the action runs. Pulling the pointer outward from a slice stretches it like jelly; far enough, it is chosen (setting: off, short, long). A dragged file still has to be dropped. Pulling a slice with a second level opens that level (setting), also during a drag; it stays open until the pointer has come back and left again. A pull has to start inside the ring. Leaving the ring quickly chooses nothing. With Reduce Motion nothing stretches.
 - **More.** Items not in the layout go in a More slice, called Utilities in the Quick ring. Parents may build their children when they open (`dynamicChildren`); toggles show when they are on (`isOn`). If a level has over 10 items, page it.
-- **Menu bar item**, kept short: open the Quick ring, pause for an hour, Settings; turn off whatever is running; recent results in a submenu when there are any; about and quit; a small credit line.
+- **Menu bar item**, kept short: open the Quick ring, pause for an hour, Settings; the newer version when there is one; turn off whatever is running; recent results in a submenu when there are any; about, which opens the Credits pane of the settings, and quit; a small credit line.
 - **Settings window.** General (launch at login through SMAppService, hold delay, status of each permission with a button to grant it, also the second page of the welcome window), Look (live preview), Rings (reorder, add, remove slices per ring, reset), and each module's panes. Custom slices: an app, a website (its icon fetched once from that site, https only, size-limited), a folder, or a Shortcut from the Shortcuts app.
 - **First run.** A short welcome that teaches the two gestures with a try-it area.
 

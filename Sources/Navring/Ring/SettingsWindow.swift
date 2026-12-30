@@ -4,15 +4,18 @@ import UniformTypeIdentifiers
 
 @MainActor enum SettingsWindowController {
     private static var window: NSWindow?
+    /// Tells a window that is already open which pane to show.
+    static let showPane = Notification.Name("navring.settings.showPane")
 
-    static func open() {
+    static func open(pane: String? = nil) {
         if let window {
+            if let pane { NotificationCenter.default.post(name: showPane, object: pane) }
             NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
             return
         }
         let size = CGSize(width: 900, height: 600)
-        let window = ToolWindow.make("Navring settings", size: size, resizable: true, SettingsRootView())
+        let window = ToolWindow.make("Navring settings", size: size, resizable: true, SettingsRootView(selection: pane))
         window.styleMask.insert(.miniaturizable)
         window.titleVisibility = .hidden // each pane shows its own title
         window.contentMinSize = CGSize(width: 760, height: 500)
@@ -90,6 +93,9 @@ struct SettingsRootView: View {
         .ignoresSafeArea(.container, edges: .top)
         .foregroundStyle(.white.opacity(0.92))
         .preferredColorScheme(.dark)
+        .onReceive(NotificationCenter.default.publisher(for: SettingsWindowController.showPane)) { note in
+            if let pane = panes.first(where: { $0.id == note.object as? String }) { select(pane) }
+        }
     }
 
     private func position(of id: String?) -> Int { panes.firstIndex { $0.id == id } ?? 0 }
@@ -186,6 +192,8 @@ struct GeneralSettingsView: View {
             Section("Permissions") {
                 PermissionRows(compact: true)
             }
+
+            UpdateSettingsSection()
         }
         .formStyle(.grouped)
     }
