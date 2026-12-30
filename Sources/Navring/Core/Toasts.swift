@@ -18,13 +18,20 @@ import SwiftUI
         title = result.message; detail = result.detail; urls = result.urls; undo = result.undo
         state = .done
         cancel = nil
+        announce()
         expire(after: undo == nil ? 6 : 12)
     }
 
     func fail(_ message: String?, title: String = "That didn't work") {
         self.title = title; detail = message; state = .failed
         cancel = nil
+        announce()
         expire(after: 12)
+    }
+
+    /// The card never takes the focus, so VoiceOver would not notice it.
+    private func announce() {
+        AccessibilityNotification.Announcement([title, detail].compactMap { $0 }.joined(separator: ". ")).post()
     }
 
     func performUndo() {
