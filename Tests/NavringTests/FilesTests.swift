@@ -472,6 +472,10 @@ private func write(_ text: String, to url: URL) throws {
             let files = try ZipArchive.unzip(archive, to: out)
             #expect(files.count == 1)
             #expect(files.allSatisfy { getxattr($0.path, "com.apple.quarantine", nil, 0, 0, 0) > 0 })
+            // The archive does not list these folders, yet macOS checks the mark on the app itself
+            for folder in ["Tool.app", "Tool.app/Contents", "Tool.app/Contents/MacOS"] {
+                #expect(getxattr(out.appendingPathComponent(folder).path, "com.apple.quarantine", nil, 0, 0, 0) > 0, "\(folder)")
+            }
 
             var bytes = try Data(contentsOf: archive)
             let spot = try #require(bytes.range(of: Data("run".utf8))).lowerBound

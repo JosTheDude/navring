@@ -102,7 +102,8 @@ enum ZipArchive {
             }
         }
         if let quarantine {
-            for output in outputs + [folder] {
+            // Read from the disk, because an archive need not list the folders its files are in
+            for output in try [folder] + FileManager.default.subpathsOfDirectory(atPath: folder.path).map(folder.appendingPathComponent) {
                 let marked = quarantine.withUnsafeBytes { setxattr(output.path, "com.apple.quarantine", $0.baseAddress, $0.count, 0, XATTR_NOFOLLOW) }
                 let isLink = (try? output.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true
                 guard marked == 0 || isLink else { throw ToolError("\(output.lastPathComponent) could not be marked as downloaded.") }
