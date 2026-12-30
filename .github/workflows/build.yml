@@ -81,8 +81,14 @@ jobs:
           echo "$TAP_KEY" > "$RUNNER_TEMP/tap_key" && chmod 600 "$RUNNER_TEMP/tap_key"
           export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/tap_key -o StrictHostKeyChecking=accept-new"
           git clone --depth 1 git@github.com:JosTheDude/homebrew-tap.git "$RUNNER_TEMP/tap"
-          # navring@beta follows every release, so people on it get the finished version too. navring skips betas.
-          ./scripts/cask.sh navring@beta > "$RUNNER_TEMP/tap/Casks/navring@beta.rb"
+          # navring@beta follows every release, so people on it get the finished version too, unless they
+          # already have a newer beta. navring skips betas. The -z sorts a finished version after its betas.
+          beta="$RUNNER_TEMP/tap/Casks/navring@beta.rb" new="${GITHUB_REF_NAME#v}"
+          old=$(sed -n 's/^  version "\(.*\)"$/\1/p' "$beta" 2>/dev/null || true)
+          rank() { case "$1" in *-*) echo "$1" ;; *) echo "$1-z" ;; esac; }
+          if [ -z "$old" ] || [ "$(printf '%s\n' "$(rank "$old")" "$(rank "$new")" | sort -V | tail -1)" = "$(rank "$new")" ]; then
+            ./scripts/cask.sh navring@beta > "$beta"
+          fi
           case "$GITHUB_REF_NAME" in *-*) ;; *) ./scripts/cask.sh > "$RUNNER_TEMP/tap/Casks/navring.rb" ;; esac
           cd "$RUNNER_TEMP/tap"
           git add Casks
