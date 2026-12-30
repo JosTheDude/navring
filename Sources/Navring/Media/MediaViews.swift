@@ -350,12 +350,12 @@ struct MediaCompressView: View {
                 }
                 if !isAudio {
                     FlowRow(spacing: 16) {
-                        Picker("Resolution", selection: $resolution) {
+                        Picker("Longest side", selection: $resolution) {
                             Text("Source").tag(0.0)
-                            Text("4K").tag(3840.0)
-                            Text("1920").tag(1920.0)
-                            Text("1080").tag(1080.0)
-                            Text("640").tag(640.0)
+                            Text("3840 px").tag(3840.0)
+                            Text("1920 px").tag(1920.0)
+                            Text("1080 px").tag(1080.0)
+                            Text("640 px").tag(640.0)
                         }
                         .fixedSize()
                         Toggle("HEVC", isOn: $useHEVC)
@@ -718,6 +718,8 @@ struct MediaCropView: View {
                 switch label {
                 case "X": crop.origin.x = min(normalized, 1 - crop.width)
                 case "Y": crop.origin.y = min(normalized, 1 - crop.height)
+                case "Width" where ratio.value != nil: resizeCrop(widthDelta: normalized - crop.width, heightDelta: 0)
+                case "Height" where ratio.value != nil: resizeCrop(widthDelta: 0, heightDelta: normalized - crop.height)
                 case "Width": crop.size.width = min(max(0.03, normalized), 1 - crop.minX)
                 default: crop.size.height = min(max(0.03, normalized), 1 - crop.minY)
                 }

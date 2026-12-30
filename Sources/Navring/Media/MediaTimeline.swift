@@ -53,6 +53,9 @@ enum TimelineKind {
         self.displaySize = displaySize
     }
 
+    // AVPlayer asks for this before the observer goes away
+    deinit { if let timeObserver { player?.removeTimeObserver(timeObserver) } }
+
     static func demo(kind: TimelineKind) -> MediaTimelineModel {
         let images: [NSImage] = stride(from: 0.0, through: 1.0, by: 0.125).map { fraction in
             let image = NSImage(size: CGSize(width: 128, height: 72))
