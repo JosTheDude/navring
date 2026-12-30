@@ -852,7 +852,7 @@ private func makeStoredZip(at url: URL, entries: [TestZipEntry]) throws {
         append16(&output, 0)
         append16(&output, 0)
         append16(&output, 0)
-        append32(&output, ((item.entry.unixFileType | 0o755) << 16))
+        append32(&output, item.entry.unixFileType & 0o777 == 0 ? (item.entry.unixFileType | 0o755) << 16 : item.entry.unixFileType << 16)
         append32(&output, item.offset)
         output.append(nameData)
     }
@@ -1045,6 +1045,19 @@ extension FilesTests {
                 TestZipEntry(name: $0, data: Data("x".utf8))
             })
             #expect(Set(try ZipArchive.unzip(archive, to: out).map(\.lastPathComponent)) == ["notes.txt", "photo.jpg"])
+        }
+    }
+
+    @Test func permissionsStayWithTheirFileBesideAMacOSXFolder() throws {
+        try inTemp { root in
+            let archive = root.appendingPathComponent("a.zip"), out = root.appendingPathComponent("a", isDirectory: true)
+            let modes: [(String, UInt32)] = [("__MACOSX/mine.txt", 0o644), ("tool", 0o755), ("private.txt", 0o600)]
+            try makeStoredZip(at: archive, entries: modes.map { TestZipEntry(name: $0.0, data: Data("x".utf8), unixFileType: 0o100000 | $0.1) })
+            _ = try ZipArchive.unzip(archive, to: out)
+            for (name, mode) in modes {
+                let saved = try FileManager.default.attributesOfItem(atPath: out.appendingPathComponent(name).path)[.posixPermissions] as? NSNumber
+                #expect(saved?.uint32Value == mode, "\(name)")
+            }
         }
     }
 }
