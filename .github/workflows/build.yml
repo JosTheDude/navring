@@ -13,6 +13,8 @@ jobs:
   build:
     runs-on: macos-26
     timeout-minutes: 30
+    # The signing certificate and the tap key live in this environment, which only v* tags can use
+    environment: ${{ startsWith(github.ref, 'refs/tags/v') && 'release' || '' }}
     steps:
       # Actions are pinned to a commit, because a tag can be moved to other code
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -22,7 +24,26 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         run: test "$GITHUB_REF_NAME" = "v$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Resources/Info.plist)"
       - run: ./scripts/test.sh
+      # The same certificate every time, so people keep their permissions when they update
+      - name: Import the signing certificate
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          SIGNING_CERTIFICATE: ${{ secrets.SIGNING_CERTIFICATE }}
+        run: |
+          if [ -z "$SIGNING_CERTIFICATE" ]; then echo "::warning::SIGNING_CERTIFICATE not set, so this build is unsigned"; exit 0; fi
+          pem="$RUNNER_TEMP/signing.pem" keychain="$RUNNER_TEMP/signing.keychain-db" password=$(uuidgen)
+          (umask 077 && printf '%s\n' "$SIGNING_CERTIFICATE" > "$pem")
+          security create-keychain -p "$password" "$keychain"
+          security import "$pem" -k "$keychain" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          echo "SIGN_IDENTITY=$(openssl x509 -in "$pem" -noout -subject -nameopt multiline | sed -n 's/.*commonName *= //p')" >> "$GITHUB_ENV"
+          rm "$pem"
       - run: ./scripts/build.sh
+      - name: Check the signature
+        run: |
+          codesign --verify --deep --strict build/Navring.app
+          codesign -dvv build/Navring.app 2>&1 | grep -F "${SIGN_IDENTITY:+Authority=}${SIGN_IDENTITY:-Signature=adhoc}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: Navring
@@ -34,6 +55,7 @@ jobs:
     needs: build
     runs-on: macos-26
     timeout-minutes: 10
+    environment: release
     permissions:
       contents: write
     steps:
