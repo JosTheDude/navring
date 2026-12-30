@@ -711,6 +711,20 @@ extension ImagesTests {
         #expect(address.range == NSRange(location: 0, length: text.count))
     }
 
+    @MainActor @Test(arguments: [false, true]) func rotatingTurnsRightEvenWhenMirrored(mirrored: Bool) throws {
+        let document = CropDocument()
+        document.flipHorizontal = mirrored
+        func shown() throws -> CGImage {
+            try cropTransformed(try Fixture.quadrants(width: 80, height: 60), rotation: document.rotation,
+                                flipHorizontal: document.flipHorizontal, flipVertical: document.flipVertical)
+        }
+        let before = try Fixture.pixel(try shown(), x: 5, y: 5)
+        document.rotateRight()
+        // A turn to the right takes the top left corner to the top right
+        let after = try shown()
+        #expect(try Fixture.pixel(after, x: after.width - 5, y: 5) == before)
+    }
+
     @Test func aSmallerCopyHasNoFadedEdge() throws {
         let output = try ImageEngine.resized(try Fixture.quadrants(width: 1001, height: 667), maxDimension: 500)
         #expect(output.width == 500 && output.height == 333)

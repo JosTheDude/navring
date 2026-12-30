@@ -433,6 +433,9 @@ struct AnnotationCanvasView: NSViewRepresentable {
     }
 
     func resetCrop() { cropRect = CGRect(x: 0.1, y: 0.1, width: 0.8, height: 0.8) }
+
+    /// Flips are applied after the rotation, so in a mirrored picture the turn has to go the other way.
+    func rotateRight() { rotation = (rotation + (flipHorizontal == flipVertical ? 1 : 3)) % 4 }
 }
 
 final class CropCanvas: NSView {
@@ -504,11 +507,6 @@ final class CropCanvas: NSView {
                height: normalized.height * rect.height)
     }
 
-    private func normalizedRect(_ view: CGRect, in rect: CGRect) -> CGRect {
-        CGRect(x: (view.minX - rect.minX) / rect.width, y: (view.minY - rect.minY) / rect.height,
-               width: view.width / rect.width, height: view.height / rect.height).integralClampedUnit
-    }
-
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         let point = convert(event.locationInWindow, from: nil)
@@ -561,6 +559,7 @@ final class CropCanvas: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if mode == .create, document.cropRect.isEmpty { document.cropRect = startRect } // a click, not a drag
         mode = .none
         updateAccessibilityValue()
     }
