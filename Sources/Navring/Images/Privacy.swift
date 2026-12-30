@@ -72,12 +72,18 @@ enum PrivacyClassifier {
         addRegex(#"\b\d{6,8}\b"#, kind: .code)
 
         // Cards are not just digit count: a candidate only survives the Luhn checksum.
-        if let cards = try? NSRegularExpression(pattern: #"\b(?:\d[ -]?){13,19}\b"#) {
-            for result in cards.matches(in: text, range: full) {
-                guard let range = Range(result.range, in: text) else { continue }
-                let digits = text[range].filter(\.isNumber)
-                if luhn(String(digits)) {
-                    found.append(SensitiveMatch(kind: .card, text: String(text[range]), range: result.range))
+        // An expiry date or security code may follow the number, so every stretch of whole digit groups is tried.
+        if let runs = try? NSRegularExpression(pattern: #"\b\d(?:[ -]?\d){12,}\b"#) {
+            for run in runs.matches(in: text, range: full).compactMap({ Range($0.range, in: text) }) {
+                let groups = text[run].split { !$0.isNumber }
+                var first = 0
+                while first < groups.count {
+                    let last = (first..<min(first + 19, groups.count)).last { luhn(groups[first...$0].joined()) }
+                    if let last {
+                        let range = groups[first].startIndex..<groups[last].endIndex
+                        found.append(SensitiveMatch(kind: .card, text: String(text[range]), range: NSRange(range, in: text)))
+                    }
+                    first = (last ?? first) + 1
                 }
             }
         }
@@ -151,11 +157,9 @@ enum PrivacyClassifier {
     private static func deduplicated(_ matches: [SensitiveMatch]) -> [SensitiveMatch] {
         var accepted: [SensitiveMatch] = []
         for match in matches.sorted(by: { priority($0.kind) < priority($1.kind) || ($0.range.location < $1.range.location && priority($0.kind) == priority($1.kind)) }) {
-            let overlaps = accepted.contains { existing in
-                let intersection = NSIntersectionRange(existing.range, match.range)
-                return intersection.length > 0
-            }
-            if !overlaps, match.range.length > 0 { accepted.append(match) }
+            // Only what is covered already: a link with an email inside still has the rest of the link to hide
+            let isCovered = accepted.contains { NSIntersectionRange($0.range, match.range) == match.range }
+            if !isCovered, match.range.length > 0 { accepted.append(match) }
         }
         return accepted.sorted { $0.range.location < $1.range.location }
     }
