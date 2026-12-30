@@ -64,13 +64,13 @@ struct Screenshotter: Sendable {
 
 @MainActor enum ScreenshotAction {
     static func take(_ kind: ScreenshotKind) {
-        Jobs.run("Taking screenshot") { _ in
-            let folder = ScreenshotFolder.resolve()
-            guard let url = try await Screenshotter().capture(kind, into: folder) else {
-                throw CancellationError()
-            }
-            await MainActor.run { ScreenshotResultController.shared.show(url) }
-            return JobResult(message: "Screenshot saved", urls: [url])
+        // No progress card: it would be in the picture
+        Task {
+            do {
+                guard let url = try await Screenshotter().capture(kind, into: ScreenshotFolder.resolve()) else { return }
+                ScreenshotResultController.shared.show(url)
+                Jobs.note("Screenshot saved", urls: [url])
+            } catch { Jobs.fail(error.localizedDescription) }
         }
     }
 }
