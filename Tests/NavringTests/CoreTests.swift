@@ -70,6 +70,17 @@ extension CoreTests {
     }
 }
 
+extension CoreTests {
+    @Test func progressSkipsStepsNobodyCanSeeButNeverTheEnd() {
+        let steps = ProgressSteps()
+        let shown = (0...10_000).map { Double($0) / 10_000 }.filter(steps.shows)
+        #expect(shown.count <= 201)
+        #expect(shown.first == 0 && shown.last == 1)
+        #expect(!steps.shows(1))
+        #expect(steps.shows(0.2))
+    }
+}
+
 @MainActor @Suite struct UpdateTests {
     private func checker(_ defaults: UserDefaults, reply: @escaping () throws -> (Int, String), announce: @escaping (String) -> Void = { _ in }) -> UpdateChecker {
         UpdateChecker(current: "0.9.0", defaults: defaults, fetch: { request in

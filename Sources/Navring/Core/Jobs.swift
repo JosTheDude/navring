@@ -9,6 +9,20 @@ struct JobResult {
     var undo: (@Sendable () throws -> JobResult)?
 }
 
+/// Some jobs report thousands of values a second. Only those that move the bar by a visible step reach the main thread.
+final class ProgressSteps: @unchecked Sendable {
+    private let lock = NSLock()
+    private var last = -1.0
+
+    func shows(_ value: Double) -> Bool {
+        lock.withLock {
+            guard value != last, value >= 1 || abs(value - last) >= 0.005 else { return false }
+            last = value
+            return true
+        }
+    }
+}
+
 /// Runs work off the main thread behind a progress card, then shows the result or the error on the same card.
 @MainActor enum Jobs {
     static func run(_ title: String,
@@ -16,7 +30,10 @@ struct JobResult {
         let card = ToastCenter.shared.add(title)
         let task = Task.detached(priority: .userInitiated) {
             do {
-                let result = try await work { value in Task { @MainActor in card.progress = value } }
+                let steps = ProgressSteps()
+                let result = try await work { value in
+                    if steps.shows(value) { Task { @MainActor in card.progress = value } }
+                }
                 await MainActor.run { card.finish(result) }
             } catch is CancellationError {
                 await MainActor.run { ToastCenter.shared.remove(card) }
