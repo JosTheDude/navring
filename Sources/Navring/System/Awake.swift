@@ -442,7 +442,7 @@ enum AwakeSudoers {
             }
             lidModeInstallation = .notInstalled
         } catch {
-            lidModeInstallation = .failed(error.localizedDescription)
+            lidModeInstallation = .installed // still there, so Remove can be tried again
             statusDetail = error.localizedDescription
         }
     }

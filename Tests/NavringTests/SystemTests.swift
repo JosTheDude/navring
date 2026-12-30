@@ -1006,3 +1006,20 @@ extension SystemTests {
 private final class BatteryBox: @unchecked Sendable {
     var value = BatteryStatus(isOnBattery: false, percent: 100)
 }
+
+private struct RefusingRunner: CommandRunning {
+    func run(_ executable: String, _ arguments: [String]) async throws -> CommandResult { CommandResult(status: 1, stdout: "", stderr: "User canceled.") }
+}
+
+extension SystemTests {
+    @MainActor @Test func removingLidModeCanBeTriedAgain() async throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let controller = AwakeController(
+            runner: RefusingRunner(), assertions: FakePowerAssertions(), defaults: try #require(UserDefaults(suiteName: "navring-awake-tests-\(UUID().uuidString)")),
+            supportFolder: folder, initiallyInstalled: true, notify: { _, _, _ in }
+        )
+        await controller.removeLidMode()
+        #expect(controller.lidModeInstallation == .installed && controller.statusDetail != nil)
+    }
+}
