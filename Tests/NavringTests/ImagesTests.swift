@@ -703,3 +703,29 @@ extension ImagesTests {
         #expect(ImageEngine.collageMetrics(count: 4, layout: .grid, spacing: 24, maxPixels: ImageEngine.collagePixelLimit).cell == 1000)
     }
 }
+
+extension ImagesTests {
+    /// The canvas keeps the scaled picture, so a new picture or window size has to replace it.
+    @MainActor @Test func canvasShowsTheCurrentPictureAtTheCurrentSize() throws {
+        func filled(_ red: CGFloat) throws -> CGImage {
+            let context = try Fixture.context(width: 400, height: 200)
+            context.setFillColor(CGColor(srgbRed: red, green: 0, blue: 0, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: 400, height: 200))
+            return try #require(context.makeImage())
+        }
+        let canvas = RedactionCanvas(image: try filled(1), regions: [], selectedID: nil, onChange: { _ in }, onSelectionChange: { _ in })
+        func red(width: CGFloat, height: CGFloat, x: Int, y: Int) throws -> CGFloat {
+            canvas.frame = NSRect(x: 0, y: 0, width: width, height: height)
+            let rep = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(width), pixelsHigh: Int(height), bitsPerSample: 8,
+                                                    samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            canvas.cacheDisplay(in: canvas.bounds, to: rep)
+            return try #require(rep.colorAt(x: x, y: y)).redComponent
+        }
+        #expect(try red(width: 224, height: 124, x: 112, y: 62) > 0.8)
+        #expect(try red(width: 224, height: 124, x: 112, y: 5) < 0.3)
+        // Taller than before: the picture now reaches further down
+        #expect(try red(width: 424, height: 224, x: 212, y: 200) > 0.8)
+        canvas.image = try filled(0)
+        #expect(try red(width: 424, height: 224, x: 212, y: 112) < 0.1)
+    }
+}

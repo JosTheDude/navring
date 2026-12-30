@@ -9,6 +9,28 @@ private func aspectFitRect(image: CGImage, in bounds: CGRect, inset: CGFloat = 1
     return CGRect(x: available.midX - size.width / 2, y: available.midY - size.height / 2, width: size.width, height: size.height)
 }
 
+/// Scaling a photo down costs more than a frame allows, so the canvases keep the result between mouse moves.
+@MainActor private final class CanvasPicture {
+    private var drawn: (image: CGImage, rect: CGRect, picture: NSImage)?
+
+    func draw(_ image: CGImage, in rect: CGRect) {
+        // Whole points, so the kept picture lands on the screen's own pixels and stays as sharp
+        let frame = rect.integral
+        guard !frame.isEmpty else { return }
+        if drawn?.image !== image || drawn?.rect != rect {
+            // AppKit makes the bitmap at the screen's scale, and again when that scale changes
+            let picture = NSImage(size: frame.size, flipped: true) { _ in
+                NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+                    .draw(in: rect.offsetBy(dx: -frame.minX, dy: -frame.minY))
+                return true
+            }
+            picture.cacheMode = .always
+            drawn = (image, rect, picture)
+        }
+        drawn?.picture.draw(in: frame)
+    }
+}
+
 private func viewPoint(_ normalized: CGPoint, in rect: CGRect) -> CGPoint {
     CGPoint(x: rect.minX + normalized.x * rect.width, y: rect.minY + normalized.y * rect.height)
 }
@@ -129,6 +151,7 @@ private func configureCanvasAccessibility(_ view: NSView, label: String) {
 
 final class AnnotationCanvas: NSView {
     var image: CGImage { didSet { needsDisplay = true } }
+    private let picture = CanvasPicture()
     var document: AnnotationDocument
     var tool: AnnotationKind = .arrow
     var colorHex = "#FF3B30"
@@ -180,7 +203,7 @@ final class AnnotationCanvas: NSView {
         dirtyRect.fill()
         let rect = imageRect
         guard rect.width > 1 else { return }
-        NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height)).draw(in: rect)
+        picture.draw(image, in: rect)
         for annotation in document.annotations { draw(annotation, in: rect) }
         if let selected = document.annotations.first(where: { $0.id == document.selectedID }) {
             let box = viewRect(for: selected.bounds, in: rect).insetBy(dx: -4, dy: -4)
@@ -437,6 +460,7 @@ struct AnnotationCanvasView: NSViewRepresentable {
 
 final class CropCanvas: NSView {
     var image: CGImage { didSet { needsDisplay = true } }
+    private let picture = CanvasPicture()
     var document: CropDocument
     var aspectRatio: CGFloat?
     private enum DragMode { case none, create, move, topLeft, topRight, bottomLeft, bottomRight }
@@ -480,7 +504,7 @@ final class CropCanvas: NSView {
         super.draw(dirtyRect)
         NSColor(white: 0.12, alpha: 1).setFill(); dirtyRect.fill()
         let rect = imageRect
-        NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height)).draw(in: rect)
+        picture.draw(image, in: rect)
         let crop = viewRect(document.cropRect, in: rect)
         NSColor.black.withAlphaComponent(0.42).setFill()
         let top = CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: max(0, crop.minY - rect.minY))
@@ -602,6 +626,7 @@ struct CropCanvasView: NSViewRepresentable {
 
 final class RedactionCanvas: NSView {
     var image: CGImage { didSet { needsDisplay = true } }
+    private let picture = CanvasPicture()
     var regions: [RedactionRegion]
     var selectedID: UUID?
     var defaultStyle: RedactionStyle = .solid
@@ -660,7 +685,7 @@ final class RedactionCanvas: NSView {
         super.draw(dirtyRect)
         NSColor(white: 0.12, alpha: 1).setFill(); dirtyRect.fill()
         let rect = imageRect
-        NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height)).draw(in: rect)
+        picture.draw(image, in: rect)
         for region in regions where region.enabled {
             let box = CGRect(x: rect.minX + region.rect.minX * rect.width,
                              y: rect.minY + region.rect.minY * rect.height,
