@@ -415,8 +415,8 @@ struct ClipboardHistoryView: View {
                 .foregroundStyle(.secondary)
                 .frame(width: 64, height: 64)
                 .overlay(Circle().strokeBorder(look.accent.opacity(0.35), lineWidth: 1))
-            Text(searching ? "Nothing matches" : store.isPaused ? "Recording is paused" : "Nothing copied yet").font(.headline)
-            Text(searching ? "Press Escape to see everything." : store.isPaused ? "Press ⌘. to start again." : "Copy something and it shows up here.")
+            Text(searching ? "Nothing matches" : store.isPaused ? "Recording is off" : "Nothing copied yet").font(.headline)
+            Text(searching ? "Press Escape to see everything." : store.isPaused ? "Press ⌘. to turn it on." : "Copy something and it shows up here.")
                 .font(.callout).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -426,7 +426,7 @@ struct ClipboardHistoryView: View {
 
     private var footer: some View {
         HStack(spacing: 4) {
-            action(store.isPaused ? "Paused" : "Recording", key: "⌘.", hint: store.isPaused ? "Resume recording" : "Pause recording",
+            action(store.isPaused ? "Not recording" : "Recording", key: "⌘.", hint: store.isPaused ? "Turn recording on" : "Turn recording off",
                    dot: store.isPaused ? .orange : .green, run: browser.togglePause)
             if !store.queuedIDs.isEmpty {
                 action("Clear queue", key: nil, hint: "Empty the paste queue", run: store.clearQueue)

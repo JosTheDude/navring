@@ -585,6 +585,17 @@ private func testPNGData() throws -> Data {
         #expect(store.entries.isEmpty)
     }
 
+    @MainActor @Test func clipboardPausedBeforeTheSwitchesWereMergedStaysOff() throws {
+        let suite = "navring-tests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        #expect(ClipboardCenter.recordingIsOn(defaults))
+        defaults.set(true, forKey: "system.clipboard.paused")
+        #expect(!ClipboardCenter.recordingIsOn(defaults))
+        defaults.set(true, forKey: "system.clipboard.enabled")
+        #expect(ClipboardCenter.recordingIsOn(defaults))
+    }
+
     @MainActor @Test func clipboardExcludesACopyMadeJustBeforeSwitchingApps() throws {
         let folder = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }

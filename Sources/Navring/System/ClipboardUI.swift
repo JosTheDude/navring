@@ -20,6 +20,15 @@ import SwiftUI
         store.isMonitoring && !store.isPaused
     }
 
+    /// Pausing was once a second switch next to this one. Whoever had paused stays off.
+    static func recordingIsOn(_ defaults: UserDefaults = .standard) -> Bool {
+        if defaults.bool(forKey: "system.clipboard.paused") {
+            defaults.set(false, forKey: "system.clipboard.enabled")
+            defaults.removeObject(forKey: "system.clipboard.paused")
+        }
+        return defaults.object(forKey: "system.clipboard.enabled") as? Bool ?? true
+    }
+
     func start() {
         applySettings()
         // Reads at every app switch, so a copy is always checked against the app it came from.
@@ -48,15 +57,15 @@ import SwiftUI
 
     func applySettings() {
         let defaults = UserDefaults.standard
-        let enabled = defaults.object(forKey: "system.clipboard.enabled") as? Bool ?? true
-        store.isPaused = defaults.bool(forKey: "system.clipboard.paused")
+        store.isPaused = !Self.recordingIsOn(defaults)
         let retention = max(1, defaults.object(forKey: "system.clipboard.retentionDays") as? Int ?? 30)
         let count = max(20, defaults.object(forKey: "system.clipboard.maxEntries") as? Int ?? 200)
         store.limits = ClipboardLimits(maxEntries: count, maxAge: TimeInterval(retention) * 24 * 60 * 60, maxImageBytes: 50 * 1024 * 1024)
         let excluded = (defaults.string(forKey: "system.clipboard.excludedBundleIDs") ?? "")
             .split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }
         store.excludedBundleIDs = Set(excluded)
-        enabled ? store.startMonitoring() : store.stopMonitoring()
+        // Also while off, when it reads nothing but still removes items that are too old.
+        store.startMonitoring()
     }
 
     /// Control-Command-V, unless it is turned off in settings.
@@ -87,7 +96,7 @@ import SwiftUI
     }
 
     func setPaused(_ paused: Bool) {
-        UserDefaults.standard.set(paused, forKey: "system.clipboard.paused")
+        UserDefaults.standard.set(!paused, forKey: "system.clipboard.enabled")
         applySettings()
     }
 
@@ -150,7 +159,6 @@ struct ClipboardSettingsView: View {
     let applySettings: () -> Void
 
     @AppStorage("system.clipboard.enabled") private var enabled = true
-    @AppStorage("system.clipboard.paused") private var paused = false
     @AppStorage("system.clipboard.hotKey") private var hotKey = true
     @AppStorage("system.clipboard.retentionDays") private var retentionDays = 30
     @AppStorage("system.clipboard.maxEntries") private var maxEntries = 200
@@ -165,7 +173,6 @@ struct ClipboardSettingsView: View {
         Form {
             Section("Clipboard history") {
                 Toggle("Record clipboard history", isOn: $enabled)
-                Toggle("Pause recording", isOn: $paused).disabled(!enabled)
                 Toggle("Open with ⌃⌘V from any app", isOn: $hotKey)
                     .onChange(of: hotKey) { ClipboardCenter.shared.applyHotKey() }
                 Stepper("Keep up to \(maxEntries) items", value: $maxEntries, in: 20...1000, step: 20)
@@ -193,7 +200,6 @@ struct ClipboardSettingsView: View {
         .formStyle(.grouped)
         .onAppear(perform: apply)
         .onChange(of: enabled) { _, _ in apply() }
-        .onChange(of: paused) { _, _ in apply() }
         .onChange(of: retentionDays) { _, _ in apply() }
         .onChange(of: maxEntries) { _, _ in apply() }
         .onChange(of: excludedBundleIDs) { _, _ in apply() }

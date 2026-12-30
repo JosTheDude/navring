@@ -32,6 +32,7 @@ import AppKit
         menu.removeAllItems()
         let paused = RingSettings.shared.isPaused
         add(menu, "Open Quick Ring", "circle.hexagongrid", #selector(openStarter), key: "o").isEnabled = !paused
+        menu.addItem(.separator())
         add(menu, paused ? "Resume Rings" : "Pause Rings for an Hour", paused ? "play.circle" : "pause.circle", #selector(togglePause))
         add(menu, "Settings…", "gearshape", #selector(openSettings), key: ",")
 
@@ -61,15 +62,22 @@ import AppKit
 
     /// Small, grey and centred. It has its own view, so it never highlights.
     private func credit() -> NSMenuItem {
-        let label = NSTextField(labelWithString: "Made with <3 by barnav.pizza")
+        let label = NSTextField(labelWithString: "Made by barnav.pizza")
         label.font = .systemFont(ofSize: 10.5)
         label.textColor = .tertiaryLabelColor
-        label.alignment = .center
-        label.frame = NSRect(x: 12, y: 3, width: 176, height: 15)
-        label.autoresizingMask = .width
-        let view = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 20))
+        let icon = NSImageView(image: pizzaImage())
+        icon.contentTintColor = .tertiaryLabelColor
+        icon.setAccessibilityElement(false)
+        let line = NSStackView(views: [icon, label])
+        line.spacing = 5
+        line.translatesAutoresizingMaskIntoConstraints = false
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 22))
         view.autoresizingMask = .width
-        view.addSubview(label)
+        view.addSubview(line)
+        NSLayoutConstraint.activate([
+            line.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            line.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+        ])
         let item = NSMenuItem()
         item.title = label.stringValue
         item.isEnabled = false
@@ -149,6 +157,33 @@ import AppKit
 
     @objc private func quit() {
         NSApp.terminate(nil)
+    }
+
+    /// A slice with a crust and three toppings. SF Symbols has no pizza.
+    private func pizzaImage() -> NSImage {
+        let image = NSImage(size: NSSize(width: 13, height: 13), flipped: false) { _ in
+            NSColor.black.set()
+            let crust = NSBezierPath()
+            crust.move(to: CGPoint(x: 1.2, y: 10))
+            crust.curve(to: CGPoint(x: 11.8, y: 10), controlPoint1: CGPoint(x: 4.2, y: 12.2), controlPoint2: CGPoint(x: 8.8, y: 12.2))
+            crust.lineWidth = 1.8
+            crust.lineCapStyle = .round
+            crust.stroke()
+            let slice = NSBezierPath()
+            slice.move(to: CGPoint(x: 2.3, y: 8.6))
+            slice.line(to: CGPoint(x: 6.5, y: 0.9))
+            slice.line(to: CGPoint(x: 10.7, y: 8.6))
+            slice.lineWidth = 1
+            slice.lineCapStyle = .round
+            slice.lineJoinStyle = .round
+            slice.stroke()
+            for (x, y) in [(5.0, 7.6), (8.0, 7.0), (6.4, 4.4)] {
+                NSBezierPath(ovalIn: CGRect(x: x - 0.8, y: y - 0.8, width: 1.6, height: 1.6)).fill()
+            }
+            return true
+        }
+        image.isTemplate = true
+        return image
     }
 
     private func menuImage() -> NSImage? {
