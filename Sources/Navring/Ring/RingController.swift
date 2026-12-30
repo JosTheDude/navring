@@ -197,6 +197,7 @@ import CoreGraphics
         let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.pollInputState() }
         }
+        timer.tolerance = 0.04
         RunLoop.main.add(timer, forMode: .common)
         pollTimer = timer
     }

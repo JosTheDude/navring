@@ -64,6 +64,7 @@ enum FocusWindowPlanner {
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refreshOrdering() }
         }
+        refreshTimer?.tolerance = 0.1
     }
 
     func stop() {

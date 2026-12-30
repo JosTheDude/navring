@@ -477,7 +477,7 @@ enum AwakeSudoers {
             while !Task.isCancelled {
                 guard let self else { return }
                 await self.tick()
-                try? await Task.sleep(for: .seconds(1))
+                try? await Task.sleep(for: .seconds(1), tolerance: .milliseconds(200))
             }
         }
     }
