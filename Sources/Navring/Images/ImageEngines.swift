@@ -306,6 +306,7 @@ enum ImageEngine {
             var best: (data: Data, quality: Double)?
             var smallest = Data()
             for _ in 0..<14 {
+                try Task.checkCancellation()
                 let q = (low + high) / 2
                 let data = try encode(working, format: .jpg, quality: q)
                 if smallest.isEmpty || data.count < smallest.count { smallest = data }

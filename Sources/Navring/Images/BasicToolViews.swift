@@ -122,14 +122,16 @@ struct CompressToolView: View {
             try? await Task.sleep(for: .milliseconds(180))
             guard !Task.isCancelled else { return }
             do {
-                let result = try await Task.detached(priority: .userInitiated) {
+                let work = Task.detached(priority: .userInitiated) {
                     if let targetCopy {
                         let compressed = try ImageEngine.compressToTarget(image, targetBytes: targetCopy, maxPixelSize: maxCopy)
                         return (compressed.data, compressed.quality, compressed.pixelSize)
                     }
                     let data = try ImageEngine.compressedData(image, quality: qualityCopy, maxPixelSize: maxCopy)
                     return (data, qualityCopy, maxCopy ?? max(image.width, image.height))
-                }.value
+                }
+                // A detached task does not hear about the cancellation on its own
+                let result = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
                 guard !Task.isCancelled else { return }
                 let decoded = try ImageEngine.decode(result.0)
                 compressedImage = decoded
@@ -476,9 +478,10 @@ struct BackgroundAddToolView: View {
         task = Task {
             try? await Task.sleep(for: .milliseconds(100))
             guard !Task.isCancelled else { return }
-            output = try? await Task.detached(priority: .userInitiated) {
+            let made = try? await Task.detached(priority: .userInitiated) {
                 try ImageEngine.addBackground(image, colors: setting.0, direction: setting.1, padding: setting.2, shadowRadius: setting.3, shadowOpacity: setting.4)
             }.value
+            if !Task.isCancelled { output = made }
         }
     }
 
