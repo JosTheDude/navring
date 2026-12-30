@@ -732,6 +732,41 @@ extension ImagesTests {
         #expect(try Fixture.pixel(output, x: 0, y: 0).alpha == 255)
     }
 
+    @MainActor @Test func stepsStayInOrderAfterUndo() {
+        let document = AnnotationDocument()
+        for _ in 1...2 {
+            document.beginInteraction()
+            document.insert(document.make(.step, at: .zero, colorHex: "#FF0000", width: 4))
+            document.endInteraction()
+        }
+        document.undo()
+        #expect(document.make(.step, at: .zero, colorHex: "#FF0000", width: 4).step == 2)
+    }
+
+    @MainActor @Test func aClickWithoutADragChangesNothing() throws {
+        let image = try Fixture.quadrants(width: 100, height: 100)
+        func click(_ view: NSView) throws {
+            let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 200), styleMask: [.borderless], backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            window.contentView = view
+            func event(_ type: NSEvent.EventType) throws -> NSEvent {
+                try #require(NSEvent.mouseEvent(with: type, location: CGPoint(x: 100, y: 185), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                                                context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            }
+            view.mouseDown(with: try event(.leftMouseDown))
+            view.mouseUp(with: try event(.leftMouseUp))
+        }
+        let crop = CropDocument(), before = crop.cropRect
+        try click(CropCanvas(image: image, document: crop))
+        #expect(crop.cropRect == before)
+
+        let annotations = AnnotationDocument()
+        let canvas = AnnotationCanvas(image: image, document: annotations)
+        canvas.tool = .box
+        try click(canvas)
+        #expect(annotations.annotations.isEmpty && !annotations.canUndo)
+    }
+
     @Test func areasDrawnByHandAreNotCountedAsFound() {
         func area(_ kind: SensitiveKind) -> RedactionRegion { RedactionRegion(rect: .zero, kind: kind, text: "") }
         #expect(ShareSafelyToolView.foundText([area(.manual)]).hasPrefix("No private details"))

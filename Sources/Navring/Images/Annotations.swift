@@ -80,11 +80,9 @@ struct Annotation: Identifiable, Equatable, Sendable {
     private var undoStack: [[Annotation]] = []
     private var redoStack: [[Annotation]] = []
     private var interactionSnapshot: [Annotation]?
-    private var nextStep: Int
 
     init(annotations: [Annotation] = []) {
         self.annotations = annotations
-        nextStep = (annotations.map(\.step).max() ?? 0) + 1
     }
 
     func beginInteraction() {
@@ -105,8 +103,7 @@ struct Annotation: Identifiable, Equatable, Sendable {
     func make(_ kind: AnnotationKind, at point: CGPoint, colorHex: String, width: Double, text: String = "") -> Annotation {
         var annotation = Annotation(kind: kind, start: point, end: point, text: text, colorHex: colorHex, width: width)
         if kind == .step {
-            annotation.step = nextStep
-            nextStep += 1
+            annotation.step = (annotations.filter { $0.kind == .step }.map(\.step).max() ?? 0) + 1
         }
         return annotation
     }
@@ -123,11 +120,10 @@ struct Annotation: Identifiable, Equatable, Sendable {
         self.selectedID = nil
     }
 
-    func delete(_ id: UUID) {
-        guard annotations.contains(where: { $0.id == id }) else { return }
-        pushUndo(annotations)
+    func dropIfEmpty(_ id: UUID) {
+        guard let annotation = annotations.first(where: { $0.id == id }), annotation.bounds.size == .zero else { return }
         annotations.removeAll { $0.id == id }
-        if selectedID == id { selectedID = nil }
+        selectedID = nil
     }
 
     func hitTest(_ point: CGPoint) -> Annotation? {
@@ -199,7 +195,7 @@ enum AnnotationRenderer {
         max(1, CGFloat(annotation.width) * max(1, min(size.width, size.height) / 900))
     }
 
-    private static func draw(_ annotation: Annotation, in context: CGContext, imageSize size: CGSize) {
+    static func draw(_ annotation: Annotation, in context: CGContext, imageSize size: CGSize) {
         let color = annotationCGColor(annotation.colorHex)
         let lineWidth = scaledWidth(annotation, size: size)
         context.saveGState()
@@ -270,7 +266,7 @@ enum AnnotationRenderer {
         if centered {
             let bounds = CTLineGetBoundsWithOptions(line, .useOpticalBounds)
             origin.x -= bounds.width / 2
-            origin.y -= bounds.height / 2
+            origin.y -= CTFontGetCapHeight(font) / 2
         }
         context.saveGState()
         context.textPosition = origin
