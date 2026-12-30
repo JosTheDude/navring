@@ -10,7 +10,7 @@ import AppKit
     static var items: [RingItem] { modules.flatMap { $0.items } }
 
     /// Top-level slices, in order, clockwise from 12 o'clock. Anything a ring can do that is not listed lands in More
-    /// (called Utilities in the Starter ring).
+    /// (called Utilities in the Quick ring).
     static let defaultLayout: [RingKind: [String]] = [
         .image: ["image.convert", "image.compress", "image.background", "image.crop", "image.annotate", "file.menu", "image.shareSafely"],
         .video: ["video.convert", "video.compress", "video.trim", "video.speed", "video.crop", "video.split", "video.join", "file.menu"],

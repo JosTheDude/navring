@@ -104,7 +104,10 @@ struct ColorEditor: View {
         .padding(14)
         .frame(width: Self.width + 28)
         .onChange(of: selection) { _, new in hsb.adopt(NSColor(new)) }
-        .onChange(of: hsb) { _, new in if !typing { text = new.hex } }
+        .onChange(of: hsb) { _, new in
+            // Typing a colour leaves the text alone. Dragging while the field has the keyboard does not.
+            if !typing || HexColor.color(from: text.trimmingCharacters(in: .whitespaces)).flatMap(HexColor.hex(from:)) != new.hex { text = new.hex }
+        }
         .onChange(of: typing) { _, now in if !now { text = hsb.hex } }
     }
 
