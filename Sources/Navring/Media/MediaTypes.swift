@@ -161,12 +161,6 @@ func evenSize(_ size: CGSize, minimum: CGFloat = 2) -> CGSize {
     return CGSize(width: even(size.width), height: even(size.height))
 }
 
-func fitSize(_ size: CGSize, inside limit: CGSize) -> CGSize {
-    guard size.width > 0, size.height > 0 else { return evenSize(limit) }
-    let scale = min(limit.width / size.width, limit.height / size.height, 1)
-    return evenSize(CGSize(width: size.width * scale, height: size.height * scale))
-}
-
 func checkedCancellation() throws {
     if Task.isCancelled { throw CancellationError() }
 }
