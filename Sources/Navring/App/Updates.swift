@@ -1,6 +1,6 @@
 import AppKit
 
-/// Asks GitHub for the newest release. It never downloads or installs anything: it opens the release page.
+/// Asks GitHub for the newest release. It downloads and installs one only when the person asks for it.
 @MainActor final class UpdateChecker: ObservableObject {
     static let shared = UpdateChecker()
     nonisolated static let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
@@ -26,6 +26,12 @@ import AppKit
         }
     }
 
+    @Published private(set) var isInstalling = false
+    /// A version that has replaced the app on disk while this older one still runs.
+    @Published private(set) var installed: String?
+    /// Set while quitting to open the new version.
+    var isRestarting = false
+
     private let current: String
     private let defaults: UserDefaults
     private let fetch: (URLRequest) async throws -> (Data, URLResponse)
@@ -35,7 +41,7 @@ import AppKit
     init(current: String = appVersion ?? "0",
          defaults: UserDefaults = .standard,
          fetch: @escaping (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.shared.data(for: $0) },
-         announce: @escaping @MainActor (String) -> Void = { Jobs.note("Navring \($0) is out", detail: "Get it from the menu bar menu.") }) {
+         announce: @escaping @MainActor (String) -> Void = { Jobs.note("Navring \($0) is out", detail: "Update from the menu bar menu.") }) {
         self.current = current
         self.defaults = defaults
         self.fetch = fetch
@@ -51,6 +57,8 @@ import AppKit
     }
 
     func start() {
+        if defaults.string(forKey: "updates.installed") == current { Jobs.note("Navring \(current) is installed") }
+        defaults.removeObject(forKey: "updates.installed")
         checkIfDue()
         // Hourly, because a day-long timer would lose count while the Mac sleeps.
         let timer = Timer(timeInterval: 3600, repeats: true) { [weak self] _ in Task { @MainActor in self?.checkIfDue() } }
@@ -62,6 +70,7 @@ import AppKit
     func stop() {
         timer?.invalidate()
         timer = nil
+        if isRestarting { UpdateInstaller()?.reopenAfterQuit() }
     }
 
     var isDue: Bool {
@@ -99,7 +108,35 @@ import AppKit
         }
     }
 
-    func openReleasePage() {
+    /// Installs the available version and restarts. A copy that cannot replace itself opens the download page instead.
+    func update() {
+        guard let version = available, !isInstalling else { return }
+        if installed == version { return restart() }
+        guard let installer = UpdateInstaller() else { return openReleasePage() }
+        isInstalling = true
+        Jobs.run("Updating to Navring \(version)", ended: { [self] succeeded in
+            isInstalling = false
+            guard succeeded else { return }
+            installed = version
+            defaults.set(version, forKey: "updates.installed")
+            restart()
+        }) { _ in
+            try await installer.install(version)
+            return JobResult(message: "Navring \(version) is ready")
+        }
+    }
+
+    /// Never ends work in progress: the new version waits until the person asks again.
+    private func restart() {
+        guard AppDelegate.unsaved(in: NSApp.windows, isHidden: NSApp.isHidden) == nil,
+              !ToastCenter.shared.toasts.contains(where: { $0.state == .working }) else {
+            return Jobs.warn("Finish your open work first", detail: "Then restart Navring from its menu bar menu.")
+        }
+        isRestarting = true
+        NSApp.terminate(nil)
+    }
+
+    private func openReleasePage() {
         let page = available.map { "tag/v\($0)" } ?? "latest"
         NSWorkspace.shared.open(URL(string: "https://github.com/JosTheDude/navring/releases/\(page)")!)
     }

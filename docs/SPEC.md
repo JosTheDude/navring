@@ -10,7 +10,7 @@ All code, art and copy here is our own. **Never** decompile another app, or copy
 - APIs newer than macOS 14 go behind `if #available`.
 - Originals are never overwritten or deleted. Output goes next to the source through `Output`. Deleting always means the Trash.
 - Long work goes through `Jobs.run`, off the main thread, with progress and cancellation. Errors are shown in plain words. A tool window stays until its save has worked, so a failed or cancelled save never loses edits. No `try!`, no force unwrap of anything a file or the system can influence.
-- Only three features may use the network: lyrics (LRCLIB), a custom website slice's icon, and the daily update check (GitHub's newest release, or newest beta for people who ask for betas; can be turned off; downloads nothing). Never add another.
+- Only three features may use the network: lyrics (LRCLIB), a custom website slice's icon, and the daily update check (GitHub's newest release, or newest beta for people who ask for betas; can be turned off), which downloads a release only when the person chooses to update. Never add another.
 - Accessibility: every control has a label, every tool works from the keyboard, Escape closes, Reduce Motion is respected.
 - Copy is short, plain and in sentence case. Buttons say what they do ("Save copy", not "OK").
 - Keep code small and direct. No layers, protocols or options that nothing uses. Comment only the why.

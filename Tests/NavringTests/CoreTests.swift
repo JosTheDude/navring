@@ -133,6 +133,49 @@ extension CoreTests {
         #expect(checker(defaults, reply: { try reply() }).available == "0.10.0")
     }
 
+    /// Real signatures, without a certificate: the rule is the identifier here and the certificate in a release.
+    private func signedApp(in folder: URL, version: String, identifier: String = "com.example.update") throws -> URL {
+        let app = folder.appendingPathComponent("Navring.app"), contents = app.appendingPathComponent("Contents")
+        try FileManager.default.createDirectory(at: contents.appendingPathComponent("MacOS"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: contents.appendingPathComponent("Resources"), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(atPath: "/usr/bin/true", toPath: contents.appendingPathComponent("MacOS/Navring").path)
+        try Data("fine".utf8).write(to: contents.appendingPathComponent("Resources/file"))
+        let info: NSDictionary = ["CFBundleIdentifier": identifier, "CFBundleExecutable": "Navring", "CFBundlePackageType": "APPL", "CFBundleShortVersionString": version]
+        try info.write(to: contents.appendingPathComponent("Info.plist"))
+        #expect(try ProcessCommandRunner().runSynchronously("/usr/bin/codesign", ["--force", "--sign", "-", app.path]).status == 0)
+        return app
+    }
+
+    @Test func anUpdateReplacesTheAppOnlyWhenItsSignatureAndVersionFit() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("navring-tests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = try signedApp(in: root.appendingPathComponent("installed"), version: "0.9.0")
+        func version() -> String? { NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist"))?["CFBundleShortVersionString"] as? String }
+        #expect(UpdateInstaller(replacing: app) == nil) // no certificate to compare with
+        var rule: SecRequirement?
+        #expect(SecRequirementCreateWithString("identifier \"com.example.update\"" as CFString, [], &rule) == errSecSuccess)
+        let installer = UpdateInstaller(app: app, requirement: try #require(rule))
+
+        func zip(_ name: String, _ new: URL) throws -> URL {
+            let zip = root.appendingPathComponent("\(name).zip")
+            #expect(try ProcessCommandRunner().runSynchronously("/usr/bin/ditto", ["-c", "-k", "--keepParent", new.path, zip.path]).status == 0)
+            return zip
+        }
+        let changed = try signedApp(in: root.appendingPathComponent("changed"), version: "0.10.0")
+        try Data("evil".utf8).write(to: changed.appendingPathComponent("Contents/Resources/file"))
+        let broken = root.appendingPathComponent("broken.zip")
+        try Data("not a zip".utf8).write(to: broken)
+        for bad in [try zip("changed", changed), broken,
+                    try zip("other", signedApp(in: root.appendingPathComponent("other"), version: "0.10.0", identifier: "com.example.other")),
+                    try zip("old", signedApp(in: root.appendingPathComponent("old"), version: "0.8.0"))] {
+            await #expect(throws: ToolError.self) { try await installer.install("0.10.0", from: bad) }
+            #expect(version() == "0.9.0")
+        }
+        try await installer.install("0.10.0", from: zip("good", signedApp(in: root.appendingPathComponent("good"), version: "0.10.0")))
+        #expect(version() == "0.10.0")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: app.deletingLastPathComponent().path) == ["Navring.app"])
+    }
+
     @Test func betasAreOnlyOfferedToPeopleWhoWantThem() async throws {
         let suite = "\(NSTemporaryDirectory())navring-tests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))

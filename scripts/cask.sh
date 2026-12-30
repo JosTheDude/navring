@@ -25,6 +25,7 @@ cask "$NAME" do
     $LIVECHECK
   end
 
+  auto_updates true
   conflicts_with cask: "$OTHER"
   depends_on macos: :sonoma
 

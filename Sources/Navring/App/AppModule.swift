@@ -89,14 +89,14 @@ struct UpdateSettingsSection: View {
             Toggle("Check for updates daily", isOn: $updates.checksDaily)
             Toggle(isOn: $updates.includesBetas) {
                 Text("Get beta updates")
-                Text("New features early, and more bugs.")
+                Text("Get beta channel updates. These are experimental with more features but potential bugs.")
             }
             .disabled(updates.status == .checking)
             HStack {
                 Text(message).foregroundStyle(.secondary)
                 Spacer()
-                if updates.available != nil {
-                    Button("Open download page", action: updates.openReleasePage)
+                if let version = updates.available {
+                    Button(updates.installed == version ? "Restart Navring" : "Update now", action: updates.update).disabled(updates.isInstalling)
                 } else {
                     Button("Check now") { Task { await updates.check() } }.disabled(updates.status == .checking)
                 }
@@ -105,7 +105,9 @@ struct UpdateSettingsSection: View {
     }
 
     private var message: String {
-        if let version = updates.available { return "Navring \(version) is available." }
+        if let version = updates.available {
+            return updates.isInstalling ? "Updating to Navring \(version)…" : "Navring \(version) is \(updates.installed == version ? "ready" : "available")."
+        }
         switch updates.status {
         case .idle: return "Version \(UpdateChecker.appVersion ?? "unknown")"
         case .checking: return "Checking…"

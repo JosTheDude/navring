@@ -55,7 +55,10 @@ import AppKit
         guard awake.needsStopBeforeQuit else { return .terminateNow }
         Task {
             let canQuit = await awake.stopBeforeQuit()
-            if !canQuit { Jobs.fail("Navring is still turning Keep Awake off. Quit again in a moment.") }
+            if !canQuit {
+                UpdateChecker.shared.isRestarting = false
+                Jobs.fail("Navring is still turning Keep Awake off. Quit again in a moment.")
+            }
             sender.reply(toApplicationShouldTerminate: canQuit)
         }
         return .terminateLater

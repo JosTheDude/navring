@@ -53,6 +53,8 @@ The Homebrew version skips steps 2 and 3 by removing the mark macOS puts on down
 
 </details>
 
+Navring tells you when a new version is out. Choose **Update now** under **Settings → General**, or **Update to Navring** in the menu bar menu, and it installs the new version and reopens. It never installs one by itself.
+
 <details>
 <summary><b>Try the beta</b></summary>
 
@@ -63,7 +65,7 @@ brew uninstall --cask navring   # if you have it; your settings stay
 brew install --cask JosTheDude/tap/navring@beta
 ```
 
-`brew upgrade --cask navring@beta` gets you newer betas, and the finished version once it is out. Navring also tells you about both while **Settings → General → Get beta updates** is on, which it is from your first beta.
+Navring then offers you newer betas, and the finished version once it is out, while **Settings → General → Get beta updates** is on. It is on from your first beta.
 
 </details>
 
@@ -190,7 +192,7 @@ Navring has no analytics and no servers of its own. It goes online for three thi
 | --- | --- | --- |
 | Song lyrics | [LRCLIB](https://lrclib.net) | After you agree. It sends the title, artist, album and length of the song that is playing. |
 | A website slice's icon | That website | Once, when you add the slice |
-| New versions | GitHub | Once a day. It downloads nothing, and you can turn it off in Settings. |
+| New versions | GitHub | It checks once a day, which you can turn off in Settings. It downloads a new version only when you choose to update. |
 
 **Clipboard history** is on by default and keeps items for 30 days, which you can change. It is stored in a folder only your account can read, but it is **not encrypted**. It skips anything a password manager marks as private. Time Machine leaves it out, but other backup apps may not. You can turn it off or exclude apps under **Settings → Clipboard**.
 

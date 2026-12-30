@@ -37,7 +37,10 @@ import AppKit
         add(menu, "Settings…", "gearshape", #selector(openSettings), key: ",")
 
         var running: [(String, String, Selector)] = []
-        if let version = UpdateChecker.shared.available { running.append(("Get Navring \(version)", "arrow.down.circle", #selector(getUpdate))) }
+        let updates = UpdateChecker.shared
+        if let version = updates.available, !updates.isInstalling {
+            running.append((updates.installed == version ? "Restart to Use Navring \(version)" : "Update to Navring \(version)", "arrow.down.circle", #selector(update)))
+        }
         if FocusManager.shared.isActive { running.append(("Turn Off Focus", "eye.slash", #selector(stopFocus))) }
         if AwakeController.shared.isActive {
             running.append(("Turn Off Keep Awake", "cup.and.saucer", #selector(stopAwake)))
@@ -151,8 +154,8 @@ import AppKit
         SettingsWindowController.open(pane: AppModule.creditsPane)
     }
 
-    @objc private func getUpdate() {
-        UpdateChecker.shared.openReleasePage()
+    @objc private func update() {
+        UpdateChecker.shared.update()
     }
 
     @objc private func quit() {
