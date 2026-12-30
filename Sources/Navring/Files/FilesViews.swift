@@ -26,8 +26,8 @@ struct RenameView: View {
                                 Image(systemName: "doc")
                                     .foregroundStyle(.secondary)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(plan.source.lastPathComponent).font(.callout)
-                                    Text(plan.target.lastPathComponent).font(.callout.weight(.semibold)).foregroundStyle(.primary)
+                                    Text(plan.source.lastPathComponent).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                                    Text(plan.target.lastPathComponent).font(.callout.weight(.semibold)).lineLimit(1).truncationMode(.middle)
                                 }
                                 Spacer()
                                 Image(systemName: "arrow.right").foregroundStyle(.secondary)
@@ -44,14 +44,13 @@ struct RenameView: View {
                 TextField("New name or pattern", text: $pattern)
                     .textFieldStyle(.roundedBorder)
                     .accessibilityLabel("New name or pattern")
-                Text(urls.count == 1 ? "Type the full new name, including its extension." : "Use {name}, {ext} and {n}. The extension is kept unless {ext} is in the pattern.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                if let error { Text(error).font(.caption).foregroundStyle(.orange) }
+                Text(urls.count == 1 ? "Type the full new name, including its extension." : "Use {name}, {ext} and {n}. The extension is kept unless {ext} is in the pattern.").hint()
+                if let error { Text(error).hint(.orange).transition(.row) }
             }
         } actions: {
             Button("Cancel") { close() }
             Button(plans.count == 1 ? "Rename" : "Rename \(plans.count) files") { apply() }
+                .buttonStyle(.toolPrimary)
                 .keyboardShortcut(.defaultAction)
                 .disabled(plans.isEmpty)
         }
@@ -235,14 +234,13 @@ struct OrganizeView: View {
         } controls: {
             VStack(alignment: .leading, spacing: 4) {
                 Text(folder.lastPathComponent).font(.headline)
-                Text("Folders and hidden files stay where they are. Only the files shown here move.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                if let error, !moves.isEmpty { Text(error).font(.caption).foregroundStyle(.orange) }
+                Text("Folders and hidden files stay where they are. Only the files shown here move.").hint()
+                if let error, !moves.isEmpty { Text(error).hint(.orange).transition(.row) }
             }
         } actions: {
             Button("Cancel") { close() }
             Button("Organize \(moves.count) files") { apply() }
+                .buttonStyle(.toolPrimary)
                 .keyboardShortcut(.defaultAction)
                 .disabled(moves.isEmpty || loading)
         }
@@ -383,10 +381,8 @@ struct UninstallView: View {
         } controls: {
             VStack(alignment: .leading, spacing: 4) {
                 Text(model.scan?.identity.name ?? model.appURL.deletingPathExtension().lastPathComponent).font(.headline)
-                Text("Anything that might belong to another app starts unticked. Ticked items move to the Trash, never away for good.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                if let error = model.error { Text(error).font(.caption).foregroundStyle(.orange) }
+                Text("Anything that might belong to another app starts unticked. Ticked items move to the Trash, never away for good.").hint()
+                if let error = model.error { Text(error).hint(.orange).transition(.row) }
             }
         } actions: {
             Button("Cancel") { close() }
@@ -396,6 +392,7 @@ struct UninstallView: View {
                 }
             }
             Button("Trash ticked items") { trash() }
+                .buttonStyle(.toolPrimary)
                 .keyboardShortcut(.defaultAction)
                 .disabled(model.loading || model.runningApp != nil || !model.candidates.contains(where: \.included))
         }
@@ -465,14 +462,13 @@ struct LeftoversView: View {
         } controls: {
             VStack(alignment: .leading, spacing: 4) {
                 Text("App leftovers").font(.headline)
-                Text("Everything starts unticked. Check names carefully before moving anything to the Trash.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                if let error { Text(error).font(.caption).foregroundStyle(.orange) }
+                Text("Everything starts unticked. Check names carefully before moving anything to the Trash.").hint()
+                if let error { Text(error).hint(.orange).transition(.row) }
             }
         } actions: {
             Button("Cancel") { close() }
             Button("Trash ticked items") { trash() }
+                .buttonStyle(.toolPrimary)
                 .keyboardShortcut(.defaultAction)
                 .disabled(loading || !candidates.contains(where: \.included))
         }

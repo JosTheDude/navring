@@ -7,17 +7,18 @@ struct MediaSheetHeader: View {
     let title: String
     let subtitle: String
     let symbol: String
+    @ObservedObject private var look = Look.shared
 
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: symbol)
                 .font(.title2.weight(.semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(look.accent.readableText)
                 .frame(width: 40, height: 40)
-                .background(Color.accentColor.gradient, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(look.accent.gradient, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.title3.weight(.semibold))
-                Text(subtitle).font(.callout).foregroundStyle(.secondary)
+                Text(subtitle).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
             Spacer()
         }
@@ -47,6 +48,7 @@ struct MediaFact: View {
                 .font(.callout.weight(.semibold))
                 .monospacedDigit()
                 .lineLimit(1)
+                .rolls(with: value)
             Text(label)
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -89,18 +91,16 @@ struct MediaTrimSplitView: View {
         } controls: {
             if mode == .split {
                 Label(model.cuts.isEmpty ? "Click the strip to move the playhead, then add a cut." : "Cuts make \(model.cuts.count + 1) parts. Click the strip to move the playhead, then add a cut.", systemImage: "scissors")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .hint()
             } else {
                 Label("Only the highlighted range is saved. The original stays untouched.", systemImage: "checkmark.shield")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .hint()
             }
         } actions: {
             Button("Cancel", role: .cancel) { close() }
                 .keyboardShortcut(.cancelAction)
             Button(mode == .trim ? "Save trimmed copy" : "Save parts") { run() }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.toolPrimary)
                 .keyboardShortcut(.defaultAction)
                 .disabled(!model.isReady || mode == .split && model.cuts.isEmpty)
         }
@@ -165,34 +165,22 @@ struct MediaGIFView: View {
             }
         } controls: {
             VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 16) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Size").font(.callout.weight(.medium))
-                        Picker("Size", selection: $maxDimension) {
-                            Text("320 px").tag(320.0)
-                            Text("480 px").tag(480.0)
-                            Text("640 px").tag(640.0)
-                            Text("800 px").tag(800.0)
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .frame(width: 300)
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Frame rate: \(Int(framesPerSecond)) fps").font(.callout.weight(.medium))
+                FlowRow(spacing: 20) {
+                    SlidingPicker(title: "Size", selection: $maxDimension, options: [320.0, 480, 640, 800].map { ($0, "\(Int($0)) px") })
+                    HStack(spacing: 10) {
+                        Text("\(Int(framesPerSecond)) fps").monospacedDigit().rolls(with: framesPerSecond).frame(width: 46, alignment: .leading)
                         Slider(value: $framesPerSecond, in: 5...24, step: 1) {
                             Text("Frame rate")
                         }
                         .labelsHidden()
-                        .frame(width: 190)
+                        .frame(width: 160)
                         .accessibilityLabel("GIF frame rate")
                     }
                     Toggle("Loop forever", isOn: $loopsForever)
                         .toggleStyle(.checkbox)
                 }
                 Text("The GIF keeps the video's orientation and length.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .hint()
             }
         } actions: {
             Button("Cancel", role: .cancel) { close() }.keyboardShortcut(.cancelAction)
@@ -204,7 +192,7 @@ struct MediaGIFView: View {
                 }
                 close()
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.toolPrimary)
             .keyboardShortcut(.defaultAction)
             .disabled(!model.isReady)
         }
@@ -235,9 +223,13 @@ struct MediaSpeedView: View {
                     Text("\(speed, format: .number.precision(.fractionLength(2)))×")
                         .font(.system(size: 44, weight: .semibold, design: .rounded))
                         .monospacedDigit()
+                        .rolls(with: speed)
                     Text(problem ?? (duration > 0 ? "New duration \(MediaFormatters.time(duration / speed))" : "Pitch is kept in the sound"))
-                        .font(.callout)
-                        .foregroundStyle(problem == nil ? Color.secondary : .orange)
+                        .hint(problem == nil ? .secondary : .orange)
+                        .multilineTextAlignment(.center)
+                        .monospacedDigit()
+                        .rolls(with: speed)
+                        .padding(.horizontal, 24)
                 }
                 Spacer()
             }
@@ -246,11 +238,11 @@ struct MediaSpeedView: View {
                 Slider(value: $speed, in: 0.5...2, step: 0.05) {
                     Text("Speed")
                 }
+                .labelsHidden()
                 .accessibilityLabel("Playback speed")
                 HStack(spacing: 8) {
                     ForEach([0.5, 1.25, 1.5, 2.0], id: \.self) { value in
-                        Button("\(value, format: .number.precision(.fractionLength(2)))×") { speed = value }
-                            .buttonStyle(.bordered)
+                        Button("\(value, format: .number.precision(.fractionLength(2)))×") { withAnimation(.snappy(duration: 0.28)) { speed = value } }
                             .controlSize(.small)
                     }
                 }
@@ -264,7 +256,7 @@ struct MediaSpeedView: View {
                 }
                 close()
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.toolPrimary)
             .keyboardShortcut(.defaultAction)
             .disabled(problem != nil)
         }
@@ -294,7 +286,8 @@ struct MediaCompressView: View {
     private let demoProbe: MediaProbe?
     @Environment(\.closeTool) private var close
 
-    init(sources: [URL], isAudio: Bool, demoProbe: MediaProbe? = nil) {
+    init(sources: [URL], isAudio: Bool, preset: VideoCompressPreset = .balanced, demoProbe: MediaProbe? = nil) {
+        _videoPreset = State(initialValue: preset)
         self.sources = sources
         self.isAudio = isAudio
         self.demoProbe = demoProbe
@@ -316,13 +309,16 @@ struct MediaCompressView: View {
                         Text(estimateLine)
                             .font(.title3.weight(.semibold))
                             .multilineTextAlignment(.center)
+                            .monospacedDigit()
+                            .fixedSize(horizontal: false, vertical: true)
+                            .rolls(with: estimateLine)
                             .padding(.horizontal, 24)
                         if !warningLine.isEmpty {
                             Label(warningLine, systemImage: "exclamationmark.triangle.fill")
-                                .font(.callout)
-                                .foregroundStyle(.orange)
+                                .hint(.orange)
                                 .multilineTextAlignment(.center)
                                 .padding(.horizontal, 24)
+                                .transition(.row)
                         }
                     }
                     if let probe {
@@ -331,23 +327,20 @@ struct MediaCompressView: View {
                             MediaFact(label: "Duration", value: MediaFormatters.time(probe.duration))
                             MediaFact(label: isAudio ? "Sound" : "Picture", value: factDetail(probe))
                         }
-                        .padding(.horizontal, 32)
+                        .padding(.horizontal, 20)
+                        .transition(.row)
                     }
                 }
-                Spacer()
+                Spacer(minLength: 20)
             }
+            .glides(with: warningLine)
+            .glides(with: probe == nil)
         } controls: {
             VStack(alignment: .leading, spacing: 12) {
                 if isAudio {
-                    Picker("Quality", selection: $audioPreset) {
-                        ForEach(AudioCompressPreset.allCases) { Text($0.title).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
+                    SlidingPicker(title: "Quality", selection: $audioPreset, options: AudioCompressPreset.allCases.map { ($0, $0.title) })
                 } else {
-                    Picker("Quality", selection: $videoPreset) {
-                        ForEach(VideoCompressPreset.allCases) { Text($0.title).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
+                    SlidingPicker(title: "Quality", selection: $videoPreset, options: VideoCompressPreset.allCases.map { ($0, $0.title) })
                 }
                 if isAudio ? audioPreset == .fit : videoPreset == .fit {
                     HStack {
@@ -358,9 +351,10 @@ struct MediaCompressView: View {
                             .multilineTextAlignment(.trailing)
                         Text("MB").foregroundStyle(.secondary)
                     }
+                    .transition(.row)
                 }
                 if !isAudio {
-                    HStack(spacing: 16) {
+                    FlowRow(spacing: 16) {
                         Picker("Resolution", selection: $resolution) {
                             Text("Source").tag(0.0)
                             Text("4K").tag(3840.0)
@@ -368,16 +362,17 @@ struct MediaCompressView: View {
                             Text("1080").tag(1080.0)
                             Text("640").tag(640.0)
                         }
-                        .frame(width: 300)
+                        .fixedSize()
                         Toggle("HEVC", isOn: $useHEVC)
                             .help("Smaller files on Macs that support HEVC")
                     }
                 }
             }
+            .glides(with: isAudio ? audioPreset == .fit : videoPreset == .fit)
         } actions: {
             Button("Cancel", role: .cancel) { close() }.keyboardShortcut(.cancelAction)
             Button(sources.count == 1 ? "Save compressed copy" : "Save compressed copies") { run() }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.toolPrimary)
                 .keyboardShortcut(.defaultAction)
                 .disabled(!canRun)
         }
@@ -479,7 +474,7 @@ struct MediaFramesView: View {
                         .font(.system(size: 42))
                         .foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("\(Int(count)) frames").font(.title2.weight(.semibold)).monospacedDigit()
+                        Text("\(Int(count)) frames").font(.title2.weight(.semibold)).monospacedDigit().rolls(with: count)
                         Text("Spread evenly across the video").font(.callout).foregroundStyle(.secondary)
                     }
                 }
@@ -495,11 +490,7 @@ struct MediaFramesView: View {
                     .labelsHidden()
                     .accessibilityLabel("Number of frames")
                 }
-                Picker("Format", selection: $format) {
-                    ForEach(StillImageFormat.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 180)
+                SlidingPicker(title: "Format", selection: $format, options: StillImageFormat.allCases.map { ($0, $0.title) })
             }
         } actions: {
             Button("Cancel", role: .cancel) { close() }.keyboardShortcut(.cancelAction)
@@ -510,7 +501,7 @@ struct MediaFramesView: View {
                 }
                 close()
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.toolPrimary)
             .keyboardShortcut(.defaultAction)
         }
         .onExitCommand { close() }
@@ -561,28 +552,21 @@ struct MediaCropView: View {
             }
         } controls: {
             VStack(alignment: .leading, spacing: 12) {
-                Picker("Aspect ratio", selection: $ratio) {
-                    ForEach(Ratio.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 300)
-                .onChange(of: ratio) { _, _ in applyRatio() }
+                SlidingPicker(title: "Aspect ratio", selection: $ratio, options: Ratio.allCases.map { ($0, $0.title) })
+                .onChange(of: ratio) { _, _ in withAnimation(.snappy(duration: 0.28)) { applyRatio() } }
 
-                HStack(spacing: 8) {
+                FlowRow(spacing: 14) {
                     pixelField("X", keyPath: \.minX)
                     pixelField("Y", keyPath: \.minY)
                     pixelField("Width", keyPath: \.width)
                     pixelField("Height", keyPath: \.height)
-                    Spacer()
-                    Text(model.problem ?? "Pixels in the displayed video")
-                        .font(.caption)
-                        .foregroundStyle(model.problem == nil ? Color.secondary : .orange)
                 }
+                Text(model.problem ?? "Pixels in the displayed video").hint(model.problem == nil ? .secondary : .orange)
             }
         } actions: {
             Button("Cancel", role: .cancel) { close() }.keyboardShortcut(.cancelAction)
             Button("Save cropped copy") { run() }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.toolPrimary)
                 .keyboardShortcut(.defaultAction)
                 .disabled(!model.isReady)
         }
@@ -635,8 +619,8 @@ struct MediaCropView: View {
             MediaCutoutShape(rect: rect)
                 .fill(Color.black.opacity(0.28), style: FillStyle(eoFill: true))
             Rectangle()
-                .stroke(Color.accentColor, lineWidth: 2)
-                .background(Rectangle().fill(Color.accentColor.opacity(0.08)))
+                .stroke(Look.shared.accent, lineWidth: 2)
+                .background(Rectangle().fill(Look.shared.accent.opacity(0.04)))
                 .frame(width: rect.width, height: rect.height)
                 .offset(x: rect.minX, y: rect.minY)
                 .gesture(DragGesture().onChanged { value in
@@ -669,8 +653,8 @@ struct MediaCropView: View {
                     moveCrop(dx: direction == .increment ? stepX : -stepX, dy: 0)
                 }
             Circle()
-                .fill(Color.accentColor)
-                .overlay(Circle().stroke(.white, lineWidth: 1.5))
+                .fill(Look.shared.accent)
+                .overlay(Circle().stroke(.black.opacity(0.45), lineWidth: 1.5))
                 .frame(width: 18, height: 18)
                 .offset(x: rect.maxX - 9, y: rect.maxY - 9)
                 .gesture(DragGesture().onChanged { value in
@@ -827,14 +811,15 @@ struct MediaJoinView: View {
                     }
                 }
                 .scrollContentBackground(.hidden)
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 10)
+                .buttonStyle(.borderless)
+                .glides(with: sources)
             }
         } controls: {
-            HStack {
+            FlowRow {
                 Button("Add files") { addFiles() }
                 Text(isAudio ? "Sound is joined in the shown order." : "Mixed sizes are letterboxed, never stretched.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .hint()
             }
         } actions: {
             Button("Cancel", role: .cancel) { close() }.keyboardShortcut(.cancelAction)
@@ -845,7 +830,7 @@ struct MediaJoinView: View {
                 }
                 close()
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.toolPrimary)
             .keyboardShortcut(.defaultAction)
             .disabled(sources.count < 2)
         }

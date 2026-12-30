@@ -73,24 +73,21 @@ struct CropToolView: View {
             }
         } controls: {
             VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Picker("Ratio", selection: $aspect) {
-                        ForEach(CropAspect.allCases) { Text($0.title).tag($0) }
-                    }
-                    .frame(width: 250)
+                FlowRow(spacing: 8) {
+                    SlidingPicker(title: "Ratio", selection: $aspect, options: CropAspect.allCases.map { ($0, $0.title) })
                     Button("Rotate right") { rotate() }
                     Button("Flip horizontal") { flip(horizontal: true) }
                     Button("Flip vertical") { flip(horizontal: false) }
                     Button("Reset crop") { resetCrop() }
                 }
-                if let error { Text(error).foregroundStyle(.orange) }
-                Text("Drag to move or resize. Arrow keys move, Option+arrows resize, Shift makes bigger steps.")
-                    .foregroundStyle(.secondary)
+                if let error { Text(error).hint(.orange) }
+                Text("Drag to move or resize. Arrow keys move, Option+arrows resize, Shift makes bigger steps.").hint()
             }
         } actions: {
             Button("Copy cropped image") { copyOutput() }
                 .keyboardShortcut("c", modifiers: .command)
             Button("Save copy") { save() }
+                .buttonStyle(.toolPrimary)
                 .keyboardShortcut("s", modifiers: .command)
         }
         .task { await load() }
@@ -202,13 +199,13 @@ struct AnnotateToolView: View {
             }
         } controls: {
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 12) {
+                FlowRow(spacing: 16) {
                     Picker("Tool", selection: $tool) {
                         ForEach(AnnotationKind.allCases) { kind in
                             Label(kind.title, systemImage: kind.symbol).tag(kind)
                         }
                     }
-                    .frame(width: 185)
+                    .fixedSize()
                     LabeledColorButton(title: "Colour", selection: $color)
                     HStack {
                         Text("Width")
@@ -218,9 +215,10 @@ struct AnnotateToolView: View {
                         TextField("Text", text: $textToPlace)
                             .frame(width: 170)
                             .accessibilityLabel("Text to place")
+                            .transition(.row)
                     }
                 }
-                HStack {
+                FlowRow(spacing: 8) {
                     Button("Add in centre") { addCentreAnnotation() }
                     Button("Undo") { document.undo() }
                         .keyboardShortcut("z", modifiers: .command)
@@ -230,17 +228,17 @@ struct AnnotateToolView: View {
                         .disabled(!document.canRedo)
                     Button("Delete selected") { document.deleteSelected() }
                         .disabled(document.selectedID == nil)
-                    Spacer()
-                    Text("Arrow keys move, Option+arrows resize, [ and ] select, Delete removes.")
-                        .foregroundStyle(.secondary)
                 }
-                if let error { Text(error).foregroundStyle(.orange) }
+                Text("Arrow keys move, Option+arrows resize, [ and ] select, Delete removes.").hint()
+                if let error { Text(error).hint(.orange) }
             }
+            .glides(with: tool == .text)
         } actions: {
             Button("Copy image") { copyOutput() }
                 .keyboardShortcut("c", modifiers: .command)
                 .disabled(image == nil)
             Button("Save copy") { save() }
+                .buttonStyle(.toolPrimary)
                 .keyboardShortcut("s", modifiers: .command)
                 .disabled(image == nil)
         }
@@ -332,21 +330,20 @@ struct RedactToolView: View {
                     .frame(width: 245)
             }
         } controls: {
-            HStack {
-                Picker("New boxes", selection: $style) {
-                    ForEach(RedactionStyle.allCases) { Text($0.title).tag($0) }
+            VStack(alignment: .leading, spacing: 10) {
+                FlowRow {
+                    SlidingPicker(title: "New boxes", selection: $style, options: RedactionStyle.allCases.map { ($0, $0.title) })
+                    Button("Add area") { addCentreRegion() }
                 }
-                .frame(width: 210)
-                Button("Add area") { addCentreRegion() }
-                Text("Drag to cover details. Arrow keys move, Option+arrows resize, [ and ] select.")
-                    .foregroundStyle(.secondary)
-                if let error { Text(error).foregroundStyle(.orange) }
+                Text("Drag to cover details. Arrow keys move, Option+arrows resize, [ and ] select.").hint()
+                if let error { Text(error).hint(.orange) }
             }
         } actions: {
             Button("Copy redacted image") { copyOutput() }
                 .keyboardShortcut("c", modifiers: .command)
                 .disabled(activeRegions.isEmpty)
             Button("Save copy") { save() }
+                .buttonStyle(.toolPrimary)
                 .keyboardShortcut("s", modifiers: .command)
                 .disabled(activeRegions.isEmpty)
         }
@@ -397,7 +394,7 @@ struct RedactionList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Areas").font(.headline).padding(.top, 30)
+            Text("Areas").font(.headline).padding(.top, 12)
             if regions.isEmpty {
                 Text("No areas yet")
                     .foregroundStyle(.secondary)
@@ -415,18 +412,19 @@ struct RedactionList: View {
                             if !region.text.isEmpty, region.text != region.kind.title {
                                 Text(region.text).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                             }
-                            Picker("Style", selection: $region.style) {
-                                ForEach(RedactionStyle.allCases) { Text($0.title).tag($0) }
-                            }
-                            .pickerStyle(.segmented)
-                            .labelsHidden()
+                            SlidingPicker(title: "Style", selection: $region.style, options: RedactionStyle.allCases.map { ($0, $0.title) }, showsTitle: false)
                         }
                         .padding(.vertical, 3)
                     }
                 }
+                .scrollContentBackground(.hidden)
+                .buttonStyle(.tool)
+                .controlSize(.small)
             }
         }
+        .frame(maxHeight: .infinity, alignment: .top)
         .padding(.horizontal, 10)
+        .glides(with: regions.map(\.id))
     }
 }
 
@@ -466,32 +464,33 @@ struct ShareSafelyToolView: View {
                     .frame(width: 275)
             }
         } controls: {
-            HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 10) {
                 if analyzing {
-                    ProgressView().controlSize(.small)
-                    Text("Looking for private details")
+                    HStack {
+                        ProgressView().controlSize(.small)
+                        Text("Looking for private details")
+                    }
                 } else if scanFailed {
-                    Text(error ?? "The check failed, so nothing was verified.")
-                        .foregroundStyle(.orange)
+                    Text(error ?? "The check failed, so nothing was verified.").hint(.orange)
                 } else {
                     Text(regions.isEmpty ? "No private details found. The copy still leaves out location and camera info." : "\(regions.count) possible details found")
-                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Picker("New boxes", selection: $style) {
-                    ForEach(RedactionStyle.allCases) { Text($0.title).tag($0) }
+                FlowRow {
+                    SlidingPicker(title: "New boxes", selection: $style, options: RedactionStyle.allCases.map { ($0, $0.title) })
+                    Button("Add area") { addCentreRegion() }
+                    Button("Scan again") { Task { await analyze(force: true) } }
                 }
-                .frame(width: 210)
-                Button("Add area") { addCentreRegion() }
-                Button("Scan again") { Task { await analyze(force: true) } }
-                Text("Arrow keys move, Option+arrows resize, [ and ] select.")
-                    .foregroundStyle(.secondary)
-                if let error, !scanFailed { Text(error).foregroundStyle(.orange) }
+                Text("Arrow keys move, Option+arrows resize, [ and ] select.").hint()
+                if let error, !scanFailed { Text(error).hint(.orange) }
             }
+            .glides(with: analyzing)
         } actions: {
             Button(scanFailed ? "Copy redacted image" : "Copy safe image") { copyOutput() }
                 .keyboardShortcut("c", modifiers: .command)
                 .disabled(!canExport)
             Button(scanFailed ? "Save redacted copy" : "Save safe copy") { save() }
+                .buttonStyle(.toolPrimary)
                 .keyboardShortcut("s", modifiers: .command)
                 .disabled(!canExport)
         }

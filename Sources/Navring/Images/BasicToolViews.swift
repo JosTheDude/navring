@@ -56,22 +56,25 @@ struct CompressToolView: View {
                     Text("Quality")
                     Slider(value: $quality, in: 0.05...1)
                         .accessibilityLabel("JPEG quality")
-                    Text("\(Int(quality * 100))%").frame(width: 42, alignment: .trailing)
+                    Text("\(Int(quality * 100))%").monospacedDigit().rolls(with: Int(quality * 100)).frame(width: 42, alignment: .trailing)
                 }
-                HStack {
-                    Text("Largest side")
-                    TextField("Pixels", text: $maxPixels)
-                        .frame(width: 90)
-                        .accessibilityLabel("Largest side in pixels")
-                    Text("Target MB")
-                    TextField("Optional", text: $targetMB)
-                        .frame(width: 90)
-                        .accessibilityLabel("Target size in megabytes")
-                    if targetBytes != nil { Text("Target wins over quality").foregroundStyle(.secondary) }
+                FlowRow {
+                    HStack {
+                        Text("Largest side")
+                        TextField("Pixels", text: $maxPixels)
+                            .frame(width: 90)
+                            .accessibilityLabel("Largest side in pixels")
+                    }
+                    HStack {
+                        Text("Target MB")
+                        TextField("Optional", text: $targetMB)
+                            .frame(width: 90)
+                            .accessibilityLabel("Target size in megabytes")
+                    }
+                    if targetBytes != nil { Text("Target wins over quality").foregroundStyle(.secondary).transition(.row) }
                 }
-                HStack {
+                FlowRow {
                     if let url = urls.first, fileSize(url) > 0 { Text("Now \(byteString(fileSize(url)))") }
-                    Spacer()
                     if compressedBytes > 0 {
                         Text("New \(byteString(compressedBytes))")
                             .fontWeight(.semibold)
@@ -79,15 +82,19 @@ struct CompressToolView: View {
                         if compressedQuality > 0 { Text("quality \(Int(compressedQuality * 100))%").foregroundStyle(.secondary) }
                     }
                 }
-                if let settingsError { Text(settingsError).foregroundStyle(.orange) }
-                else if let error { Text(error).foregroundStyle(.orange) }
+                .monospacedDigit()
+                .rolls(with: compressedBytes)
+                if let problem = settingsError ?? error { Text(problem).hint(.orange).transition(.row) }
             }
+            .glides(with: settingsError ?? error)
+            .glides(with: targetBytes != nil)
         } actions: {
             Button("Copy compressed image") {
                 if let compressedImage { copyImage(compressedImage) }
             }
             .disabled(compressedImage == nil)
             Button("Save copy") { save() }
+                .buttonStyle(.toolPrimary)
                 .keyboardShortcut("s", modifiers: .command)
                 .disabled(image == nil || settingsError != nil)
         }
@@ -183,7 +190,7 @@ struct ConvertPDFToolView: View {
                 ForEach(ordered, id: \.self) { url in
                     HStack {
                         PDFPageThumbnail(url: url)
-                        Text(url.lastPathComponent).lineLimit(1)
+                        Text(url.lastPathComponent).lineLimit(1).truncationMode(.middle)
                         Spacer()
                         Button("Move up") { move(url, offset: -1) }
                             .disabled(ordered.first == url)
@@ -194,17 +201,19 @@ struct ConvertPDFToolView: View {
                 }
                 .onMove { indices, offset in ordered.move(fromOffsets: indices, toOffset: offset) }
             }
-            .frame(minHeight: 320)
+            .scrollContentBackground(.hidden)
+            .buttonStyle(.tool)
+            .glides(with: ordered)
         } controls: {
-            Text("Pages are written in this order. Drag rows or use the move buttons.")
-                .foregroundStyle(.secondary)
+            Text("Pages are written in this order. Drag rows or use the move buttons.").hint()
         } actions: {
             Button("Save PDF") {
                 let urls = ordered
                 Jobs.run("Make PDF") { progress in try await ImageEngine.convertToPDF(urls: urls, progress: progress) }
                 closeTool()
             }
-            .keyboardShortcut("s", modifiers: .command)
+            .buttonStyle(.toolPrimary)
+                .keyboardShortcut("s", modifiers: .command)
             .disabled(ordered.isEmpty)
         }
         .onExitCommand { closeTool() }
@@ -235,20 +244,12 @@ struct ResizeExactToolView: View {
         ToolLayout {
             ImagePreview(image: image)
         } controls: {
-            HStack {
+            FlowRow(spacing: 20) {
                 Stepper("Width \(width)", value: $width, in: 1...20000)
                     .accessibilityLabel("Width in pixels")
                 Stepper("Height \(height)", value: $height, in: 1...20000)
                     .accessibilityLabel("Height in pixels")
-                Picker("Fit", selection: $mode) {
-                    Text("Fit").tag(ResizeMode.fit)
-                    Text("Fill").tag(ResizeMode.fill)
-                    Text("Stretch").tag(ResizeMode.stretch)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .accessibilityLabel("Resize mode")
-                .frame(width: 230)
+                SlidingPicker(title: "Resize mode", selection: $mode, options: [(.fit, "Fit"), (.fill, "Fill"), (.stretch, "Stretch")], showsTitle: false)
             }
         } actions: {
             Button("Save copy") {
@@ -257,7 +258,8 @@ struct ResizeExactToolView: View {
                 }
                 closeTool()
             }
-            .keyboardShortcut("s", modifiers: .command)
+            .buttonStyle(.toolPrimary)
+                .keyboardShortcut("s", modifiers: .command)
         }
         .task {
             if image == nil, let first = urls.first { image = try? await loadImageAsync(first) }
@@ -283,16 +285,19 @@ struct BackgroundRemoveToolView: View {
         ToolLayout {
             ImagePreview(image: cutout ?? source, message: "Removing background…")
         } controls: {
-            HStack {
-                if cutout == nil { ProgressView().controlSize(.small); Text("Finding the foreground") }
-                else { Text("Transparent PNG ready") }
-                if let error { Text(error).foregroundStyle(.orange) }
+            FlowRow {
+                if error != nil {}
+                else if cutout == nil { ProgressView().controlSize(.small); Text("Finding the foreground") }
+                else { Text("Transparent PNG ready").transition(.row) }
+                if let error { Text(error).hint(.orange) }
             }
+            .glides(with: cutout == nil)
         } actions: {
             Button("Copy cutout") { if let cutout { copyImage(cutout) } }
                 .keyboardShortcut("c", modifiers: .command)
                 .disabled(cutout == nil)
             Button("Save PNG") { save() }
+                .buttonStyle(.toolPrimary)
                 .keyboardShortcut("s", modifiers: .command)
                 .disabled(cutout == nil)
         }
@@ -348,7 +353,7 @@ struct BackgroundAddToolView: View {
             ImagePreview(image: output ?? image)
         } controls: {
             VStack(alignment: .leading, spacing: 10) {
-                HStack {
+                FlowRow(spacing: 16) {
                     LabeledColorButton(title: "Background", selection: $color)
                     Toggle("Gradient", isOn: $useGradient)
                     LabeledColorButton(title: "Gradient end", selection: $gradientColor).disabled(!useGradient)
@@ -356,7 +361,7 @@ struct BackgroundAddToolView: View {
                 HStack {
                     Text("Padding")
                     Slider(value: $padding, in: 0...240).accessibilityLabel("Padding")
-                    Text("\(Int(padding)) px").frame(width: 54, alignment: .trailing)
+                    Text("\(Int(padding)) px").monospacedDigit().rolls(with: Int(padding)).frame(width: 54, alignment: .trailing)
                 }
                 HStack {
                     Text("Shadow")
@@ -368,6 +373,7 @@ struct BackgroundAddToolView: View {
             Button("Copy image") { copyOutput() }.disabled(image == nil)
                 .keyboardShortcut("c", modifiers: .command)
             Button("Save PNG") { save() }
+                .buttonStyle(.toolPrimary)
                 .keyboardShortcut("s", modifiers: .command)
                 .disabled(image == nil)
         }
@@ -453,28 +459,25 @@ struct CollageToolView: View {
         ToolLayout {
             ImagePreview(image: output, message: "Making collage…")
         } controls: {
-            HStack(spacing: 16) {
+            FlowRow(spacing: 18) {
                 Picker("Layout", selection: $layout) {
                     ForEach(CollageLayout.allCases) { Text($0.title).tag($0) }
                 }
-                .frame(width: 210)
+                .fixedSize()
                 HStack {
                     Text("Spacing")
-                    Slider(value: $spacing, in: 0...120).accessibilityLabel("Spacing")
-                    Text("\(Int(spacing)) px").frame(width: 52, alignment: .trailing)
+                    Slider(value: $spacing, in: 0...120).frame(width: 150).accessibilityLabel("Spacing")
+                    Text("\(Int(spacing)) px").monospacedDigit().rolls(with: Int(spacing)).frame(width: 52, alignment: .trailing)
                 }
                 LabeledColorButton(title: "Background", selection: $background)
-                Picker("Format", selection: $format) {
-                    Text("JPG").tag(ImageFormat.jpg)
-                    Text("PNG").tag(ImageFormat.png)
-                }
-                .frame(width: 130)
+                SlidingPicker(title: "Format", selection: $format, options: [(.jpg, "JPG"), (.png, "PNG")])
             }
         } actions: {
             Button("Copy collage") { copyCollage() }
                 .keyboardShortcut("c", modifiers: .command)
                 .disabled(urls.count < 2)
             Button("Save copy") { save() }
+                .buttonStyle(.toolPrimary)
                 .keyboardShortcut("s", modifiers: .command)
                 .disabled(urls.count < 2)
         }
@@ -568,19 +571,29 @@ struct ReadQRToolView: View {
             VStack(alignment: .leading, spacing: 8) {
                 if values.isEmpty {
                     Text(error ?? (image == nil ? "Reading code…" : "No code found"))
-                        .foregroundStyle(error == nil ? Color.secondary : Color.orange)
+                        .hint(error == nil ? .secondary : .orange)
                 } else {
-                    ForEach(values, id: \.self) { value in
-                        HStack {
-                            Text(value).textSelection(.enabled).lineLimit(2)
-                            Spacer()
-                            Button("Copy") { copyTextToPasteboard(value) }
+                    // A picture can hold any number of codes
+                    ScrollView {
+                        VStack(spacing: 8) {
+                            ForEach(values, id: \.self) { value in
+                                HStack {
+                                    Text(value).textSelection(.enabled).lineLimit(2)
+                                    Spacer()
+                                    Button("Copy") { copyTextToPasteboard(value) }
+                                }
+                            }
                         }
                     }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(maxHeight: 160)
+                    .transition(.row)
                 }
             }
+            .glides(with: values)
         } actions: {
             Button("Copy all") { copyTextToPasteboard(values.joined(separator: "\n")) }
+                .buttonStyle(.toolPrimary)
                 .keyboardShortcut("c", modifiers: .command)
                 .disabled(values.isEmpty)
         }
@@ -623,22 +636,22 @@ struct CopyTextToolView: View {
                 TextEditor(text: $text)
                     .font(.body)
                     .padding(10)
-                    .frame(minWidth: 300)
+                    .scrollContentBackground(.hidden)
+                    .frame(minWidth: 240)
                     .accessibilityLabel("Recognized text")
             }
         } controls: {
-            HStack {
+            FlowRow {
                 Text(text.isEmpty ? (error ?? "Recognizing text…") : "\(text.count) characters")
                     .foregroundStyle(error == nil ? Color.secondary : Color.orange)
-                Spacer()
-                Text("Edit before copying if recognition missed a character")
-                    .foregroundStyle(.secondary)
+                Text("Edit before copying if recognition missed a character").hint()
             }
         } actions: {
             Button("Copy text") { copyTextToPasteboard(text) }
                 .keyboardShortcut("c", modifiers: .command)
                 .disabled(text.isEmpty)
             Button("Save text") { saveText() }
+                .buttonStyle(.toolPrimary)
                 .keyboardShortcut("s", modifiers: .command)
                 .disabled(text.isEmpty)
         }

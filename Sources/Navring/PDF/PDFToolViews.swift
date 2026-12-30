@@ -68,12 +68,14 @@ struct MergePDFView: View {
                 }
             }
             .scrollContentBackground(.hidden)
+            .buttonStyle(.tool)
+            .glides(with: urls)
         } controls: {
             Text("Pages follow this order. Drag to change it, or select one and press Command-Up or Command-Down.")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .hint()
         } actions: {
             Button("Cancel", role: .cancel) { close() }
-            Button("Merge copy") { merge() }.keyboardShortcut(.defaultAction)
+            Button("Merge copy") { merge() }.buttonStyle(.toolPrimary).keyboardShortcut(.defaultAction)
         }
         .onExitCommand { close() }
     }
@@ -190,26 +192,27 @@ struct OrganizePDFView: View {
                         }
                     }
                     .padding(16)
+                    .glides(with: pages.map(\.id))
+                    .glides(with: pages.map(\.rotation))
                 }
                 .onAppear { gridWidth = geometry.size.width }
                 .onChange(of: geometry.size.width) { _, newWidth in gridWidth = newWidth }
             }
         } controls: {
             VStack(alignment: .leading, spacing: 7) {
-                HStack(spacing: 10) {
-                    Text("\(pages.count) pages")
-                    Spacer()
+                FlowRow(spacing: 8) {
+                    Text("\(pages.count) pages").monospacedDigit().rolls(with: pages.count)
                     Button("Move left") { moveSelected(by: -1) }.keyboardShortcut(.leftArrow, modifiers: .command).disabled(selection == nil)
                     Button("Move right") { moveSelected(by: 1) }.keyboardShortcut(.rightArrow, modifiers: .command).disabled(selection == nil)
                     Button("Rotate right") { rotateSelected() }.keyboardShortcut("r", modifiers: .command).disabled(selection == nil)
                     Button("Delete page", role: .destructive) { deleteSelected() }.keyboardShortcut(.delete, modifiers: []).disabled(selection == nil || pages.count <= 1)
                 }
                 Text("Select a thumbnail, then drag it or use the buttons. Arrow keys move through thumbnails; Command-Left and Command-Right reorder.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .hint()
             }
         } actions: {
             Button("Cancel", role: .cancel) { close() }
-            Button("Save copy") { save() }.keyboardShortcut(.defaultAction)
+            Button("Save copy") { save() }.buttonStyle(.toolPrimary).keyboardShortcut(.defaultAction)
         }
         .onExitCommand { close() }
     }
@@ -294,13 +297,7 @@ struct SplitPDFView: View {
     var body: some View {
         ToolLayout {
             VStack(alignment: .leading, spacing: 18) {
-                Picker("Split by", selection: $mode) {
-                    Text("Every page").tag(0)
-                    Text("Every few pages").tag(1)
-                    Text("Ranges").tag(2)
-                    Text("Pages I choose").tag(3)
-                }
-                .pickerStyle(.segmented)
+                SlidingPicker(title: "Split by", selection: $mode, options: [(0, "Every page"), (1, "Every few pages"), (2, "Ranges"), (3, "Pages I choose")], showsTitle: false)
 
                 Group {
                     switch mode {
@@ -321,15 +318,18 @@ struct SplitPDFView: View {
                     }
                 }
                 .frame(maxWidth: 430, alignment: .leading)
-                Spacer()
+                .transition(.row)
+                Spacer(minLength: 0)
             }
-            .padding(28)
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .glides(with: mode)
         } controls: {
             Text(problem ?? "The original stays untouched. Groups are written into a new folder next to it.")
-                .font(.callout).foregroundStyle(problem == nil ? Color.secondary : .orange)
+                .hint(problem == nil ? .secondary : .orange)
         } actions: {
             Button("Cancel", role: .cancel) { close() }
-            Button("Split copy") { split() }.keyboardShortcut(.defaultAction)
+            Button("Split copy") { split() }.buttonStyle(.toolPrimary).keyboardShortcut(.defaultAction)
         }
         .onExitCommand { close() }
     }
@@ -361,20 +361,19 @@ struct CompressPDFView: View {
     var body: some View {
         ToolLayout {
             VStack(alignment: .leading, spacing: 14) {
-                Picker("Quality", selection: $quality) {
-                    ForEach(PDFCompressQuality.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.radioGroup)
-                Text(qualityText).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                Spacer()
+                SlidingPicker(title: "Quality", selection: $quality, options: PDFCompressQuality.allCases.map { ($0, $0.title) })
+                Text(qualityText).hint()
+                Spacer(minLength: 0)
             }
-            .padding(28)
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .glides(with: quality)
         } controls: {
             Text("Text stays selectable. If a copy would be larger, nothing is saved.")
-                .font(.callout).foregroundStyle(.secondary)
+                .hint()
         } actions: {
             Button("Cancel", role: .cancel) { close() }
-            Button("Compress copy") { compress() }.keyboardShortcut(.defaultAction)
+            Button("Compress copy") { compress() }.buttonStyle(.toolPrimary).keyboardShortcut(.defaultAction)
         }
         .onExitCommand { close() }
     }
@@ -416,12 +415,12 @@ struct PageNumbersPDFView: View {
                 Stepper("Start at \(startAt)", value: $startAt, in: 0...9999)
             }
             .formStyle(.grouped)
-            .padding(10)
+            .scrollContentBackground(.hidden)
         } controls: {
-            Text("Numbers are flattened into the new copy.").font(.callout).foregroundStyle(.secondary)
+            Text("Numbers are flattened into the new copy.").hint()
         } actions: {
             Button("Cancel", role: .cancel) { close() }
-            Button("Add numbers") { save() }.keyboardShortcut(.defaultAction)
+            Button("Add numbers") { save() }.buttonStyle(.toolPrimary).keyboardShortcut(.defaultAction)
         }
         .onExitCommand { close() }
     }
@@ -494,7 +493,7 @@ struct SignPDFView: View {
         } controls: {
             VStack(alignment: .leading, spacing: 10) {
                 if editingSignature {
-                    HStack(alignment: .top, spacing: 14) {
+                    FlowRow(spacing: 14) {
                         SignatureCapture(ink: $draft)
                             .frame(width: 280, height: 112)
                             .accessibilityLabel("Draw your signature")
@@ -502,7 +501,7 @@ struct SignPDFView: View {
                             Text("Draw or type your signature once").font(.headline)
                             Text("It is stored on this Mac with owner-only permissions.")
                                 .font(.caption).foregroundStyle(.secondary)
-                            HStack {
+                            FlowRow(spacing: 8) {
                                 TextField("Or type your name", text: $typedName)
                                     .textFieldStyle(.roundedBorder).frame(width: 190)
                                     .onChange(of: typedName) { draft = PDFSignEngine.typedInk(typedName) }
@@ -511,17 +510,16 @@ struct SignPDFView: View {
                                 if !ink.isEmpty { Button("Keep the old one") { editingSignature = false } }
                             }
                         }
-                        Spacer()
                     }
+                    .transition(.row)
                 }
-                HStack(spacing: 12) {
+                FlowRow(spacing: 8) {
                     if !editingSignature {
                         Image(nsImage: PDFSignEngine.image(of: ink, size: CGSize(width: 126, height: 50)))
                             .resizable().scaledToFit().frame(width: 126, height: 50)
                             .background(.white, in: RoundedRectangle(cornerRadius: 6))
                         Button("Add signature") { controller.add(.signature, ink: ink) }
                         Button("Redraw") { editingSignature = true; typedName = ""; draft = SignatureInk(strokes: []) }
-                        Divider().frame(height: 22)
                     }
                     TextField("Text to add", text: $customText)
                         .textFieldStyle(.roundedBorder).frame(width: 150)
@@ -529,7 +527,7 @@ struct SignPDFView: View {
                     Button("Add date") { controller.add(.date, ink: ink, text: Date().formatted(date: .abbreviated, time: .omitted)) }
                     Button("Add tick") { controller.add(.tick, ink: ink) }
                 }
-                HStack(spacing: 10) {
+                FlowRow(spacing: 8) {
                     Button { controller.movePage(by: -1) } label: { Image(systemName: "chevron.left") }
                         .accessibilityLabel("Previous page")
                         .disabled(!controller.canGoToPreviousPage)
@@ -537,18 +535,18 @@ struct SignPDFView: View {
                     Button { controller.movePage(by: 1) } label: { Image(systemName: "chevron.right") }
                         .accessibilityLabel("Next page")
                         .disabled(!controller.canGoToNextPage)
-                    Divider().frame(height: 18)
                     Button("Smaller") { controller.resizeSelection(factor: 0.85) }.disabled(!controller.canDeleteSelection)
                     Button("Larger") { controller.resizeSelection(factor: 1.18) }.disabled(!controller.canDeleteSelection)
                     Button("Delete selected") { controller.deleteSelection() }.disabled(!controller.canDeleteSelection)
-                    Text("Drag items to place them. Click form fields to fill them.")
-                        .font(.caption).foregroundStyle(.secondary)
                 }
-                if let problem { Text(problem).font(.caption).foregroundStyle(.orange) }
+                Text("Drag items to place them. Click form fields to fill them.").hint()
+                if let problem { Text(problem).hint(.orange).transition(.row) }
             }
+            .glides(with: editingSignature)
+            .glides(with: problem)
         } actions: {
             Button("Cancel", role: .cancel) { close() }
-            Button("Save signed copy") { Task { await save() } }.keyboardShortcut(.defaultAction).disabled(saving)
+            Button("Save signed copy") { Task { await save() } }.buttonStyle(.toolPrimary).keyboardShortcut(.defaultAction).disabled(saving)
         }
         .onExitCommand { close() }
         .onAppear {
@@ -613,15 +611,17 @@ struct PasswordPDFView: View {
             if mode == .lock {
                 SecureField("Repeat password", text: $confirmation).textFieldStyle(.roundedBorder).accessibilityLabel("Repeat password")
             }
-            if let problem { Text(problem).font(.caption).foregroundStyle(.orange) }
+            if let problem { Text(problem).hint(.orange).transition(.row) }
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { close() }
-                Button(buttonTitle) { submit() }.keyboardShortcut(.defaultAction).disabled(password.isEmpty)
+                Button(buttonTitle) { submit() }.buttonStyle(.toolPrimary).keyboardShortcut(.defaultAction).disabled(password.isEmpty)
             }
         }
+        .buttonStyle(.tool)
         .padding(24)
         .frame(width: 390)
+        .glides(with: problem)
         .onExitCommand { close() }
     }
 

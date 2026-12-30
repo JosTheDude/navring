@@ -268,7 +268,7 @@ struct MediaTimelineView: View {
     var body: some View {
         VStack(spacing: 8) {
             if let problem = model.problem {
-                Label(problem, systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(.orange)
+                Label(problem, systemImage: "exclamationmark.triangle.fill").hint(.orange)
             }
             if model.kind == .filmstrip { preview }
             GeometryReader { geometry in
@@ -312,17 +312,19 @@ struct MediaTimelineView: View {
                         .disabled(model.cuts.isEmpty)
                 }
             }
+            .buttonStyle(.tool)
             .controlSize(.small)
 
             if !showCuts {
-                HStack(spacing: 12) {
+                FlowRow {
                     exactTimeField("Start", value: $model.start)
                     exactTimeField("End", value: $model.end)
-                    Spacer()
                     Text("Drag handles, or focus one and use arrow keys. Shift moves faster.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .onAppear { model.clampRange() }
@@ -393,7 +395,7 @@ struct MediaTimelineView: View {
                     for (index, value) in model.waveform.enumerated() {
                         let height = max(2, size.height * 0.82 * value)
                         let rect = CGRect(x: CGFloat(index) * step, y: (size.height - height) / 2, width: max(1, step * 0.72), height: height)
-                        context.fill(Path(roundedRect: rect, cornerRadius: 1.5), with: .color(Color(red: 0.43, green: 0.75, blue: 1.0)))
+                        context.fill(Path(roundedRect: rect, cornerRadius: 1.5), with: .color(Look.shared.accent.opacity(0.8)))
                     }
                 }
                 .padding(.horizontal, 4)
@@ -421,8 +423,8 @@ struct MediaTimelineView: View {
     private func handle(isStart: Bool, width: CGFloat) -> some View {
         let seconds = isStart ? model.start : model.end
         return RoundedRectangle(cornerRadius: 4, style: .continuous)
-            .fill(Color.accentColor)
-            .overlay(RoundedRectangle(cornerRadius: 4).stroke(.white.opacity(0.8), lineWidth: 1))
+            .fill(Look.shared.accent)
+            .overlay(RoundedRectangle(cornerRadius: 4).stroke(.black.opacity(0.4), lineWidth: 1))
             .frame(width: 12, height: 76)
             .offset(x: x(for: seconds, width: width) - 6, y: 0)
             .gesture(DragGesture(minimumDistance: 0).onChanged { value in

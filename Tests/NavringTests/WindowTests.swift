@@ -50,4 +50,60 @@ import Testing
         #expect(abs(settledHeight(window) - size.height) < 1)
         #expect(abs(window.frame.width - size.width) < 1)
     }
+
+    /// An invisible window that is laid out like one on screen.
+    private func open(_ view: AnyView, size: CGSize) -> EscapableWindow {
+        let window = ToolWindow.make("Test", size: size, resizable: true, view)
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        window.orderBack(nil)
+        return window
+    }
+
+    private func settle(_ seconds: Double = 0.06) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+
+    /// Rows that didn't wrap used to push the buttons out of these windows.
+    @Test(arguments: ["media-", "images-", "pdf-", "files-"]) func everyToolFitsItsWindowEvenAtItsNarrowest(module: String) {
+        let skipped = ["files-float", "files-settings", "pdf-password", "pdf-unlock", "pdf-openlocked"] // panels and fixed windows
+        let tools = Registry.modules.flatMap { $0.snapshots }.filter { $0.name.hasPrefix(module) }
+        #expect(!tools.isEmpty)
+        for tool in tools where !skipped.contains(where: tool.name.hasPrefix) {
+            let window = ToolWindow.make("Test", size: tool.size, resizable: true, tool.view())
+            settle()
+            for width in [tool.size.width, tool.size.width * 0.7] {
+                // As small as a person could drag it
+                window.setContentSize(CGSize(width: width, height: window.contentMinSize.height))
+                settle()
+                #expect(window.need > 0 && window.contentLayoutRect.height >= window.need - 1, "\(tool.name) needs \(window.need) of \(window.contentLayoutRect.height) at \(width)")
+                let wanted = NSHostingController(rootView: tool.view()).sizeThatFits(in: CGSize(width: width, height: 2000)).width
+                #expect(wanted <= width + 1, "\(tool.name) wants \(wanted) of \(width)")
+            }
+            window.close()
+        }
+    }
+
+    private final class Rows: ObservableObject { @Published var more = false }
+    private struct RowsView: View {
+        @ObservedObject var rows: Rows
+        var body: some View {
+            ToolLayout { Color.clear } controls: {
+                if rows.more { Color.clear.frame(height: 200) }
+            } actions: { Button("Save") {} }
+        }
+    }
+
+    @Test func aWindowMakesRoomForANewRowAndGivesItBack() async throws {
+        let rows = Rows()
+        let window = open(AnyView(RowsView(rows: rows)), size: CGSize(width: 500, height: 300))
+        defer { window.close() }
+        try await Task.sleep(for: .seconds(0.1))
+        let start = window.frame
+        rows.more = true
+        try await Task.sleep(for: .seconds(0.6))
+        #expect(window.frame.height > start.height + 50 && window.contentLayoutRect.height >= window.need - 1)
+        #expect(window.contentMinSize.height >= window.need)
+        rows.more = false
+        try await Task.sleep(for: .seconds(0.6))
+        #expect(abs(window.frame.height - start.height) < 1)
+    }
 }

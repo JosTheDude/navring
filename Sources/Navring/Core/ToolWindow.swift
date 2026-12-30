@@ -7,8 +7,11 @@ import SwiftUI
     @discardableResult
     static func show<V: View>(_ title: String, size: CGSize, resizable: Bool = true, onClose: @escaping () -> Void = {}, @ViewBuilder _ view: () -> V) -> NSWindow {
         let box = WindowBox()
-        let window = make(title, size: size, resizable: resizable, view().environment(\.closeTool) { [box] in box.window?.close() })
+        let window = make(title, size: size, resizable: resizable, view().modifier(ToolArrival()).environment(\.closeTool) { [box] in box.window?.close() })
         box.window = window
+        // The same dark look as the ring, the panels and the settings
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.animationBehavior = .documentWindow
         window.level = .floating
         let delegate = WindowDelegate { [weak window] in
             onClose()
@@ -30,10 +33,11 @@ import SwiftUI
         window.isReleasedWhenClosed = false
         window.titlebarAppearsTransparent = true
         // SwiftUI's smallest height is for text wrapped as narrow as it goes, which can be taller than the screen. So a
-        // resizable window ignores it, and a fixed one pins the width first and may only grow to fit its text.
-        let full = CGSize(width: size.width, height: size.height + window.frame.height - window.contentLayoutRect.height)
+        // resizable window measures its content at the width it has, and a fixed one pins the width first.
+        var full = CGSize(width: size.width, height: size.height + window.titleBarHeight)
         if resizable {
-            let host = NSHostingView(rootView: view.frame(maxWidth: .infinity, maxHeight: .infinity).background(.regularMaterial))
+            if let room = NSScreen.main?.visibleFrame.size { full = CGSize(width: min(full.width, room.width), height: min(full.height, room.height)) }
+            let host = NSHostingView(rootView: FittedContent(fit: { [weak window] in window?.fit($0) }, content: view).background(.regularMaterial))
             host.sizingOptions = []
             window.contentView = host
             window.contentMinSize = CGSize(width: size.width * 0.7, height: size.height * 0.7)
@@ -89,7 +93,101 @@ final class KeyPanel: NSPanel {
 
 /// Escape closes the window when nothing inside it wanted the key.
 final class EscapableWindow: NSWindow {
+    /// How tall the content has to be, without the title bar.
+    private(set) var need: CGFloat = 0
+    /// The height the person or the tool chose. The window goes back to it when the content gets shorter again.
+    private var chosen: CGFloat?
+    private var fitted: CGFloat?
+    private var isFitting = false
+    private lazy var smallest: CGFloat = contentMinSize.height
+
+    /// A hosting view without sizing options clears this each time it is laid out.
+    override var contentMinSize: NSSize {
+        get { super.contentMinSize }
+        set { if newValue != .zero { super.contentMinSize = newValue } }
+    }
+
+    /// `contentLayoutRect` lags behind while the window is being resized, so it can't be used for this.
+    var titleBarHeight: CGFloat { NSWindow.frameRect(forContentRect: .zero, styleMask: styleMask.subtracting(.fullSizeContentView)).height }
+
     override func cancelOperation(_ sender: Any?) { performClose(sender) }
+
+    /// Makes room for content that has grown, so its last row is never cut off.
+    func fit(_ need: CGFloat) {
+        guard need.isFinite else { return }
+        self.need = need
+        let room = (screen ?? .main)?.visibleFrame
+        let full = min(need + titleBarHeight, room?.height ?? .infinity)
+        contentMinSize.height = max(smallest, full)
+        guard !isFitting else { return }
+        if inLiveResize {
+            NotificationCenter.default.removeObserver(self, name: NSWindow.didEndLiveResizeNotification, object: self)
+            NotificationCenter.default.addObserver(self, selector: #selector(resized), name: NSWindow.didEndLiveResizeNotification, object: self)
+            return
+        }
+        if chosen == nil || abs(frame.height - (fitted ?? 0)) > 1 { chosen = frame.height }
+        let height = max(chosen ?? 0, full)
+        fitted = height
+        guard abs(height - frame.height) > 0.5 else { return }
+        var next = frame
+        next.origin.y += next.height - height
+        next.size.height = height
+        if let room { next.origin.y = max(next.origin.y, room.minY) }
+        guard isVisible, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return setFrame(next, display: true) }
+        isFitting = true
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.26
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            animator().setFrame(next, display: true)
+        } completionHandler: {
+            MainActor.assumeIsolated {
+                self.isFitting = false
+                self.fit(self.need) // it may have changed on the way
+            }
+        }
+    }
+
+    @objc private func resized() {
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didEndLiveResizeNotification, object: self)
+        fit(need)
+    }
+}
+
+/// Fills the window and tells it the smallest height the content fits in at this width.
+private struct FittedContent<Content: View>: View {
+    let fit: @MainActor (CGFloat) -> Void
+    let content: Content
+
+    var body: some View {
+        Fill {
+            content
+            Color.clear.onGeometryChange(for: CGFloat.self, of: \.size.height, action: fit).accessibilityHidden(true)
+        }
+    }
+
+    private struct Fill: Layout {
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { proposal.replacingUnspecifiedDimensions() }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            let need = subviews[0].sizeThatFits(ProposedViewSize(width: bounds.width, height: 0)).height
+            // Held to the top, so the window opens up below while it catches up
+            subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: max(bounds.height, need)))
+            subviews[1].place(at: bounds.origin, proposal: ProposedViewSize(width: 0, height: need))
+        }
+    }
+}
+
+/// What is in a tool window settles into place as the window opens.
+private struct ToolArrival: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var arrived = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(arrived ? 1 : 0)
+            .offset(y: arrived || reduceMotion ? 0 : 10)
+            .onAppear { withAnimation(.smooth(duration: 0.35)) { arrived = true } }
+    }
 }
 
 private struct CloseToolKey: EnvironmentKey { static let defaultValue: @MainActor () -> Void = {} }
@@ -107,13 +205,21 @@ struct ToolLayout<Preview: View, Controls: View, Actions: View>: View {
     @ViewBuilder var actions: Actions
     var body: some View {
         VStack(spacing: 0) {
-            preview.frame(maxWidth: .infinity, maxHeight: .infinity).padding(.top, 28)
-            Divider()
-            VStack(alignment: .leading, spacing: 12) {
-                controls
-                HStack { Spacer(); actions }
+            ZStack {
+                Color.clear.frame(minHeight: 170)
+                preview.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            Divider()
+            VStack(alignment: .leading, spacing: 14) {
+                controls.frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 8) { Spacer(minLength: 0); actions }
+            }
+            .buttonStyle(.tool)
+            .tint(Look.shared.accent)
             .padding(16)
+            // Always all of it: the preview is what gives way
+            .fixedSize(horizontal: false, vertical: true)
+            .layoutPriority(1)
         }
     }
 }

@@ -15,35 +15,35 @@ enum MediaModule: Module {
             },
             item(id: "video.trim", title: "Trim", symbol: "scissors", rings: [.video], accepts: { $0.count == 1 }) { context in
                 guard let source = context.urls.first else { return }
-                ToolWindow.show("Trim video", size: CGSize(width: 760, height: 610)) {
+                show("Trim video", size: CGSize(width: 760, height: 610)) {
                     MediaTrimSplitView(source: source, mode: .trim, isAudio: false)
                 }
             },
             item(id: "video.split", title: "Split", symbol: "square.split.2x1", rings: [.video], accepts: { $0.count == 1 }) { context in
                 guard let source = context.urls.first else { return }
-                ToolWindow.show("Split video", size: CGSize(width: 760, height: 630)) {
+                show("Split video", size: CGSize(width: 760, height: 630)) {
                     MediaTrimSplitView(source: source, mode: .split, isAudio: false)
                 }
             },
             item(id: "video.join", title: "Join", symbol: "link", rings: [.video], accepts: { $0.count > 1 }) { context in
-                ToolWindow.show("Join video", size: CGSize(width: 650, height: 430)) {
+                show("Join video", size: CGSize(width: 650, height: 430)) {
                     MediaJoinView(sources: context.urls, isAudio: false)
                 }
             },
             item(id: "video.speed", title: "Speed", symbol: "speedometer", rings: [.video]) { context in
-                ToolWindow.show("Change video speed", size: CGSize(width: 600, height: 370)) {
+                show("Change video speed", size: CGSize(width: 600, height: 370)) {
                     MediaSpeedView(sources: context.urls, isAudio: false)
                 }
             },
             item(id: "video.crop", title: "Crop", symbol: "crop", rings: [.video], accepts: { $0.count == 1 }) { context in
                 guard let source = context.urls.first else { return }
-                ToolWindow.show("Crop video", size: CGSize(width: 760, height: 620)) {
+                show("Crop video", size: CGSize(width: 760, height: 620)) {
                     MediaCropView(source: source)
                 }
             },
             item(id: "video.frames", title: "Save frames", symbol: "photo.on.rectangle", rings: [.video], accepts: { $0.count == 1 }) { context in
                 guard let source = context.urls.first else { return }
-                ToolWindow.show("Save still frames", size: CGSize(width: 600, height: 340)) {
+                show("Save still frames", size: CGSize(width: 600, height: 340)) {
                     MediaFramesView(source: source)
                 }
             },
@@ -61,23 +61,23 @@ enum MediaModule: Module {
             },
             item(id: "audio.trim", title: "Trim", symbol: "scissors", rings: [.audio], accepts: { $0.count == 1 }) { context in
                 guard let source = context.urls.first else { return }
-                ToolWindow.show("Trim sound", size: CGSize(width: 760, height: 480)) {
+                show("Trim sound", size: CGSize(width: 760, height: 480)) {
                     MediaTrimSplitView(source: source, mode: .trim, isAudio: true)
                 }
             },
             item(id: "audio.split", title: "Split", symbol: "square.split.2x1", rings: [.audio], accepts: { $0.count == 1 }) { context in
                 guard let source = context.urls.first else { return }
-                ToolWindow.show("Split sound", size: CGSize(width: 760, height: 500)) {
+                show("Split sound", size: CGSize(width: 760, height: 500)) {
                     MediaTrimSplitView(source: source, mode: .split, isAudio: true)
                 }
             },
             item(id: "audio.join", title: "Join", symbol: "link", rings: [.audio], accepts: { $0.count > 1 }) { context in
-                ToolWindow.show("Join sound", size: CGSize(width: 650, height: 430)) {
+                show("Join sound", size: CGSize(width: 650, height: 430)) {
                     MediaJoinView(sources: context.urls, isAudio: true)
                 }
             },
             item(id: "audio.speed", title: "Speed", symbol: "speedometer", rings: [.audio]) { context in
-                ToolWindow.show("Change sound speed", size: CGSize(width: 600, height: 370)) {
+                show("Change sound speed", size: CGSize(width: 600, height: 370)) {
                     MediaSpeedView(sources: context.urls, isAudio: true)
                 }
             },
@@ -101,8 +101,11 @@ enum MediaModule: Module {
             Snapshot(name: "media-gif", size: CGSize(width: 760, height: 700)) {
                 AnyView(MediaGIFView(source: demoURL, demoModel: .demo(kind: .filmstrip)))
             },
-            Snapshot(name: "media-compress-video", size: CGSize(width: 680, height: 340)) {
+            Snapshot(name: "media-compress-video", size: CGSize(width: 680, height: 370)) {
                 AnyView(MediaCompressView(sources: [demoURL], isAudio: false, demoProbe: probe))
+            },
+            Snapshot(name: "media-compress-fit", size: CGSize(width: 680, height: 420)) {
+                AnyView(MediaCompressView(sources: [demoURL], isAudio: false, preset: .fit, demoProbe: probe))
             },
             Snapshot(name: "media-compress-audio", size: CGSize(width: 680, height: 340)) {
                 AnyView(MediaCompressView(sources: [demoAudioURL], isAudio: true, demoProbe: probe))
@@ -143,8 +146,13 @@ enum MediaModule: Module {
         }
     }
 
+    /// These tools name themselves at the top, so the title bar doesn't say it again.
+    @MainActor private static func show<V: View>(_ title: String, size: CGSize, @ViewBuilder _ view: () -> V) {
+        ToolWindow.show(title, size: size, view).titleVisibility = .hidden
+    }
+
     @MainActor private static func showCompress(_ urls: [URL], isAudio: Bool) {
-        ToolWindow.show(isAudio ? "Compress sound" : "Compress video", size: CGSize(width: 680, height: 340)) {
+        show(isAudio ? "Compress sound" : "Compress video", size: CGSize(width: 680, height: isAudio ? 340 : 370)) {
             MediaCompressView(sources: urls, isAudio: isAudio)
         }
     }
@@ -152,7 +160,7 @@ enum MediaModule: Module {
     @MainActor private static func convertVideos(_ urls: [URL], format: MediaFormat) {
         if format == .gif {
             guard let source = urls.first else { return }
-            ToolWindow.show("Make a GIF", size: CGSize(width: 760, height: 700)) {
+            show("Make a GIF", size: CGSize(width: 760, height: 700)) {
                 MediaGIFView(source: source)
             }
             return
