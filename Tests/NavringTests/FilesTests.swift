@@ -1082,6 +1082,14 @@ extension FilesTests {
             #expect(FilesModule.zipName(for: file) == "notes")
         }
     }
+
+    @Test func infoGivesTheSizeAPictureIsShownAt() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).jpg")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try ImagesTests.Fixture.write(try ImagesTests.Fixture.quadrants(width: 80, height: 60), to: file, format: .jpg,
+                                      metadata: [kCGImagePropertyOrientation as String: 6])
+        #expect(try await FileInfoEngine.info(for: file).dimensions == CGSize(width: 60, height: 80))
+    }
 }
 
 extension FilesTests {

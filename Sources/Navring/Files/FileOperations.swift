@@ -343,17 +343,22 @@ enum FileInfoEngine {
            let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
            let width = properties[kCGImagePropertyPixelWidth] as? CGFloat,
            let height = properties[kCGImagePropertyPixelHeight] as? CGFloat {
-            dimensions = CGSize(width: width, height: height)
+            // Orientations 5 to 8 lie on their side
+            let isTurned = (properties[kCGImagePropertyOrientation] as? Int ?? 1) >= 5
+            dimensions = isTurned ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
         } else if values.isDirectory != true,
                   values.contentType?.conforms(to: .pdf) == true,
                   let document = PDFDocument(url: url),
                   let page = document.page(at: 0) {
-            dimensions = page.bounds(for: .mediaBox).size
+            dimensions = PDFGeometry.displaySize(for: page)
         } else if values.isDirectory != true,
                   values.contentType?.conforms(to: .movie) == true || values.contentType?.conforms(to: .video) == true {
             let asset = AVURLAsset(url: url)
             if let track = try? await asset.loadTracks(withMediaType: .video).first {
-                dimensions = try? await track.load(.naturalSize)
+                if let (size, transform) = try? await track.load(.naturalSize, .preferredTransform) {
+                    let shown = CGRect(origin: .zero, size: size).applying(transform)
+                    dimensions = CGSize(width: shown.width.rounded(), height: shown.height.rounded())
+                }
             }
         }
         let typeDescription = values.contentType?.localizedDescription ?? values.contentType?.identifier ?? "File"
