@@ -171,9 +171,10 @@ struct AnnotateToolView: View {
     let url: URL
     @State private var image: CGImage?
     @StateObject private var document: AnnotationDocument
-    @State private var tool = AnnotationKind.arrow
-    @State private var color = Color.red
-    @State private var lineWidth = 5.0
+    @AppStorage("images.annotate.tool") private var lastTool = AnnotationKind.freehand
+    @AppStorage("images.annotate.color") private var colorHex = "#FF3B30"
+    @AppStorage("images.annotate.width") private var lineWidth = 5.0
+    @State private var tool = AnnotationKind.freehand
     @State private var textToPlace = "Text"
     @State private var error: String?
 
@@ -187,7 +188,7 @@ struct AnnotateToolView: View {
         ToolLayout {
             if let image {
                 AnnotationCanvasView(image: image, document: document, tool: $tool,
-                                     colorHex: hexString(for: color), lineWidth: lineWidth, textToPlace: textToPlace)
+                                     colorHex: colorHex, lineWidth: lineWidth, textToPlace: textToPlace)
                     .accessibilityLabel("Annotation editor")
             } else {
                 ImagePreview(image: nil, message: "Loading image…")
@@ -201,7 +202,7 @@ struct AnnotateToolView: View {
                         }
                     }
                     .fixedSize()
-                    LabeledColorButton(title: "Colour", selection: $color)
+                    LabeledColorButton(title: "Colour", selection: $colorHex.color)
                     HStack {
                         Text("Width")
                         Slider(value: $lineWidth, in: 2...20).frame(width: 120).accessibilityLabel("Annotation width")
@@ -237,6 +238,9 @@ struct AnnotateToolView: View {
                 .keyboardShortcut("s", modifiers: .command)
                 .disabled(image == nil)
         }
+        .onAppear { tool = lastTool }
+        // A new picture has nothing to select, so that one isn't worth coming back to.
+        .onChange(of: tool) { if tool != .select { lastTool = tool } }
         .task {
             guard image == nil else { return }
             do { image = try await loadImageAsync(url, fullSize: true) }
@@ -249,7 +253,7 @@ struct AnnotateToolView: View {
         let kind = tool == .select ? .box : tool
         let centre = CGPoint(x: 0.5, y: 0.5)
         document.beginInteraction()
-        var annotation = document.make(kind, at: centre, colorHex: hexString(for: color), width: lineWidth, text: textToPlace)
+        var annotation = document.make(kind, at: centre, colorHex: colorHex, width: lineWidth, text: textToPlace)
         switch kind {
         case .freehand:
             annotation.start = CGPoint(x: 0.45, y: 0.5)

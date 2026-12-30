@@ -5,28 +5,26 @@ import SwiftUI
     private static var open: [NSWindow: WindowDelegate] = [:]
 
     @discardableResult
-    static func show<V: View>(_ title: String, size: CGSize, resizable: Bool = true, onClose: @escaping () -> Void = {}, @ViewBuilder _ view: () -> V) -> NSWindow {
+    static func show<V: View>(_ title: String, size: CGSize, resizable: Bool = true, onClose: @escaping () -> Void = {}, @ViewBuilder _ view: () -> V) -> EscapableWindow {
         let box = WindowBox()
         let window = make(title, size: size, resizable: resizable, view().modifier(ToolArrival()).environment(\.closeTool) { [box] in box.window?.close() })
         box.window = window
         // The same dark look as the ring, the panels and the settings
         window.appearance = NSAppearance(named: .darkAqua)
         window.animationBehavior = .documentWindow
-        window.level = .floating
         let delegate = WindowDelegate { [weak window] in
             onClose()
             if let window { open[window] = nil }
         }
         window.delegate = delegate
         open[window] = delegate
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
+        window.present()
         return window
     }
 
     /// Builds a centred window without showing it. `size` is the room the view gets below the title bar.
     static func make<V: View>(_ title: String, size: CGSize, resizable: Bool, _ view: V) -> EscapableWindow {
-        var mask: NSWindow.StyleMask = [.titled, .closable, .fullSizeContentView]
+        var mask: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .fullSizeContentView]
         if resizable { mask.insert(.resizable) }
         let window = EscapableWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: mask, backing: .buffered, defer: false)
         window.title = title
@@ -67,6 +65,11 @@ final class KeyPanel: NSPanel {
     var onKey: (NSEvent) -> Bool = { _ in false }
     override var canBecomeKey: Bool { true }
     override func cancelOperation(_ sender: Any?) { onEscape(self) }
+    // Command-W and Command-Q. Without a close button the system would refuse both.
+    override func performClose(_ sender: Any?) { onEscape(self) }
+    override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        menuItem.action == #selector(performClose(_:)) || super.validateMenuItem(menuItem)
+    }
 
     // The app sends keys held with Command here instead of to `sendEvent`.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -111,6 +114,22 @@ final class EscapableWindow: NSWindow {
     var titleBarHeight: CGFloat { NSWindow.frameRect(forContentRect: .zero, styleMask: styleMask.subtracting(.fullSizeContentView)).height }
 
     override func cancelOperation(_ sender: Any?) { performClose(sender) }
+
+    /// Navring is in the Dock and in Command-Tab while it has a window, so one behind others can be found again.
+    func present() {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        if isMiniaturized { deminiaturize(nil) }
+        makeKeyAndOrderFront(nil)
+    }
+
+    override func close() {
+        super.close()
+        DispatchQueue.main.async {
+            let isLast = !NSApp.windows.contains { $0 is EscapableWindow && ($0.isVisible || $0.isMiniaturized) }
+            if isLast, NSApp.activationPolicy() == .regular { NSApp.setActivationPolicy(.accessory) }
+        }
+    }
 
     /// Makes room for content that has grown, so its last row is never cut off.
     func fit(_ need: CGFloat) {
@@ -203,6 +222,7 @@ struct ToolLayout<Preview: View, Controls: View, Actions: View>: View {
     @ViewBuilder var preview: Preview
     @ViewBuilder var controls: Controls
     @ViewBuilder var actions: Actions
+    @Environment(\.closeTool) private var closeTool
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
@@ -212,7 +232,11 @@ struct ToolLayout<Preview: View, Controls: View, Actions: View>: View {
             Divider()
             VStack(alignment: .leading, spacing: 14) {
                 controls.frame(maxWidth: .infinity, alignment: .leading)
-                HStack(spacing: 8) { Spacer(minLength: 0); actions }
+                HStack(spacing: 8) {
+                    Button("Close") { closeTool() }
+                    Spacer(minLength: 0)
+                    actions
+                }
             }
             .buttonStyle(.tool)
             .tint(Look.shared.accent)

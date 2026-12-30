@@ -74,7 +74,6 @@ struct MergePDFView: View {
             Text("Pages follow this order. Drag to change it, or select one and press Command-Up or Command-Down.")
                 .hint()
         } actions: {
-            Button("Cancel", role: .cancel) { close() }
             Button("Merge copy") { merge() }.buttonStyle(.toolPrimary).keyboardShortcut(.defaultAction)
         }
         .onExitCommand { close() }
@@ -211,7 +210,6 @@ struct OrganizePDFView: View {
                     .hint()
             }
         } actions: {
-            Button("Cancel", role: .cancel) { close() }
             Button("Save copy") { save() }.buttonStyle(.toolPrimary).keyboardShortcut(.defaultAction)
         }
         .onExitCommand { close() }
@@ -328,7 +326,6 @@ struct SplitPDFView: View {
             Text(problem ?? "The original stays untouched. Groups are written into a new folder next to it.")
                 .hint(problem == nil ? .secondary : .orange)
         } actions: {
-            Button("Cancel", role: .cancel) { close() }
             Button("Split copy") { split() }.buttonStyle(.toolPrimary).keyboardShortcut(.defaultAction)
         }
         .onExitCommand { close() }
@@ -372,7 +369,6 @@ struct CompressPDFView: View {
             Text("Text stays selectable. If a copy would be larger, nothing is saved.")
                 .hint()
         } actions: {
-            Button("Cancel", role: .cancel) { close() }
             Button("Compress copy") { compress() }.buttonStyle(.toolPrimary).keyboardShortcut(.defaultAction)
         }
         .onExitCommand { close() }
@@ -419,7 +415,6 @@ struct PageNumbersPDFView: View {
         } controls: {
             Text("Numbers are flattened into the new copy.").hint()
         } actions: {
-            Button("Cancel", role: .cancel) { close() }
             Button("Add numbers") { save() }.buttonStyle(.toolPrimary).keyboardShortcut(.defaultAction)
         }
         .onExitCommand { close() }
@@ -545,7 +540,6 @@ struct SignPDFView: View {
             .glides(with: editingSignature)
             .glides(with: problem)
         } actions: {
-            Button("Cancel", role: .cancel) { close() }
             Button("Save signed copy") { Task { await save() } }.buttonStyle(.toolPrimary).keyboardShortcut(.defaultAction).disabled(saving)
         }
         .onExitCommand { close() }

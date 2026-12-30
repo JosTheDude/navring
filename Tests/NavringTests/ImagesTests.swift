@@ -400,9 +400,25 @@ import UniformTypeIdentifiers
         let collage = try ImageEngine.collage([first, second], layout: .grid, spacing: 24)
         #expect(collage.width == 2024)
         #expect(collage.height == 1000)
-        let background = try ImageEngine.addBackground(first, colorHex: "#112233", gradientHex: nil, padding: 20, shadowRadius: 0, shadowOpacity: 0)
+        let background = try ImageEngine.addBackground(first, colors: ["#112233"], padding: 20, shadowRadius: 0, shadowOpacity: 0)
         #expect(background.width == 340)
         #expect(background.height == 240)
+    }
+
+    @Test func gradientsUseEveryColourInTheChosenDirection() throws {
+        let clear = try ImageEngine.bitmapContext(width: 100, height: 100).makeImage()
+        let image = try #require(clear)
+        func pixel(_ direction: GradientDirection, x: Int, y: Int) throws -> [Int] {
+            let output = try ImageEngine.addBackground(image, colors: ["#FF0000", "#00FF00", "#0000FF"], direction: direction, padding: 0,
+                                                       shadowRadius: 0, shadowOpacity: 0)
+            let color = try #require(NSBitmapImageRep(cgImage: output).colorAt(x: x, y: y)) // y goes down
+            return [color.redComponent, color.greenComponent, color.blueComponent].map { Int(($0 * 10).rounded()) }
+        }
+        let red = [10, 0, 0], green = [0, 10, 0], blue = [0, 0, 10]
+        #expect(try pixel(.down, x: 50, y: 0) == red && pixel(.down, x: 50, y: 50) == green && pixel(.down, x: 50, y: 99) == blue)
+        #expect(try pixel(.across, x: 0, y: 50) == red && pixel(.across, x: 99, y: 50) == blue)
+        #expect(try pixel(.diagonal, x: 0, y: 0) == red && pixel(.diagonal, x: 99, y: 99) == blue)
+        #expect(try pixel(.round, x: 50, y: 50) == red && pixel(.round, x: 0, y: 0) == blue)
     }
 
 

@@ -418,7 +418,7 @@ enum ImageEngine {
         return try render(masked, colorSpace: image.colorSpace)
     }
 
-    static func addBackground(_ image: CGImage, colorHex: String, gradientHex: String?, padding: Int,
+    static func addBackground(_ image: CGImage, colors: [String], direction: GradientDirection = .down, padding: Int,
                               shadowRadius: Double, shadowOpacity: Double) throws -> CGImage {
         let pad = max(0, padding)
         let width = image.width + pad * 2
@@ -431,15 +431,19 @@ enum ImageEngine {
             let n = UInt32(digits, radix: 16) ?? 0xFFFFFF
             return CGColor(srgbRed: CGFloat(n >> 16 & 255) / 255, green: CGFloat(n >> 8 & 255) / 255, blue: CGFloat(n & 255) / 255, alpha: 1)
         }
-        if let gradientHex {
-            let colors = [cgColor(colorHex), cgColor(gradientHex)] as CFArray
-            if let gradient = CGGradient(colorsSpace: context.colorSpace, colors: colors, locations: [0, 1]) {
-                context.drawLinearGradient(gradient, start: CGPoint(x: 0, y: bounds.maxY), end: CGPoint(x: 0, y: 0), options: [])
-            } else {
-                context.setFillColor(cgColor(colorHex)); context.fill(bounds)
+        context.setFillColor(cgColor(colors.first ?? "#FFFFFF"))
+        context.fill(bounds)
+        // No locations: the colours are spread evenly.
+        if colors.count > 1, let gradient = CGGradient(colorsSpace: context.colorSpace, colors: colors.map(cgColor) as CFArray, locations: nil) {
+            let top = CGPoint(x: 0, y: bounds.maxY), centre = CGPoint(x: bounds.midX, y: bounds.midY)
+            switch direction {
+            case .down: context.drawLinearGradient(gradient, start: top, end: .zero, options: [])
+            case .across: context.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: bounds.maxX, y: 0), options: [])
+            case .diagonal: context.drawLinearGradient(gradient, start: top, end: CGPoint(x: bounds.maxX, y: 0), options: [])
+            case .round:
+                context.drawRadialGradient(gradient, startCenter: centre, startRadius: 0, endCenter: centre,
+                                           endRadius: hypot(bounds.midX, bounds.midY), options: [])
             }
-        } else {
-            context.setFillColor(cgColor(colorHex)); context.fill(bounds)
         }
         if shadowRadius > 0, shadowOpacity > 0 {
             context.setShadow(offset: CGSize(width: 0, height: -CGFloat(shadowRadius) / 3), blur: CGFloat(shadowRadius),

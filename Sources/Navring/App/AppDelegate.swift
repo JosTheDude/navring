@@ -2,23 +2,41 @@ import AppKit
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.mainMenu = Self.editMenu()
+        NSApp.mainMenu = mainMenu()
         Registry.modules.forEach { $0.start() }
     }
 
-    /// Never seen, because the app has no menu bar of its own. Without it Command-V, Command-A and the rest do nothing
-    /// in text fields.
-    static func editMenu() -> NSMenu {
+    /// Shown while a window is open. It also makes Command-V, Command-A and the rest work in text fields.
+    private func mainMenu() -> NSMenu {
+        let app = NSMenu(title: "Navring")
+        app.addItem(withTitle: "About Navring", action: #selector(openCredits), keyEquivalent: "").target = self
+        app.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
+        app.addItem(.separator())
+        app.addItem(withTitle: "Hide Navring", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        app.addItem(.separator())
+        // Command-Q only closes the window: the ring has to keep running.
+        app.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "q")
+        app.addItem(withTitle: "Quit Navring Completely", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+
         let edit = NSMenu(title: "Edit")
         for (title, action, key) in [("Undo", Selector(("undo:")), "z"), ("Redo", Selector(("redo:")), "Z"),
                                      ("Cut", #selector(NSText.cut(_:)), "x"), ("Copy", #selector(NSText.copy(_:)), "c"),
                                      ("Paste", #selector(NSText.paste(_:)), "v"), ("Select All", #selector(NSText.selectAll(_:)), "a")] {
             edit.addItem(withTitle: title, action: action, keyEquivalent: key)
         }
+        let window = NSMenu(title: "Window")
+        window.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        window.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        NSApp.windowsMenu = window
+
         let menu = NSMenu()
-        menu.addItem(withTitle: "Edit", action: nil, keyEquivalent: "").submenu = edit
+        for submenu in [app, edit, window] { menu.addItem(withTitle: submenu.title, action: nil, keyEquivalent: "").submenu = submenu }
         return menu
     }
+
+    @objc private func openCredits() { SettingsWindowController.open(pane: AppModule.creditsPane) }
+    @objc private func openSettings() { SettingsWindowController.open() }
 
     /// Quitting waits up to ten seconds until sleep is allowed again. It is called off when sleep is only just being
     /// turned off: that command would finish after the app is gone.

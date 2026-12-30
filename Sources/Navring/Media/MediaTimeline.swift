@@ -182,12 +182,17 @@ enum TimelineKind {
         seek(to: end)
     }
 
-    func addCut() {
+    /// Where a cut would go now. Nil when it would leave a piece that is too short.
+    var nextCut: Double? {
         let minimum = MediaOperations.minimumPieceLength
         let cut = min(max(minimum, playhead), max(minimum, duration - minimum))
-        guard cut >= minimum, cut <= duration - minimum else { return }
-        guard !cuts.contains(where: { abs($0 - cut) < minimum - MediaOperations.pieceTolerance }) else { return }
-        cuts.append(cut)
+        guard cut >= minimum, cut <= duration - minimum else { return nil }
+        return cuts.contains { abs($0 - cut) < minimum - MediaOperations.pieceTolerance } ? nil : cut
+    }
+
+    func addCut() {
+        guard let nextCut else { return }
+        cuts.append(nextCut)
         cuts.sort()
     }
 
@@ -279,6 +284,7 @@ struct MediaTimelineView: View {
     var showCuts = false
     @State private var handleDragStart: Double?
     @State private var draggingStart = false
+    @FocusState private var stripFocused: Bool
     @State private var cutDragStart: Double?
     private static let grip: CGFloat = 14
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -295,6 +301,11 @@ struct MediaTimelineView: View {
                 ZStack(alignment: .leading) {
                     track(width: width)
                     if showCuts {
+                        ForEach(Array(model.cuts.enumerated()), id: \.offset) { _, cut in
+                            Rectangle().fill(Color.orange).frame(width: 2).offset(x: x(for: cut, width: width) - 1).allowsHitTesting(false)
+                        }
+                        // Under the round handles, so a cut that was just made can still be moved
+                        playhead(width: width)
                         ForEach(Array(model.cuts.enumerated()), id: \.offset) { index, cut in
                             cutHandle(at: x(for: cut, width: width), width: width, index: index)
                         }
@@ -302,21 +313,33 @@ struct MediaTimelineView: View {
                         dimmed(start: 0, end: x(for: model.start, width: width))
                         dimmed(start: x(for: model.end, width: width), end: width)
                     }
-                    playhead(width: width)
                     if !showCuts {
+                        playhead(width: width)
                         selectionFrame(width: width)
                         handle(isStart: true, width: width)
                         handle(isStart: false, width: width)
                     }
                 }
                 .frame(width: width)
-                .contentShape(Rectangle())
-                .onTapGesture { point in
-                    model.seek(to: Double(point.x / width) * model.duration)
-                }
-                .accessibilityElement(children: .contain)
                 .padding(.horizontal, gutter)
                 .background(Color(white: 0.12))
+                // Around the gutters too: the handles are in them at both ends.
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                    stripFocused = true
+                    model.pausePlayback()
+                    model.seek(to: Double((value.location.x - gutter) / width) * model.duration)
+                })
+                .focusable()
+                .focused($stripFocused)
+                .focusEffectDisabled()
+                .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
+                    let step = press.modifiers.contains(.shift) ? 0.5 : 0.1
+                    model.pausePlayback()
+                    model.seek(to: model.playhead + (press.key == .leftArrow ? -step : step))
+                    return .handled
+                }
+                .accessibilityElement(children: .contain)
             }
             .frame(minHeight: model.kind == .waveform ? 120 : 88, idealHeight: model.kind == .waveform ? 180 : 88, maxHeight: model.kind == .waveform ? nil : 88)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -325,12 +348,14 @@ struct MediaTimelineView: View {
                 Button(model.isPlaying ? "Pause" : showCuts ? "Play" : "Play range") { model.togglePlayback() }
                     .keyboardShortcut(.space, modifiers: [])
                     .accessibilityLabel(model.isPlaying ? "Pause playback" : showCuts ? "Play" : "Play selected range")
-                Text(showCuts ? "\(MediaFormatters.time(model.playhead)) of \(MediaFormatters.time(model.duration))" : "\(selectedLength) selected")
+                Text(showCuts ? model.duration < 60 ? String(format: "%.1f of %.1f s", model.playhead, model.duration) : "\(MediaFormatters.time(model.playhead)) of \(MediaFormatters.time(model.duration))" : "\(selectedLength) selected")
                     .font(.callout.monospacedDigit())
                     .foregroundStyle(.secondary)
                 Spacer()
                 if showCuts {
                     Button("Add cut") { model.addCut() }
+                        .keyboardShortcut("s", modifiers: [])
+                        .disabled(model.nextCut == nil)
                     Button("Remove cut") { model.removeNearestCut() }
                         .disabled(model.cuts.isEmpty)
                 }
@@ -438,10 +463,25 @@ struct MediaTimelineView: View {
     private func playhead(width: CGFloat) -> some View {
         Rectangle()
             .fill(Color.white)
-            .frame(width: 1.5)
-            .offset(x: x(for: model.playhead, width: width) - 0.75)
-            .shadow(color: .black.opacity(0.5), radius: 1, x: 0, y: 0)
+            .frame(width: 2)
+            .overlay(alignment: .top) {
+                if showCuts {
+                    UnevenRoundedRectangle(bottomLeadingRadius: 5, bottomTrailingRadius: 5, style: .continuous)
+                        .fill(Color.white)
+                        .frame(width: 12, height: stripFocused ? 15 : 11)
+                        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: stripFocused)
+                }
+            }
+            .shadow(color: .black.opacity(0.6), radius: 2)
+            .frame(width: 12)
+            .offset(x: x(for: model.playhead, width: width) - 6)
             .allowsHitTesting(false)
+            .accessibilityElement()
+            .accessibilityLabel("Playhead")
+            .accessibilityValue("\(MediaFormatters.preciseTime(model.playhead)) seconds")
+            .accessibilityAdjustableAction { direction in
+                model.seek(to: model.playhead + (direction == .increment ? 0.1 : -0.1))
+            }
     }
 
     /// Joins the handles, so the kept part reads as one piece.
@@ -506,6 +546,7 @@ struct MediaTimelineView: View {
             .fill(Color.orange)
             .overlay(Circle().stroke(.white.opacity(0.85), lineWidth: 1))
             .frame(width: 14, height: 14)
+            .contentShape(Circle().inset(by: -5))
             .handleFocus(Circle())
             .offset(x: position - 7)
             .gesture(DragGesture(minimumDistance: 0).onChanged { value in

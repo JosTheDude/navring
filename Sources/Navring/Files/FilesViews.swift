@@ -48,7 +48,6 @@ struct RenameView: View {
                 if let error { Text(error).hint(.orange).transition(.row) }
             }
         } actions: {
-            Button("Cancel") { close() }
             Button(plans.count == 1 ? "Rename" : "Rename \(plans.count) files") { apply() }
                 .buttonStyle(.toolPrimary)
                 .keyboardShortcut(.defaultAction)
@@ -238,7 +237,6 @@ struct OrganizeView: View {
                 if let error, !moves.isEmpty { Text(error).hint(.orange).transition(.row) }
             }
         } actions: {
-            Button("Cancel") { close() }
             Button("Organize \(moves.count) files") { apply() }
                 .buttonStyle(.toolPrimary)
                 .keyboardShortcut(.defaultAction)
@@ -385,7 +383,6 @@ struct UninstallView: View {
                 if let error = model.error { Text(error).hint(.orange).transition(.row) }
             }
         } actions: {
-            Button("Cancel") { close() }
             if model.runningApp != nil {
                 Button("Quit app and scan again") {
                     Task { await model.quitAndScan() }
@@ -466,7 +463,6 @@ struct LeftoversView: View {
                 if let error { Text(error).hint(.orange).transition(.row) }
             }
         } actions: {
-            Button("Cancel") { close() }
             Button("Trash ticked items") { trash() }
                 .buttonStyle(.toolPrimary)
                 .keyboardShortcut(.defaultAction)

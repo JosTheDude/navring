@@ -330,14 +330,21 @@ struct BackgroundRemoveToolView: View {
     }
 }
 
+enum GradientDirection: String, CaseIterable, Sendable {
+    case down, across, diagonal, round
+    var title: String { rawValue.capitalized }
+}
+
 struct BackgroundAddToolView: View {
     @Environment(\.closeTool) private var closeTool
     let url: URL
     @State private var image: CGImage?
     @State private var output: CGImage?
-    @State private var color = Color.white
-    @State private var gradientColor = Color.blue
-    @State private var useGradient = false
+    @AppStorage("images.background.color") private var colorHex = "#FFFFFF"
+    @AppStorage("images.background.gradient") private var useGradient = false
+    /// Hex colours with commas between them
+    @AppStorage("images.background.colors") private var gradientHexes = presets[0].joined(separator: ",")
+    @AppStorage("images.background.direction") private var direction = GradientDirection.diagonal
     @State private var padding = 48.0
     @State private var shadowRadius = 18.0
     @State private var shadowOpacity = 0.35
@@ -354,10 +361,15 @@ struct BackgroundAddToolView: View {
         } controls: {
             VStack(alignment: .leading, spacing: 10) {
                 FlowRow(spacing: 16) {
-                    LabeledColorButton(title: "Background", selection: $color)
-                    Toggle("Gradient", isOn: $useGradient)
-                    LabeledColorButton(title: "Gradient end", selection: $gradientColor).disabled(!useGradient)
+                    SlidingPicker(title: "Background", selection: $useGradient, options: [(false, "Solid"), (true, "Gradient")])
+                    if useGradient {
+                        gradientColors
+                        SlidingPicker(title: "Direction", selection: $direction, options: GradientDirection.allCases.map { ($0, $0.title) }, showsTitle: false)
+                    } else {
+                        LabeledColorButton(title: "Colour", selection: $colorHex.color)
+                    }
                 }
+                if useGradient { presetRow.transition(.row) }
                 HStack {
                     Text("Padding")
                     Slider(value: $padding, in: 0...240).accessibilityLabel("Padding")
@@ -378,8 +390,9 @@ struct BackgroundAddToolView: View {
                 .disabled(image == nil)
         }
         .task { await load() }
-        .onChange(of: color) { renderPreview() }
-        .onChange(of: gradientColor) { renderPreview() }
+        .onChange(of: colorHex) { renderPreview() }
+        .onChange(of: gradientHexes) { renderPreview() }
+        .onChange(of: direction) { renderPreview() }
         .onChange(of: useGradient) { renderPreview() }
         .onChange(of: padding) { renderPreview() }
         .onChange(of: shadowRadius) { renderPreview() }
@@ -388,14 +401,77 @@ struct BackgroundAddToolView: View {
         .onExitCommand { closeTool() }
     }
 
+    private static let presets = [
+        ["#FF5F6D", "#FF9A5A", "#FFD98A"], ["#5B2A86", "#C2417C", "#FF8A5C"], ["#0B1D51", "#1F6FB2", "#7FE0D6"],
+        ["#12372A", "#3F8F5B", "#D6E88C"], ["#7F7FD5", "#86A8E7", "#91EAE4"], ["#FBC2EB", "#C9B6F2", "#A6C1EE"],
+        ["#15161A", "#33363F", "#6B7280"],
+    ]
+
+    private var colors: [String] {
+        get { gradientHexes.split(separator: ",").map(String.init) }
+        nonmutating set { gradientHexes = newValue.joined(separator: ",") }
+    }
+
+    private var gradientColors: some View {
+        HStack(spacing: 6) {
+            ForEach(Array(colors.enumerated()), id: \.offset) { index, hex in
+                ColorButton(title: "Colour \(index + 1)", selection: Binding(
+                    get: { colors.indices.contains(index) ? colors[index] : hex },
+                    set: { if colors.indices.contains(index) { colors[index] = $0 } }
+                ).color) {
+                    Circle()
+                        .fill(Color(nsColor: HexColor.color(from: hex) ?? .white))
+                        .overlay(Circle().strokeBorder(.white.opacity(0.3)))
+                        .frame(width: 22, height: 22)
+                }
+                .contextMenu { Button("Remove colour") { colors.remove(at: index) }.disabled(colors.count <= 2) }
+            }
+            stepButton("minus", "Remove the last colour") { colors.removeLast() }.disabled(colors.count <= 2)
+            stepButton("plus", "Add a colour") {
+                var next = HSB()
+                next.adopt(HexColor.color(from: colors.last ?? "") ?? .white)
+                next.hue = (next.hue + 0.12).truncatingRemainder(dividingBy: 1)
+                next.saturation = max(next.saturation, 0.4) // grey turned to another hue is still the same grey
+                colors.append(next.hex)
+            }
+            .disabled(colors.count >= 6)
+        }
+        .glides(with: colors.count)
+    }
+
+    private func stepButton(_ symbol: String, _ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: symbol).frame(width: 10) }
+            .controlSize(.small)
+            .help(title)
+            .accessibilityLabel(title)
+    }
+
+    private var presetRow: some View {
+        FlowRow(spacing: 8) {
+            ForEach(Array(Self.presets.enumerated()), id: \.offset) { index, preset in
+                let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+                let isChosen = colors == preset
+                Button { colors = preset } label: {
+                    shape
+                        .fill(LinearGradient(colors: preset.map { Color(nsColor: HexColor.color(from: $0) ?? .white) }, startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .overlay(shape.strokeBorder(.white.opacity(isChosen ? 1 : 0.2), lineWidth: isChosen ? 2 : 1))
+                        .frame(width: 44, height: 26)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Gradient \(index + 1)")
+                .accessibilityAddTraits(isChosen ? .isSelected : [])
+            }
+        }
+    }
+
     private func load() async {
         guard image == nil else { renderPreview(); return }
         image = try? await loadImageAsync(url)
         renderPreview()
     }
 
-    private func settings() -> (String, String?, Int, Double, Double) {
-        (hexString(for: color), useGradient ? hexString(for: gradientColor) : nil, Int(padding), shadowRadius, shadowOpacity)
+    private func settings() -> ([String], GradientDirection, Int, Double, Double) {
+        (useGradient ? colors : [colorHex], direction, Int(padding), shadowRadius, shadowOpacity)
     }
 
     private func renderPreview() {
@@ -406,7 +482,7 @@ struct BackgroundAddToolView: View {
             try? await Task.sleep(for: .milliseconds(100))
             guard !Task.isCancelled else { return }
             output = try? await Task.detached(priority: .userInitiated) {
-                try ImageEngine.addBackground(image, colorHex: setting.0, gradientHex: setting.1, padding: setting.2, shadowRadius: setting.3, shadowOpacity: setting.4)
+                try ImageEngine.addBackground(image, colors: setting.0, direction: setting.1, padding: setting.2, shadowRadius: setting.3, shadowOpacity: setting.4)
             }.value
         }
     }
@@ -415,7 +491,7 @@ struct BackgroundAddToolView: View {
         let loaded = try await loadImageAsync(url, fullSize: true)
         let setting = settings()
         return try await Task.detached(priority: .userInitiated) {
-            try ImageEngine.addBackground(loaded, colorHex: setting.0, gradientHex: setting.1, padding: setting.2, shadowRadius: setting.3, shadowOpacity: setting.4)
+            try ImageEngine.addBackground(loaded, colors: setting.0, direction: setting.1, padding: setting.2, shadowRadius: setting.3, shadowOpacity: setting.4)
         }.value
     }
 
@@ -425,7 +501,7 @@ struct BackgroundAddToolView: View {
         let setting = settings()
         Jobs.run("Add background") { _ in
             let loaded = try ImageEngine.load(url)
-            let rendered = try ImageEngine.addBackground(loaded, colorHex: setting.0, gradientHex: setting.1, padding: setting.2, shadowRadius: setting.3, shadowOpacity: setting.4)
+            let rendered = try ImageEngine.addBackground(loaded, colors: setting.0, direction: setting.1, padding: setting.2, shadowRadius: setting.3, shadowOpacity: setting.4)
             let destination = Output.sibling(of: url, suffix: "background", ext: ImageFormat.png.ext)
             try await ImageEngine.write(rendered, format: .png, to: destination)
             return JobResult(message: "Image saved", urls: [destination])

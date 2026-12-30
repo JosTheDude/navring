@@ -90,15 +90,13 @@ struct MediaTrimSplitView: View {
             }
         } controls: {
             if mode == .split {
-                Label(model.cuts.isEmpty ? "Click the strip to move the playhead, then add a cut." : "Cuts make \(model.cuts.count + 1) parts. Click the strip to move the playhead, then add a cut.", systemImage: "scissors")
+                Label((model.cuts.isEmpty ? "" : "Cuts make \(model.cuts.count + 1) parts. ") + "Drag along the strip to find the spot, then press S to cut.", systemImage: "scissors")
                     .hint()
             } else {
                 Label("Only the highlighted range is saved. The original stays untouched.", systemImage: "checkmark.shield")
                     .hint()
             }
         } actions: {
-            Button("Cancel", role: .cancel) { close() }
-                .keyboardShortcut(.cancelAction)
             Button(mode == .trim ? "Save trimmed copy" : "Save parts") { run() }
                 .buttonStyle(.toolPrimary)
                 .keyboardShortcut(.defaultAction)
@@ -183,7 +181,6 @@ struct MediaGIFView: View {
                     .hint()
             }
         } actions: {
-            Button("Cancel", role: .cancel) { close() }.keyboardShortcut(.cancelAction)
             Button("Save GIF") {
                 let options = GIFOptions(range: model.exportRange(), maxDimension: Int(maxDimension), framesPerSecond: Int(framesPerSecond), loopsForever: loopsForever)
                 Jobs.run("Making GIF") { progress in
@@ -248,7 +245,6 @@ struct MediaSpeedView: View {
                 }
             }
         } actions: {
-            Button("Cancel", role: .cancel) { close() }.keyboardShortcut(.cancelAction)
             Button("Save copy") {
                 let isAudio = isAudio, speed = speed
                 MediaModule.batch(sources, title: "Changing speed", noun: "speed copy", plural: "speed copies") { source, progress in
@@ -370,7 +366,6 @@ struct MediaCompressView: View {
             }
             .glides(with: isAudio ? audioPreset == .fit : videoPreset == .fit)
         } actions: {
-            Button("Cancel", role: .cancel) { close() }.keyboardShortcut(.cancelAction)
             Button(sources.count == 1 ? "Save compressed copy" : "Save compressed copies") { run() }
                 .buttonStyle(.toolPrimary)
                 .keyboardShortcut(.defaultAction)
@@ -493,7 +488,6 @@ struct MediaFramesView: View {
                 SlidingPicker(title: "Format", selection: $format, options: StillImageFormat.allCases.map { ($0, $0.title) })
             }
         } actions: {
-            Button("Cancel", role: .cancel) { close() }.keyboardShortcut(.cancelAction)
             Button("Save frames") {
                 Jobs.run("Saving frames") { progress in
                     let outputs = try await MediaOperations.extractFrames(source, count: Int(count), format: format, progress: progress)
@@ -564,7 +558,6 @@ struct MediaCropView: View {
                 Text(model.problem ?? "Pixels in the displayed video").hint(model.problem == nil ? .secondary : .orange)
             }
         } actions: {
-            Button("Cancel", role: .cancel) { close() }.keyboardShortcut(.cancelAction)
             Button("Save cropped copy") { run() }
                 .buttonStyle(.toolPrimary)
                 .keyboardShortcut(.defaultAction)
@@ -822,7 +815,6 @@ struct MediaJoinView: View {
                     .hint()
             }
         } actions: {
-            Button("Cancel", role: .cancel) { close() }.keyboardShortcut(.cancelAction)
             Button("Save joined copy") {
                 Jobs.run("Joining media") { progress in
                     let output = isAudio ? try await MediaOperations.joinAudio(sources, progress: progress) : try await MediaOperations.joinVideos(sources, progress: progress)

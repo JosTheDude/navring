@@ -88,6 +88,13 @@ func hexString(for color: Color) -> String {
     return String(format: "#%02X%02X%02X", r, g, b)
 }
 
+extension Binding where Value == String {
+    /// A saved hex colour, for a colour button.
+    @MainActor var color: Binding<Color> {
+        Binding<Color>(get: { Color(nsColor: HexColor.color(from: wrappedValue) ?? .white) }, set: { wrappedValue = hexString(for: $0) })
+    }
+}
+
 enum DemoImage {
     static func make(width: Int = 1200, height: Int = 800) -> CGImage? {
         guard let context = try? ImageEngine.bitmapContext(width: width, height: height) else { return nil }

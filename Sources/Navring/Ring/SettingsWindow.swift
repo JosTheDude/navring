@@ -3,26 +3,23 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 @MainActor enum SettingsWindowController {
-    private static var window: NSWindow?
+    private static var window: EscapableWindow?
     /// Tells a window that is already open which pane to show.
     static let showPane = Notification.Name("navring.settings.showPane")
 
     static func open(pane: String? = nil) {
         if let window {
             if let pane { NotificationCenter.default.post(name: showPane, object: pane) }
-            NSApp.activate(ignoringOtherApps: true)
-            window.makeKeyAndOrderFront(nil)
+            window.present()
             return
         }
         let size = CGSize(width: 900, height: 600)
         let window = ToolWindow.make("Navring settings", size: size, resizable: true, SettingsRootView(selection: pane))
-        window.styleMask.insert(.miniaturizable)
         window.titleVisibility = .hidden // each pane shows its own title
         window.contentMinSize = CGSize(width: 760, height: 500)
         self.window = window
         Task { await Permissions.launchSystemEvents() }
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
+        window.present()
     }
 }
 

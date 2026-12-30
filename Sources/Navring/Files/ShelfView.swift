@@ -128,7 +128,7 @@ struct ShelfCell: View {
 }
 
 @MainActor enum ShelfOpener {
-    private static var window: NSWindow?
+    private static var window: EscapableWindow?
     private static weak var model: ShelfModel?
 
     static func refresh() { model?.load() }
@@ -136,7 +136,7 @@ struct ShelfCell: View {
     static func open() {
         if let window {
             refresh()
-            window.makeKeyAndOrderFront(nil)
+            window.present()
             return
         }
         do {
@@ -147,6 +147,7 @@ struct ShelfCell: View {
             window = ToolWindow.show("Shelf", size: CGSize(width: 500, height: 440), onClose: { window = nil }) {
                 ShelfView(model: model)
             }
+            window?.level = .floating // files are dragged onto it from other apps
         } catch {
             Jobs.fail(error.localizedDescription)
         }

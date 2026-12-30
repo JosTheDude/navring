@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 @MainActor enum FirstRunController {
-    private static var window: NSWindow?
+    private static var window: EscapableWindow?
     private static var delegate: WindowDelegate?
 
     static func showIfNeeded() {
@@ -12,8 +12,7 @@ import SwiftUI
 
     static func show() {
         if let window {
-            NSApp.activate(ignoringOtherApps: true)
-            window.makeKeyAndOrderFront(nil)
+            window.present()
             return
         }
         let window = makeWindow()
@@ -27,11 +26,10 @@ import SwiftUI
         self.delegate = delegate
         self.window = window
         Task { await Permissions.launchSystemEvents() }
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
+        window.present()
     }
 
-    static func makeWindow() -> NSWindow {
+    static func makeWindow() -> EscapableWindow {
         let window = ToolWindow.make("Welcome to Navring", size: FirstRunView.size, resizable: false, FirstRunView(finish: { Self.window?.close() }))
         window.appearance = NSAppearance(named: .darkAqua) // the text is white
         return window
