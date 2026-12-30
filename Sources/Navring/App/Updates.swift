@@ -18,6 +18,13 @@ import AppKit
             if checksDaily { checkIfDue() }
         }
     }
+    /// Starts on for people who run a beta, and stays on when the finished version replaces it.
+    @Published var includesBetas: Bool {
+        didSet {
+            defaults.set(includesBetas, forKey: "updates.betas")
+            Task { await check() }
+        }
+    }
 
     private let current: String
     private let defaults: UserDefaults
@@ -35,10 +42,12 @@ import AppKit
         self.announce = announce
         latest = defaults.string(forKey: "updates.latest")
         checksDaily = defaults.object(forKey: "updates.daily") as? Bool ?? true
+        includesBetas = defaults.object(forKey: "updates.betas") as? Bool ?? Self.isBeta(current)
+        if includesBetas { defaults.set(true, forKey: "updates.betas") }
     }
 
     var available: String? {
-        latest.flatMap { Self.isNewer($0, than: current) ? $0 : nil }
+        latest.flatMap { Self.isNewer($0, than: current) && (includesBetas || !Self.isBeta($0)) ? $0 : nil }
     }
 
     func start() {
@@ -70,12 +79,16 @@ import AppKit
         guard status != .checking else { return }
         status = .checking
         do {
-            var request = URLRequest(url: URL(string: "https://api.github.com/repos/JosTheDude/navring/releases/latest")!)
+            // GitHub's website, because its API allows 60 requests an hour for everyone who shares an address.
+            // "latest" leads to the newest finished release, and the feed lists the newest ten, betas included.
+            var request = URLRequest(url: URL(string: "https://github.com/JosTheDude/navring/releases\(includesBetas ? ".atom" : "/latest")")!)
+            if !includesBetas { request.httpMethod = "HEAD" }
             request.timeoutInterval = 15
             request.cachePolicy = .reloadIgnoringLocalCacheData
-            request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
             let (data, response) = try await fetch(request)
-            let found = try Self.version(from: data, status: (response as? HTTPURLResponse)?.statusCode ?? 0)
+            // A network's sign-in page answers too, from another address
+            guard (response as? HTTPURLResponse)?.statusCode == 200, let url = response.url, url.host == "github.com" else { throw URLError(.badServerResponse) }
+            let found = Self.newest(in: includesBetas ? String(decoding: data, as: UTF8.self) : "href=\"\(url.absoluteString)\"")
             let isNews = found != latest
             latest = found
             defaults.set(Date(), forKey: "updates.lastCheck")
@@ -87,20 +100,24 @@ import AppKit
     }
 
     func openReleasePage() {
-        NSWorkspace.shared.open(URL(string: "https://github.com/JosTheDude/navring/releases/latest")!)
+        let page = available.map { "tag/v\($0)" } ?? "latest"
+        NSWorkspace.shared.open(URL(string: "https://github.com/JosTheDude/navring/releases/\(page)")!)
     }
 
-    /// Nil when nothing has been released yet, which GitHub answers with 404.
-    nonisolated static func version(from data: Data, status: Int) throws -> String? {
-        struct Release: Decodable { let tag_name: String }
-        if status == 404 { return nil }
-        guard status == 200 else { throw URLError(.badServerResponse) }
-        let tag = try JSONDecoder().decode(Release.self, from: data).tag_name
-        guard tag.range(of: #"\Av?[0-9]{1,6}(\.[0-9]{1,6}){0,3}\z"#, options: .regularExpression) != nil else { throw URLError(.cannotParseResponse) }
-        return tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
+    /// The newest version among the release links in a page. Nil when there are none.
+    nonisolated static func newest(in page: String) -> String? {
+        page.matches(of: #/href="https://github\.com/JosTheDude/navring/releases/tag/v([0-9]{1,6}(?:\.[0-9]{1,6}){0,3}(?:-beta\.[0-9]{1,6})?)"/#)
+            .map { String($0.1) }
+            .max { isNewer($1, than: $0) }
     }
+
+    nonisolated static func isBeta(_ version: String) -> Bool { version.contains("-") }
 
     nonisolated static func isNewer(_ version: String, than current: String) -> Bool {
-        version.compare(current, options: .numeric) == .orderedDescending
+        let new = version.split(separator: "-", maxSplits: 1), old = current.split(separator: "-", maxSplits: 1)
+        let numbers = (new.first ?? "").compare(old.first ?? "", options: .numeric)
+        // The finished 0.2.0 comes after 0.2.0-beta.3
+        if numbers == .orderedSame, isBeta(version) != isBeta(current) { return isBeta(current) }
+        return version.compare(current, options: .numeric) == .orderedDescending
     }
 }

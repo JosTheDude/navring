@@ -87,6 +87,11 @@ struct UpdateSettingsSection: View {
     var body: some View {
         Section("Updates") {
             Toggle("Check for updates daily", isOn: $updates.checksDaily)
+            Toggle(isOn: $updates.includesBetas) {
+                Text("Get beta updates")
+                Text("New features early, and more bugs.")
+            }
+            .disabled(updates.status == .checking)
             HStack {
                 Text(message).foregroundStyle(.secondary)
                 Spacer()
