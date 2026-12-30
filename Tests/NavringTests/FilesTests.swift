@@ -814,6 +814,7 @@ private struct TestZipEntry {
     var name: String
     var data: Data
     var unixFileType: UInt32 = 0o100000
+    var permissions: UInt32 = 0o755
 }
 
 private func makeStoredZip(at url: URL, entries: [TestZipEntry]) throws {
@@ -856,7 +857,7 @@ private func makeStoredZip(at url: URL, entries: [TestZipEntry]) throws {
         append16(&output, 0)
         append16(&output, 0)
         append16(&output, 0)
-        append32(&output, ((item.entry.unixFileType | 0o755) << 16))
+        append32(&output, ((item.entry.unixFileType | item.entry.permissions) << 16))
         append32(&output, item.offset)
         output.append(nameData)
     }
@@ -1049,6 +1050,20 @@ extension FilesTests {
                 TestZipEntry(name: $0, data: Data("x".utf8))
             })
             #expect(Set(try ZipArchive.unzip(archive, to: out).map(\.lastPathComponent)) == ["notes.txt", "photo.jpg"])
+        }
+    }
+
+    @Test func unzippedPermissionsBelongToTheirOwnFile() throws {
+        try inTemp { root in
+            let archive = root.appendingPathComponent("a.zip"), out = root.appendingPathComponent("a", isDirectory: true)
+            try makeStoredZip(at: archive, entries: [
+                TestZipEntry(name: "__MACOSX/mine/tool", data: Data("x".utf8), permissions: 0o755),
+                TestZipEntry(name: "secret.txt", data: Data("x".utf8), permissions: 0o600),
+            ])
+            for file in try ZipArchive.unzip(archive, to: out) {
+                let permissions = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
+                #expect(permissions == (file.lastPathComponent == "tool" ? 0o755 : 0o600), "\(file.lastPathComponent)")
+            }
         }
     }
 }
