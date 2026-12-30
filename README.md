@@ -28,6 +28,8 @@
 </p>
 
 <p align="center">
+  <a href="https://ring.barnav.pizza"><b>Website</b></a> ·
+  <a href="https://ring.barnav.pizza/guides/">Guides</a> ·
   <a href="#install">Install</a> ·
   <a href="#six-rings-you-only-see-the-one-you-need">Rings</a> ·
   <a href="#yours-to-rearrange">Customize</a> ·

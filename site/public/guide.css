@@ -3,7 +3,7 @@ main { padding-top: 130px; } main section { padding-bottom: 120px; }
 main h1 { font-size: clamp(44px, 5.6vw, 84px); } .soft { background: #f4f1f5; } .soft:hover { background: #e9e4eb; }
 
 /* A guide */
-.ask { display: grid; grid-template-columns: 5fr 6fr; gap: 64px; align-items: center; } .ask h1 { font-size: clamp(42px, 4.6vw, 66px); } .ask .lead { font-size: 21px; margin-top: 24px; }
+.ask { display: grid; grid-template-columns: 1fr 1fr; gap: 48px; align-items: center; } .ask h1 { font-size: clamp(42px, 4.6vw, 66px); } .ask .lead { font-size: 21px; margin-top: 24px; } .quick { display: grid; grid-template-columns: 48px 1fr; gap: 14px; align-items: center; margin-top: 28px; line-height: 1.55; } .quick img { display: block; } .quick b { font-weight: 600; } .quick kbd { font-size: 13px; } .ask .actions { justify-content: start; }
 .try { height: 540px; padding: 0; } .try::before { display: none; } .try .desk { touch-action: pan-y; } .try .file { position: absolute; left: 20px; bottom: 20px; z-index: 5; } .try .ring.open .slice, .try .ring.open .hub { pointer-events: auto; cursor: pointer; }
 .try .want > path { stroke: var(--zest); stroke-width: 2.5; } .pile .thumb svg { box-shadow: 0 0 0 3px #fff, 6px -6px 0 2px #e9e4eb, 6px -6px 0 3px #b9b0bd, 12px -12px 0 2px #dcd5df, 12px -12px 0 3px #b9b0bd; }
 figure { margin: 0; } figcaption { margin-top: 14px; color: var(--soft); font-size: 16px; } figcaption b { color: var(--plum); font-weight: 600; }
@@ -28,5 +28,5 @@ figure { margin: 0; } figcaption { margin-top: 14px; color: var(--soft); font-si
 dl { margin-top: 18px; } dt { font-weight: 600; font-size: 18px; margin-top: 14px; } dd { margin: 2px 0 0; color: var(--soft); max-width: 36em; }
 
 @media (max-width: 1000px) { main { padding-top: 104px; } .ask, .ways, .more { grid-template-columns: minmax(0, 1fr); gap: 40px; } .group { grid-template-columns: minmax(0, 1fr); } }
-@media (max-width: 760px) { main section { padding-bottom: 80px; } .ask .lead { font-size: 18px; } .try { height: 470px; } .try .file { left: 50%; margin-left: -56px; bottom: 14px; } .more .soft { display: none; } .group .links { columns: 1; } .group .links a { font-size: 21px; } .index .find { height: 60px; margin: 28px 0 48px; padding: 0 18px; } .index .find input { font-size: 19px; } .find kbd { display: none; } .legal .lead { font-size: 20px; } .steps label { font-size: 17px; } }
+@media (max-width: 760px) { main section { padding-bottom: 80px; } .ask .lead { font-size: 18px; } .try { height: 470px; } .try .file { left: 50%; margin-left: -56px; bottom: 14px; } .soft { display: none; } .group .links { columns: 1; } .group .links a { font-size: 21px; } .index .find { height: 60px; margin: 28px 0 48px; padding: 0 18px; } .index .find input { font-size: 19px; } .find kbd { display: none; } .legal .lead { font-size: 20px; } .steps label { font-size: 17px; } }
 @media (max-width: 760px) and (pointer: coarse) { .links a { padding: 9px 0; } }

@@ -361,7 +361,8 @@ addEventListener('resize', segs)
   }
   svg.addEventListener('pointerover', e => { const g = e.target.closest('.slice'); if (g && +g.dataset.n !== on) { on = +g.dataset.n; draw() } })
   svg.addEventListener('click', e => { const g = e.target.closest('.slice'); if (g) { on = +g.dataset.n; draw() } })
-  svg.addEventListener('keydown', e => { if (/^Arrow/.test(e.key)) { e.preventDefault(); on = (on + (/Right|Down/.test(e.key) ? 1 : N - 1)) % N; draw() } })
+  svg.addEventListener('pointerdown', () => svg.classList.add('touched')); svg.addEventListener('blur', () => svg.classList.remove('touched'))
+  svg.addEventListener('keydown', e => { svg.classList.remove('touched'); if (/^Arrow/.test(e.key)) { e.preventDefault(); on = (on + (/Right|Down/.test(e.key) ? 1 : N - 1)) % N; draw() } })
   const paint = c => { big.style.setProperty('--zest', c); $('.controls', el).style.setProperty('--zest', c) }
   el.addEventListener('change', e => {
     if (e.target.name === 'Style') { style = e.target.value; draw(true) }

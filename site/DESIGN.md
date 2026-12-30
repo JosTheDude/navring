@@ -99,7 +99,8 @@ Springs copy SwiftUI's `spring(response, damping)`.
 | Button to tick | closes to a circle, draws the tick, opens again. 1500ms |
 | Fruit spun by hand | keeps going, slows over about 420ms |
 | Keycaps | go down 2px while the real key is held |
-| Footer letters | lift 7%, take a fruit colour, settle in 700ms |
+| Menu folds | the island's spring, the words gone in 120ms |
+| Footer juice | rises with the scroll, pushed by the pointer, settles by itself. Still with reduced motion |
 | Step number to tick | spring 0.3, 0.82 |
 
 With reduced motion on, things fade or change at once. Nothing turns.
@@ -111,6 +112,7 @@ With reduced motion on, things fade or change at once. Nothing turns.
 - A ring answers first, in its own middle where you are looking: a line round it, then a tick. Then the result flies up to the island, which opens to catch it. Never only a message somewhere else on the screen.
 - The row of stops under the ring says where you are and jumps there.
 - Every button that works turns into a tick, even when the island says so too.
+- The menu is Tools, Privacy, Questions, Guides, then GitHub as its own button (`#2b2b2e`, hover `#434347`), then Download. Scrolling folds the links away and GitHub down to its icon. Up to 360px wide, GitHub is always only the icon.
 - One piece plays by itself once, so it says what it does. After that it waits for you.
 - On a phone the Homebrew button goes away. You can't use it there.
 - In the opening, the ring opens in the middle of the fruit, below the words, never over them.
@@ -121,14 +123,15 @@ With reduced motion on, things fade or change at once. Nothing turns.
 
 - Text links in plain columns. Underlines grow from the left on hover. The copyable command sits on `#f4f1f5`, hover `#e9e4eb`.
 - Credit: round picture (52px, 44px in the opening), "Made by" at 14px, `@barnav` at 20px bold, linked to X. A 21px black X badge sits on the picture, and "Made by" rolls to "Follow on X" on hover. Never wide-spaced capitals.
-- The wordmark is as wide as the page: `min((100vw - 48px) / 3.52, 314px)`.
+- The page ends in "Navring", as wide as the window, half sunk in dithered juice made of 3px squares in the fruit's colours. A press changes the fruit and splashes. The letters themselves never move.
 
 ## Guides, privacy and terms
 
 - Written in `guides.js` and `legal.js`, built by `pages.js`. The menu and footer come from `index.html`.
 - Page headline `clamp(44px, 5.6vw, 84px)`, on a guide `clamp(42px, 4.6vw, 66px)`. Column headings 34px, steps 18px, links 20 to 22px.
 - A guide opens with a ring that takes the real path through the app, on a 540px wall (470px on a phone). The next slice has an accent outline.
-- The way that is built into macOS comes first, with its catch. Then Navring.
+- Titles and links use the words people search for: "How to compress a PDF on a Mac", `/guides/compress-a-pdf/`.
+- Navring comes first, in a line with the download under the headline and then its steps. Apple's own apps come second, with real steps and an honest catch.
 - Steps are numbered in the fruit's wall colour and tick to plum.
 - Privacy and terms are one 720px column. Every claim must match the app's README.
 
@@ -139,5 +142,7 @@ With reduced motion on, things fade or change at once. Nothing turns.
 - `backdrop-filter` cut with `clip-path`. Some browsers show the uncut square. Blur a copy instead.
 - Two feels side by side: the citrus one won.
 - Anything that moves by itself in a loop.
+- A rectangular focus outline round a ring. Keyboard focus shows on the ring's middle.
+- A footer wordmark whose letters lift or change colour one by one.
 - Apple's SF Symbols or SF Pro files on the web. Icons are Lucide.
 - Another product's name, words or pictures.

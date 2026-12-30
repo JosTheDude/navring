@@ -2,5 +2,6 @@ public/guides/
 public/privacy/
 public/terms/
 public/sitemap.xml
+public/robots.txt
 node_modules/
 .wrangler/

@@ -2,6 +2,7 @@
 import { icons } from './icons.js'
 import { spring, still } from './ring.js'
 import { tile } from './fruit.js'
+import './juice.js'
 
 export const $ = (s, el = document) => el.querySelector(s)
 export const icon = n => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${icons[n]}</svg>`
@@ -17,9 +18,22 @@ root.style.setProperty('--dither', tile())
 // The island: one black shape that takes the size of whatever it shows.
 const island = $('#island'), views = Object.fromEntries([...island.querySelectorAll('.view')].map(v => [v.dataset.view, v]))
 let busy = false, calm, parcel
-export function show(name) {
+// Scrolling folds the menu: the links slide shut and GitHub keeps only its icon
+let sizes = {}
+function menu(small) {
+  const v = views.nav
+  if (sizes.at !== innerWidth) {
+    v.classList.add('sizing'); v.classList.remove('folded'); const open = v.offsetWidth
+    v.classList.add('folded'); sizes = { at: innerWidth, open, small: v.offsetWidth }
+    v.classList.toggle('folded', island.dataset.menu === 'small'); v.offsetWidth; v.classList.remove('sizing')
+  }
+  v.classList.toggle('folded', small); island.dataset.menu = small ? 'small' : 'open'
+  return small ? sizes.small : sizes.open
+}
+export function show(what) {
+  const name = what === 'small' ? 'nav' : what
   for (const [n, v] of Object.entries(views)) { v.classList.toggle('on', n === name); v.inert = n !== name }
-  const { offsetWidth: w, offsetHeight: h } = views[name]
+  const w = name === 'nav' ? menu(what === 'small') : views[name].offsetWidth, h = views[name].offsetHeight
   Object.assign(island.style, { width: `${w}px`, height: `${h}px`, borderRadius: `${Math.min(h / 2, 30)}px` })
 }
 export const rest = () => { if (!busy) show(scrollY < innerHeight * 0.3 || island.matches(':hover, :focus-within') ? 'nav' : 'small') }
