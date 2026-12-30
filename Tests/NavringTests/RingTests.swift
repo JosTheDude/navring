@@ -310,7 +310,7 @@ import Testing
 
 @MainActor @Suite struct RingShortcutTests {
     @Test func recordedKeysAreSavedOnceAllAreReleased() throws {
-        let name = "navring-keys-\(UUID().uuidString)"
+        let name = "\(NSTemporaryDirectory())navring-keys-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
         let settings = RingSettings(defaults: defaults)

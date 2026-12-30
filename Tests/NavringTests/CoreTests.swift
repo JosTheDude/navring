@@ -107,7 +107,7 @@ extension CoreTests {
     }
 
     @Test func aReleaseIsAnnouncedOnceAndRememberedAndFailuresAreRetried() async throws {
-        let suite = "navring-tests-\(UUID().uuidString)"
+        let suite = "\(NSTemporaryDirectory())navring-tests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         var announced: [String] = []
@@ -134,7 +134,7 @@ extension CoreTests {
     }
 
     @Test func betasAreOnlyOfferedToPeopleWhoWantThem() async throws {
-        let suite = "navring-tests-\(UUID().uuidString)"
+        let suite = "\(NSTemporaryDirectory())navring-tests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         var asked: [String] = []

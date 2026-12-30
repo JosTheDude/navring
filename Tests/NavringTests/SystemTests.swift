@@ -144,7 +144,7 @@ private func testPNGData() throws -> Data {
     thermal: ProcessInfo.ThermalState = .nominal,
     now: DateBox? = nil
 ) -> AwakeController {
-    let suiteName = "navring-awake-tests-\(UUID().uuidString)"
+    let suiteName = "\(NSTemporaryDirectory())navring-awake-tests-\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suiteName) ?? UserDefaults.standard
     let box = now ?? DateBox(Date())
     if lidEnabled {
@@ -587,7 +587,7 @@ private func testPNGData() throws -> Data {
     }
 
     @MainActor @Test func clipboardPausedBeforeTheSwitchesWereMergedStaysOff() throws {
-        let suite = "navring-tests-\(UUID().uuidString)"
+        let suite = "\(NSTemporaryDirectory())navring-tests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         #expect(ClipboardCenter.recordingIsOn(defaults))
@@ -726,7 +726,7 @@ private func testPNGData() throws -> Data {
 
         let folder = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let suiteName = "navring-screenshot-test-\(UUID().uuidString)"
+        let suiteName = "\(NSTemporaryDirectory())navring-screenshot-test-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(folder.path, forKey: "location")
@@ -751,7 +751,7 @@ private func testPNGData() throws -> Data {
     }
 
     @MainActor @Test func colourRecentsDeduplicateAndCap() {
-        let suiteName = "navring-colour-test-\(UUID().uuidString)"
+        let suiteName = "\(NSTemporaryDirectory())navring-colour-test-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName) ?? UserDefaults.standard
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let store = SystemColorStore(defaults: defaults)
@@ -825,7 +825,7 @@ extension SystemTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let runner = StubbornPmsetRunner()
         var notes: [String] = []
-        let defaults = try #require(UserDefaults(suiteName: "navring-awake-tests-\(UUID().uuidString)"))
+        let defaults = try #require(UserDefaults(suiteName: "\(NSTemporaryDirectory())navring-awake-tests-\(UUID().uuidString)"))
         defaults.set(true, forKey: "system.awake.lidClosed")
         let battery = BatteryBox()
         let controller = AwakeController(
@@ -847,7 +847,7 @@ extension SystemTests {
     @MainActor @Test func keepAwakeSaysWhatEachPressDid() async throws {
         let folder = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let defaults = try #require(UserDefaults(suiteName: "navring-awake-tests-\(UUID().uuidString)"))
+        let defaults = try #require(UserDefaults(suiteName: "\(NSTemporaryDirectory())navring-awake-tests-\(UUID().uuidString)"))
         var notes: [String] = []
         let battery = BatteryBox()
         let controller = AwakeController(
@@ -1017,7 +1017,7 @@ extension SystemTests {
         let folder = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let controller = AwakeController(
-            runner: RefusingRunner(), assertions: FakePowerAssertions(), defaults: try #require(UserDefaults(suiteName: "navring-awake-tests-\(UUID().uuidString)")),
+            runner: RefusingRunner(), assertions: FakePowerAssertions(), defaults: try #require(UserDefaults(suiteName: "\(NSTemporaryDirectory())navring-awake-tests-\(UUID().uuidString)")),
             supportFolder: folder, initiallyInstalled: true, notify: { _, _, _ in }
         )
         await controller.removeLidMode()
