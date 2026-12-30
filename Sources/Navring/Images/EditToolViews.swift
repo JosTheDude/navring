@@ -426,6 +426,11 @@ struct RedactionList: View {
                 .scrollContentBackground(.hidden)
                 .buttonStyle(.tool)
                 .controlSize(.small)
+                if regions.contains(where: { $0.enabled && $0.style != .solid }) {
+                    Text("Blurred or pixelated text can sometimes be worked out. Use \(RedactionStyle.solid.title) for anything private.")
+                        .hint(.orange)
+                        .padding(.bottom, 10)
+                }
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
@@ -483,6 +488,7 @@ struct ShareSafelyToolView: View {
                 } else {
                     Text(regions.isEmpty ? "No private details found. The copy still leaves out location and camera info." : "\(regions.count) possible details found")
                         .fixedSize(horizontal: false, vertical: true)
+                    Text("The check can miss things, so look over the image yourself.").hint()
                 }
                 FlowRow {
                     SlidingPicker(title: "New boxes", selection: $style, options: RedactionStyle.allCases.map { ($0, $0.title) })
