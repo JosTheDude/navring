@@ -50,7 +50,7 @@ import SwiftUI
         return window
     }
 
-    private final class WindowDelegate: NSObject, NSWindowDelegate {
+    final class WindowDelegate: NSObject, NSWindowDelegate {
         let onClose: () -> Void
         init(_ onClose: @escaping () -> Void) { self.onClose = onClose }
         func windowShouldClose(_ sender: NSWindow) -> Bool { (sender as? EscapableWindow)?.mayClose() ?? true }
