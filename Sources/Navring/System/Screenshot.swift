@@ -67,7 +67,7 @@ struct Screenshotter: Sendable {
         Jobs.run("Taking screenshot") { _ in
             let folder = ScreenshotFolder.resolve()
             guard let url = try await Screenshotter().capture(kind, into: folder) else {
-                return JobResult(message: "Screenshot cancelled")
+                throw CancellationError()
             }
             await MainActor.run { ScreenshotResultController.shared.show(url) }
             return JobResult(message: "Screenshot saved", urls: [url])

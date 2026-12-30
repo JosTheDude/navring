@@ -160,7 +160,7 @@ private func testPNGData() throws -> Data {
         supportFolder: folder,
         initiallyInstalled: installed,
         now: { box.value },
-        notify: { _, _ in }
+        notify: { _, _, _ in }
     )
 }
 
@@ -829,7 +829,7 @@ extension SystemTests {
         let battery = BatteryBox()
         let controller = AwakeController(
             runner: runner, assertions: FakePowerAssertions(), battery: { battery.value }, thermal: { .nominal }, defaults: defaults,
-            supportFolder: folder, initiallyInstalled: true, retryDelay: .milliseconds(30), notify: { title, _ in notes.append(title) }
+            supportFolder: folder, initiallyInstalled: true, retryDelay: .milliseconds(30), notify: { title, _, _ in notes.append(title) }
         )
         await controller.start(.indefinite)
         battery.value = BatteryStatus(isOnBattery: true, percent: 5)
@@ -841,6 +841,28 @@ extension SystemTests {
         for _ in 0..<100 where controller.sleepStillDisabled { try await Task.sleep(for: .milliseconds(20)) }
         #expect(!controller.sleepStillDisabled)
         #expect(!FileManager.default.fileExists(atPath: controller.markerFile.path))
+    }
+
+    @MainActor @Test func keepAwakeSaysWhatEachPressDid() async throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let defaults = try #require(UserDefaults(suiteName: "navring-awake-tests-\(UUID().uuidString)"))
+        var notes: [String] = []
+        let battery = BatteryBox()
+        let controller = AwakeController(
+            runner: StubbornPmsetRunner(), assertions: FakePowerAssertions(), battery: { battery.value }, thermal: { .nominal },
+            defaults: defaults, supportFolder: folder, initiallyInstalled: true,
+            notify: { title, _, isProblem in notes.append(isProblem ? "problem: \(title)" : title) }
+        )
+        func press(expecting count: Int) async throws {
+            controller.select(.indefinite)
+            for _ in 0..<100 where notes.count < count { try await Task.sleep(for: .milliseconds(10)) }
+        }
+        try await press(expecting: 1)
+        try await press(expecting: 2)
+        battery.value = BatteryStatus(isOnBattery: true, percent: 5)
+        try await press(expecting: 3)
+        #expect(notes == ["Keep Awake is on", "Keep Awake is off", "problem: Keep Awake is unavailable"])
     }
 
     @MainActor @Test func clipboardExclusionsCountEveryAppThatCouldHaveCopied() throws {

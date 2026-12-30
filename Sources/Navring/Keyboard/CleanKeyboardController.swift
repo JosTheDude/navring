@@ -116,7 +116,7 @@ final class CleanKeyboardTapBridge: @unchecked Sendable {
             secureInputWarning: secureInputActive
         )
         if secureInputActive {
-            Jobs.note("Secure input is active", detail: "Another app can bypass part of the keyboard lock until secure input ends")
+            Jobs.warn("Secure input is active", detail: "Another app can bypass part of the keyboard lock until secure input ends")
         }
         startTimer()
         observeSystemEndEvents()
@@ -149,7 +149,7 @@ final class CleanKeyboardTapBridge: @unchecked Sendable {
         remaining = 0
         CleanKeyboardOverlayController.shared.hide()
         if reason == .tapDisabled {
-            Jobs.note("Keyboard lock ended", detail: "macOS disabled the event tap")
+            Jobs.warn("Keyboard lock ended", detail: "macOS disabled the event tap")
         }
     }
 

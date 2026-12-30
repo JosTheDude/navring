@@ -21,8 +21,8 @@ import SwiftUI
         expire(after: undo == nil ? 6 : 12)
     }
 
-    func fail(_ message: String) {
-        title = "That didn't work"; detail = message; state = .failed
+    func fail(_ message: String?, title: String = "That didn't work") {
+        self.title = title; detail = message; state = .failed
         cancel = nil
         expire(after: 12)
     }
@@ -132,6 +132,31 @@ private struct ToastArrival: ViewModifier {
     }
 }
 
+/// The working icon turns into a green badge whose tick draws itself, or into a warning.
+private struct ToastIcon: View {
+    let state: Toast.State
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            switch state {
+            case .working: Image(systemName: "gearshape").foregroundStyle(.secondary).transition(change)
+            case .failed: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).transition(change)
+            case .done:
+                Circle().fill(.green)
+                    .overlay { TickMark(size: 9, delay: 0.2).foregroundStyle(.black.opacity(0.75)) }
+                    .frame(width: 18, height: 18)
+                    .transition(change)
+            }
+        }
+        .frame(width: 20)
+        .animation(reduceMotion ? .easeOut(duration: 0.15) : .bouncy(duration: 0.4, extraBounce: 0.15), value: state)
+        .accessibilityHidden(true)
+    }
+
+    private var change: AnyTransition { reduceMotion ? .opacity : .scale(scale: 0.3).combined(with: .opacity) }
+}
+
 struct ToastCard: View {
     @ObservedObject var toast: Toast
 
@@ -146,8 +171,7 @@ struct ToastCard: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: toast.state == .failed ? "exclamationmark.triangle.fill" : toast.state == .done ? "checkmark.circle.fill" : "gearshape")
-                .foregroundStyle(toast.state == .failed ? .orange : toast.state == .done ? .green : .secondary)
+            ToastIcon(state: toast.state)
             VStack(alignment: .leading, spacing: 3) {
                 Text(toast.title).font(.callout.weight(.semibold)).lineLimit(1)
                 if let detail = toast.detail { Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2) }

@@ -89,8 +89,8 @@ struct CompressToolView: View {
             .glides(with: settingsError ?? error)
             .glides(with: targetBytes != nil)
         } actions: {
-            Button("Copy compressed image") {
-                if let compressedImage { copyImage(compressedImage) }
+            DoneButton("Copy compressed image") {
+                if let compressedImage { try copyImage(compressedImage) }
             }
             .disabled(compressedImage == nil)
             Button("Save copy") { save() }
@@ -293,7 +293,7 @@ struct BackgroundRemoveToolView: View {
             }
             .glides(with: cutout == nil)
         } actions: {
-            Button("Copy cutout") { if let cutout { copyImage(cutout) } }
+            DoneButton("Copy cutout") { if let cutout { try copyImage(cutout) } }
                 .keyboardShortcut("c", modifiers: .command)
                 .disabled(cutout == nil)
             Button("Save PNG") { save() }
@@ -370,7 +370,7 @@ struct BackgroundAddToolView: View {
                 }
             }
         } actions: {
-            Button("Copy image") { copyOutput() }.disabled(image == nil)
+            DoneButton("Copy image") { try await copyOutput() }.disabled(image == nil)
                 .keyboardShortcut("c", modifiers: .command)
             Button("Save PNG") { save() }
                 .buttonStyle(.toolPrimary)
@@ -419,12 +419,7 @@ struct BackgroundAddToolView: View {
         }.value
     }
 
-    private func copyOutput() {
-        Task {
-            do { copyImage(try await renderFull()) }
-            catch { Jobs.fail(error.localizedDescription) }
-        }
-    }
+    private func copyOutput() async throws { try copyImage(try await renderFull()) }
 
     private func save() {
         let setting = settings()
@@ -473,7 +468,7 @@ struct CollageToolView: View {
                 SlidingPicker(title: "Format", selection: $format, options: [(.jpg, "JPG"), (.png, "PNG")])
             }
         } actions: {
-            Button("Copy collage") { copyCollage() }
+            DoneButton("Copy collage") { try await copyCollage() }
                 .keyboardShortcut("c", modifiers: .command)
                 .disabled(urls.count < 2)
             Button("Save copy") { save() }
@@ -528,12 +523,7 @@ struct CollageToolView: View {
         }.value
     }
 
-    private func copyCollage() {
-        Task {
-            do { copyImage(try await renderFull()) }
-            catch { Jobs.fail(error.localizedDescription) }
-        }
-    }
+    private func copyCollage() async throws { try copyImage(try await renderFull()) }
 
     private func save() {
         let chosenLayout = layout
@@ -580,7 +570,7 @@ struct ReadQRToolView: View {
                                 HStack {
                                     Text(value).textSelection(.enabled).lineLimit(2)
                                     Spacer()
-                                    Button("Copy") { copyTextToPasteboard(value) }
+                                    DoneButton("Copy") { try copyTextToPasteboard(value) }
                                 }
                             }
                         }
@@ -592,7 +582,7 @@ struct ReadQRToolView: View {
             }
             .glides(with: values)
         } actions: {
-            Button("Copy all") { copyTextToPasteboard(values.joined(separator: "\n")) }
+            DoneButton("Copy all") { try copyTextToPasteboard(values.joined(separator: "\n")) }
                 .buttonStyle(.toolPrimary)
                 .keyboardShortcut("c", modifiers: .command)
                 .disabled(values.isEmpty)
@@ -647,7 +637,7 @@ struct CopyTextToolView: View {
                 Text("Edit before copying if recognition missed a character").hint()
             }
         } actions: {
-            Button("Copy text") { copyTextToPasteboard(text) }
+            DoneButton("Copy text") { try copyTextToPasteboard(text) }
                 .keyboardShortcut("c", modifiers: .command)
                 .disabled(text.isEmpty)
             Button("Save text") { saveText() }

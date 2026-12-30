@@ -121,7 +121,7 @@ enum AwakeSudoers {
     private let defaults: UserDefaults
     private let supportFolder: URL
     private let now: @Sendable () -> Date
-    private let notify: @MainActor (String, String?) -> Void
+    private let notify: @MainActor (String, String?, _ isProblem: Bool) -> Void
     private var assertionID: IOPMAssertionID?
     private var timerTask: Task<Void, Never>?
     private var lidSleepIsActive = false
@@ -142,7 +142,9 @@ enum AwakeSudoers {
          initiallyInstalled: Bool? = nil,
          retryDelay: Duration = .seconds(30),
          now: @escaping @Sendable () -> Date = { Date() },
-         notify: @escaping @MainActor (String, String?) -> Void = { title, detail in Jobs.note(title, detail: detail) }) {
+         notify: @escaping @MainActor (String, String?, _ isProblem: Bool) -> Void = { title, detail, isProblem in
+             if isProblem { Jobs.warn(title, detail: detail) } else { Jobs.note(title, detail: detail) }
+         }) {
         self.runner = runner
         self.synchronousRunner = synchronousRunner
         self.assertions = assertions
@@ -178,7 +180,12 @@ enum AwakeSudoers {
     func select(_ duration: AwakeDuration) {
         Task {
             await serially {
-                if self.activeDuration == duration { await self.stopNow() } else { await self.startNow(duration) }
+                if self.activeDuration == duration {
+                    if await self.stopNow() { self.notify("Keep Awake is off", nil, false) }
+                } else {
+                    await self.startNow(duration)
+                    if self.activeDuration == duration { self.notify("Keep Awake is on", duration.title, false) }
+                }
             }
         }
     }
@@ -218,18 +225,18 @@ enum AwakeSudoers {
         let currentBattery = battery()
         if currentBattery.isOnBattery && currentBattery.percent < 15 {
             statusDetail = "Keep Awake is unavailable because the battery is low."
-            notify("Keep Awake is unavailable", "Battery is under 15%.")
+            notify("Keep Awake is unavailable", "Battery is under 15%.", true)
             return
         }
         let heat = thermal()
         if heat == .serious || heat == .critical {
             statusDetail = "Keep Awake is unavailable because the Mac is hot."
-            notify("Keep Awake is unavailable", "The Mac is hot.")
+            notify("Keep Awake is unavailable", "The Mac is hot.", true)
             return
         }
         guard let assertion = assertions.acquire(reason: "Navring Keep Awake") else {
             statusDetail = "macOS refused the power assertion."
-            notify("Keep Awake could not start", "macOS refused the power assertion.")
+            notify("Keep Awake could not start", "macOS refused the power assertion.", true)
             return
         }
         assertionID = assertion
@@ -240,7 +247,7 @@ enum AwakeSudoers {
             do { try await setDisableSleep(true) }
             catch {
                 statusDetail = "Lid-closed mode could not start: \(error.localizedDescription)"
-                notify("Lid-closed mode could not start", error.localizedDescription)
+                notify("Lid-closed mode could not start", error.localizedDescription, true)
                 await stopNow()
                 return
             }
@@ -267,7 +274,7 @@ enum AwakeSudoers {
 
     private func resetFailed(_ error: Error) {
         statusDetail = "Sleep is still turned off, and Navring keeps trying to turn it back on: \(error.localizedDescription)"
-        if !sleepStillDisabled { notify("Your Mac may stay awake with the lid closed", error.localizedDescription) }
+        if !sleepStillDisabled { notify("Your Mac may stay awake with the lid closed", error.localizedDescription, true) }
         sleepStillDisabled = true
         guard retryTask == nil else { return }
         retryTask = Task { [weak self, retryDelay] in
@@ -279,7 +286,7 @@ enum AwakeSudoers {
                     guard self.sleepStillDisabled, !(self.isActive && self.lidClosedEnabled) else { return }
                     guard (try? await self.setDisableSleep(false)) != nil else { return }
                     self.statusDetail = nil
-                    self.notify("Your Mac can sleep again", nil)
+                    self.notify("Your Mac can sleep again", nil, false)
                 }
             }
             self?.retryTask = nil
@@ -343,7 +350,7 @@ enum AwakeSudoers {
             await serially {
                 // A new session may have started while this waited its turn.
                 guard self.hasExpired else { return }
-                if await self.stopNow() { self.notify("Keep Awake ended", nil) }
+                if await self.stopNow() { self.notify("Keep Awake ended", nil, false) }
             }
             return
         }
@@ -360,24 +367,30 @@ enum AwakeSudoers {
         if battery.isOnBattery && battery.percent < 15 {
             guard await stop() else { return }
             statusDetail = "Keep Awake stopped because the battery is low."
-            notify("Keep Awake stopped", "Battery is under 15%.")
+            notify("Keep Awake stopped", "Battery is under 15%.", true)
             return
         }
         let heat = thermal()
         if heat == .serious || heat == .critical {
             guard await stop() else { return }
             statusDetail = "Keep Awake stopped because the Mac is hot."
-            notify("Keep Awake stopped", "The Mac is hot.")
+            notify("Keep Awake stopped", "The Mac is hot.", true)
         }
     }
 
     func toggleLidClosed() {
         Task {
-            if lidClosedEnabled {
-                await setLidClosed(false)
-            } else {
-                if lidModeInstallation != .installed { await installLidMode() }
-                if lidModeInstallation == .installed { await setLidClosed(true) }
+            let turnOn = !lidClosedEnabled
+            if turnOn, lidModeInstallation != .installed { await installLidMode() }
+            if !turnOn || lidModeInstallation == .installed {
+                if !sleepStillDisabled { statusDetail = nil }
+                await setLidClosed(turnOn)
+            }
+            if turnOn, let statusDetail {
+                notify("Lid-closed mode could not start", statusDetail, true)
+            } else if !sleepStillDisabled, lidClosedEnabled == turnOn { // a failed reset has its own card
+                notify(turnOn ? "Lid-closed mode is on" : "Lid-closed mode is off",
+                       turnOn && !isActive ? "It works while Keep Awake is on." : nil, false)
             }
         }
     }

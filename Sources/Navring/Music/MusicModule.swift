@@ -15,11 +15,11 @@ enum MusicModule: Module {
             RingItem(id: "system.music.open", title: "Open player", symbol: "music.note.list", rings: [.starter],
                      run: { _ in MusicController.shared.openForKeyboard() }),
             RingItem(id: "system.music.playPause", title: "Play or pause", symbol: "playpause", rings: [.starter],
-                     run: { _ in MusicController.shared.playPause() }),
+                     run: { _ in MusicController.shared.playPause(fromRing: true) }),
             RingItem(id: "system.music.next", title: "Next song", symbol: "forward.end", rings: [.starter],
-                     run: { _ in MusicController.shared.nextTrack() }),
+                     run: { _ in MusicController.shared.nextTrack(fromRing: true) }),
             RingItem(id: "system.music.previous", title: "Previous song", symbol: "backward.end", rings: [.starter],
-                     run: { _ in MusicController.shared.previousTrack() }),
+                     run: { _ in MusicController.shared.previousTrack(fromRing: true) }),
         ]
     }
 

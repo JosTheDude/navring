@@ -44,7 +44,7 @@ import SwiftUI
             }
         }
         applyHotKey()
-        if let problem = store.loadProblem { Jobs.note("Clipboard history was damaged", detail: problem) }
+        if let problem = store.loadProblem { Jobs.warn("Clipboard history was damaged", detail: problem) }
     }
 
     func stop() {
@@ -121,7 +121,7 @@ import SwiftUI
             case .pasted: Jobs.note("Pasted", detail: detail)
             case .copiedOnly: Jobs.note("Copied. Press Command-V", detail: detail)
             case .unavailable: Jobs.fail("That clipboard item could not be copied.")
-            case nil: Jobs.note("Paste queue is empty")
+            case nil: Jobs.warn("Paste queue is empty")
             }
         }
     }
@@ -190,8 +190,8 @@ struct ClipboardSettingsView: View {
             }
             Section("Stored items") {
                 HStack {
-                    Button("Clear unstarred") { store.clear(includeStarred: false) }
-                    Button("Clear all") { store.clear(includeStarred: true) }
+                    DoneButton("Clear unstarred", done: "Cleared") { store.clear(includeStarred: false) }
+                    DoneButton("Clear all", done: "Cleared") { store.clear(includeStarred: true) }
                 }
                 Text("History is stored owner-only in Application Support. Images are capped at 50 MB in total.")
                     .font(.caption).foregroundStyle(.secondary)

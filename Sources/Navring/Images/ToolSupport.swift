@@ -58,16 +58,18 @@ struct ImagePreview: View {
     }
 }
 
-@MainActor func copyImage(_ image: CGImage) {
+@MainActor func copyImage(_ image: CGImage) throws {
     let pasteboard = NSPasteboard.general
     pasteboard.clearContents()
-    pasteboard.writeObjects([NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))])
+    guard pasteboard.writeObjects([NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))]) else {
+        throw ToolError("The image could not be copied.")
+    }
 }
 
-@MainActor func copyTextToPasteboard(_ text: String) {
+@MainActor func copyTextToPasteboard(_ text: String) throws {
     let pasteboard = NSPasteboard.general
     pasteboard.clearContents()
-    pasteboard.setString(text, forType: .string)
+    guard pasteboard.setString(text, forType: .string) else { throw ToolError("The text could not be copied.") }
 }
 
 func format(for url: URL) -> ImageFormat {

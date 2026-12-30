@@ -66,5 +66,8 @@ struct JobResult {
         ToastCenter.shared.add(message).finish(JobResult(message: message, detail: detail, urls: urls, undo: undo))
     }
 
+    /// Something the person should know about that is not the end of what they asked for.
+    static func warn(_ message: String, detail: String? = nil) { ToastCenter.shared.add(message).fail(detail, title: message) }
+
     static func fail(_ message: String) { ToastCenter.shared.add(message).fail(message) }
 }

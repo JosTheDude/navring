@@ -398,7 +398,7 @@ struct MusicOverlayHost: View {
 
     @ViewBuilder private var content: some View {
         if window.detached {
-            MusicBallView(playback: music.playback, playPause: music.playPause)
+            MusicBallView(playback: music.playback, playPause: { music.playPause() })
                 .padding(4)
                 // Wins over the button in the middle, which still gets plain clicks.
                 .highPriorityGesture(DragGesture(minimumDistance: 4).onChanged { _ in window.followPointer() })
@@ -442,9 +442,9 @@ struct MusicOverlayHost: View {
                     lyricsOpen: music.lyricsOpen,
                     lyricsState: music.lyricsState,
                     onSeek: music.seek,
-                    onPrevious: music.previousTrack,
-                    onPlayPause: music.playPause,
-                    onNext: music.nextTrack,
+                    onPrevious: { music.previousTrack() },
+                    onPlayPause: { music.playPause() },
+                    onNext: { music.nextTrack() },
                     onToggleLyrics: { music.lyricsOpen.toggle() },
                     onAllowLyrics: music.allowLyrics,
                     onClose: window.hide

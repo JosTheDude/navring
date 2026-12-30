@@ -84,7 +84,7 @@ struct CropToolView: View {
                 Text("Drag to move or resize. Arrow keys move, Option+arrows resize, Shift makes bigger steps.").hint()
             }
         } actions: {
-            Button("Copy cropped image") { copyOutput() }
+            DoneButton("Copy cropped image") { try await copyOutput() }
                 .keyboardShortcut("c", modifiers: .command)
             Button("Save copy") { save() }
                 .buttonStyle(.toolPrimary)
@@ -151,12 +151,7 @@ struct CropToolView: View {
         }.value
     }
 
-    private func copyOutput() {
-        Task {
-            do { copyImage(try await renderFull()) }
-            catch { Jobs.fail(error.localizedDescription) }
-        }
-    }
+    private func copyOutput() async throws { try copyImage(try await renderFull()) }
 
     private func save() {
         let rotation = document.rotation, horizontal = document.flipHorizontal, vertical = document.flipVertical, crop = document.cropRect, ratio = aspect.ratio
@@ -234,7 +229,7 @@ struct AnnotateToolView: View {
             }
             .glides(with: tool == .text)
         } actions: {
-            Button("Copy image") { copyOutput() }
+            DoneButton("Copy image") { try await copyOutput() }
                 .keyboardShortcut("c", modifiers: .command)
                 .disabled(image == nil)
             Button("Save copy") { save() }
@@ -278,12 +273,7 @@ struct AnnotateToolView: View {
         }.value
     }
 
-    private func copyOutput() {
-        Task {
-            do { copyImage(try await renderFull()) }
-            catch { Jobs.fail(error.localizedDescription) }
-        }
-    }
+    private func copyOutput() async throws { try copyImage(try await renderFull()) }
 
     private func save() {
         // The picture on screen, not the file: it may have changed since, and a cover would then miss what it hides
@@ -339,7 +329,7 @@ struct RedactToolView: View {
                 if let error { Text(error).hint(.orange) }
             }
         } actions: {
-            Button("Copy redacted image") { copyOutput() }
+            DoneButton("Copy redacted image") { try await copyOutput() }
                 .keyboardShortcut("c", modifiers: .command)
                 .disabled(activeRegions.isEmpty)
             Button("Save copy") { save() }
@@ -370,12 +360,7 @@ struct RedactToolView: View {
         }.value
     }
 
-    private func copyOutput() {
-        Task {
-            do { copyImage(try await renderFull()) }
-            catch { Jobs.fail(error.localizedDescription) }
-        }
-    }
+    private func copyOutput() async throws { try copyImage(try await renderFull()) }
 
     private func save() {
         guard let image else { return }
@@ -479,14 +464,17 @@ struct ShareSafelyToolView: View {
                 FlowRow {
                     SlidingPicker(title: "New boxes", selection: $style, options: RedactionStyle.allCases.map { ($0, $0.title) })
                     Button("Add area") { addCentreRegion() }
-                    Button("Scan again") { Task { await analyze(force: true) } }
+                    DoneButton("Scan again", done: "Scanned") {
+                        await analyze(force: true)
+                        if scanFailed { throw CancellationError() } // the reason is already shown above
+                    }
                 }
                 Text("Arrow keys move, Option+arrows resize, [ and ] select.").hint()
                 if let error, !scanFailed { Text(error).hint(.orange) }
             }
             .glides(with: analyzing)
         } actions: {
-            Button(scanFailed ? "Copy redacted image" : "Copy safe image") { copyOutput() }
+            DoneButton(scanFailed ? "Copy redacted image" : "Copy safe image") { try await copyOutput() }
                 .keyboardShortcut("c", modifiers: .command)
                 .disabled(!canExport)
             Button(scanFailed ? "Save redacted copy" : "Save safe copy") { save() }
@@ -534,12 +522,7 @@ struct ShareSafelyToolView: View {
         }.value
     }
 
-    private func copyOutput() {
-        Task {
-            do { copyImage(try await renderFull()) }
-            catch { Jobs.fail(error.localizedDescription) }
-        }
-    }
+    private func copyOutput() async throws { try copyImage(try await renderFull()) }
 
     private func save() {
         guard let image else { return }

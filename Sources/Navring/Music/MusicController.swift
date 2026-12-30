@@ -95,22 +95,22 @@ import SwiftUI
         loadLyricsForCurrentTrack()
     }
 
-    func playPause() {
+    func playPause(fromRing: Bool = false) {
         let kind = playback.kind
         MusicScriptBridge.playPause(kind)
-        refreshAfterCommand(kind)
+        refreshAfterCommand(kind, showsCard: fromRing && !isVisible)
     }
 
-    func previousTrack() {
+    func previousTrack(fromRing: Bool = false) {
         let kind = playback.kind
         MusicScriptBridge.previousTrack(kind)
-        refreshAfterCommand(kind)
+        refreshAfterCommand(kind, showsCard: fromRing && !isVisible)
     }
 
-    func nextTrack() {
+    func nextTrack(fromRing: Bool = false) {
         let kind = playback.kind
         MusicScriptBridge.nextTrack(kind)
-        refreshAfterCommand(kind)
+        refreshAfterCommand(kind, showsCard: fromRing && !isVisible)
     }
 
     func seek(to position: TimeInterval) {
@@ -118,12 +118,18 @@ import SwiftUI
         MusicScriptBridge.setPosition(position, kind: playback.kind)
     }
 
-    private func refreshAfterCommand(_ kind: MusicPlayerKind) {
+    /// Without the player on screen, a card says what the command did.
+    private func refreshAfterCommand(_ kind: MusicPlayerKind, showsCard: Bool) {
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(250))
             guard let self, !Task.isCancelled else { return }
-            if let snapshot = MusicScriptBridge.query(kind) {
-                self.updatePlayback(snapshot, announceSong: true)
+            let snapshot = MusicScriptBridge.query(kind)
+            if let snapshot { self.updatePlayback(snapshot, announceSong: true) }
+            guard showsCard else { return }
+            if let snapshot, let track = snapshot.track {
+                Jobs.note(snapshot.state == .playing ? "Playing" : "Paused", detail: "\(track.title) by \(track.artist)")
+            } else {
+                Jobs.warn("Nothing is playing", detail: "Start a song in Music or Spotify first.")
             }
         }
     }
