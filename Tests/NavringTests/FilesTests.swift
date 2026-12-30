@@ -769,6 +769,14 @@ private func write(_ text: String, to url: URL) throws {
             let extracted = try DocumentConverter.webArchiveHTML(at: url)
             #expect(extracted.contains("data:image/png;base64,"))
             #expect(!extracted.contains("src=\"https://example.test/a.png\""))
+
+            // A resource named "a" would replace every letter a with the whole file
+            let bomb: [String: Any] = [
+                "WebMainResource": ["WebResourceData": Data(String(repeating: "a", count: 3000).utf8)],
+                "WebSubresources": [["WebResourceData": Data(count: 75_000), "WebResourceURL": "a"]],
+            ]
+            try PropertyListSerialization.data(fromPropertyList: bomb, format: .binary, options: 0).write(to: url)
+            expectThrows("too large") { _ = try DocumentConverter.webArchiveHTML(at: url) }
         }
     }
 

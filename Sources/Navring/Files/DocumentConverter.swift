@@ -159,9 +159,11 @@ enum DocumentConverter {
                 let rawMIME = resource["WebResourceMIMEType"] as? String ?? "application/octet-stream"
                 let mime = rawMIME.allSatisfy { $0.isLetter || $0.isNumber || $0 == "/" || $0 == "+" || $0 == "-" || $0 == "." } ? rawMIME : "application/octet-stream"
                 let dataURL = "data:\(mime);base64,\(resourceData.base64EncodedString())"
-                html = html.replacingOccurrences(of: resourceURL, with: dataURL)
-                if let percentEscaped = resourceURL.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
-                    html = html.replacingOccurrences(of: percentEscaped, with: dataURL)
+                for address in [resourceURL, resourceURL.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)].compactMap({ $0 }) {
+                    // A very short address can occur thousands of times, each replaced by the whole resource
+                    let uses = html.components(separatedBy: address).count - 1
+                    guard html.utf8.count + uses * dataURL.utf8.count <= 200_000_000 else { throw ToolError("The web archive is too large to convert.") }
+                    html = html.replacingOccurrences(of: address, with: dataURL)
                 }
             }
         }
