@@ -1072,7 +1072,17 @@ extension FilesTests {
     #expect(model.urls.isEmpty && !model.expanded && reported == [])
 }
 
-extension FilesTests {}
+extension FilesTests {
+    @MainActor @Test func aFolderKeepsItsWholeNameInItsZip() throws {
+        try inTemp { root in
+            let folder = root.appendingPathComponent("v1.2"), file = root.appendingPathComponent("notes.txt")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data().write(to: file)
+            #expect(FilesModule.zipName(for: folder) == "v1.2")
+            #expect(FilesModule.zipName(for: file) == "notes")
+        }
+    }
+}
 
 extension FilesTests {
     @Test(arguments: [String.Encoding.isoLatin1, .utf16, .utf8]) func textFilesKeepTheirLettersWhateverTheirEncoding(encoding: String.Encoding) async throws {
