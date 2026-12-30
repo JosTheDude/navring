@@ -208,6 +208,11 @@ import Foundation
         #expect(lockedDocument.isLocked)
         #expect(!lockedDocument.unlock(withPassword: "wrong-pass"))
         #expect(lockedDocument.unlock(withPassword: password))
+
+        // The tool says so: anything after 32 characters makes no difference
+        let long = area.file("long.pdf"), first32 = String(repeating: "a1", count: 16)
+        try PDFEngine.lock(source, destination: long, password: first32 + "more")
+        #expect(try #require(PDFDocument(url: long)).unlock(withPassword: first32))
         #expect(pdfText(lockedDocument).contains("secret words"))
 
         let raw = try Data(contentsOf: locked)

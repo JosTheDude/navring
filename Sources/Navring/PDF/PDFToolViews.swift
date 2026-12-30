@@ -642,7 +642,7 @@ struct PasswordPDFView: View {
 
     private var message: String {
         switch mode {
-        case .lock: "The password encrypts a copy of \(fileName). It is never stored by Navring."
+        case .lock: "The password encrypts a copy of \(fileName). It is never stored by Navring. Only its first 32 characters count."
         case .unlock: "Enter the password for \(fileName). An unlocked copy is saved next to it."
         case .openLocked: "\(fileName) is protected. Enter its password once for this action. If it restricts copying or editing, use the owner password."
         }
