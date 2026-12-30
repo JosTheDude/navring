@@ -183,6 +183,7 @@ private func testPNGData() throws -> Data {
         let entriesMode = try #require(FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent("entries.json").path)[.posixPermissions] as? NSNumber).intValue & 0o777
         #expect(folderMode == 0o700)
         #expect(entriesMode == 0o600)
+        #expect(try folder.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
 
         let reloaded = ClipboardStore(folder: folder, pasteboard: uniquePasteboard())
         #expect(reloaded.entries.count == 1)

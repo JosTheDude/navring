@@ -108,6 +108,8 @@ enum ClipboardPasteOutcome: Equatable {
         self.lastChangeCount = pasteboard.changeCount
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        // A backup would keep entries long after they are cleared or age out
+        try? (folder as NSURL).setResourceValue(true, forKey: .isExcludedFromBackupKey)
         try? FileManager.default.createDirectory(at: imageFolder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         load()
         if FileManager.default.fileExists(atPath: entriesFile.path) {

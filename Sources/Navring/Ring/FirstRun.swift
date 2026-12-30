@@ -94,6 +94,12 @@ private struct FirstRunPermissions: View {
                 .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.09), lineWidth: 0.7))
                 .padding(.top, 26)
                 .modifier(Arrival(arrived: arrived, order: 1))
+            Text("Clipboard history is on. What you copy stays on this Mac for 30 days, unencrypted. Turn it off or leave out apps in Settings, Clipboard.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 16)
+                .modifier(Arrival(arrived: arrived, order: 2))
             Spacer(minLength: 20)
             HStack {
                 Button("Back", action: back)
