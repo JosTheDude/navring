@@ -622,6 +622,7 @@ struct MediaCropView: View {
                 .stroke(Look.shared.accent, lineWidth: 2)
                 .background(Rectangle().fill(Look.shared.accent.opacity(0.04)))
                 .frame(width: rect.width, height: rect.height)
+                .handleFocus(Rectangle())
                 .offset(x: rect.minX, y: rect.minY)
                 .gesture(DragGesture().onChanged { value in
                     let start = dragStart ?? crop
@@ -633,7 +634,6 @@ struct MediaCropView: View {
                     next.origin.y = min(max(0, start.minY + dy), 1 - start.height)
                     crop = next
                 }.onEnded { _ in dragStart = nil })
-                .focusable()
                 .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow]) { press in
                     let amount: CGFloat = press.modifiers.contains(.shift) ? 10 : 1
                     switch press.key {
@@ -656,6 +656,7 @@ struct MediaCropView: View {
                 .fill(Look.shared.accent)
                 .overlay(Circle().stroke(.black.opacity(0.45), lineWidth: 1.5))
                 .frame(width: 18, height: 18)
+                .handleFocus(Circle())
                 .offset(x: rect.maxX - 9, y: rect.maxY - 9)
                 .gesture(DragGesture().onChanged { value in
                     let start = dragStart ?? crop
@@ -666,7 +667,6 @@ struct MediaCropView: View {
                     crop = next
                     applyRatio()
                 }.onEnded { _ in dragStart = nil })
-                .focusable()
                 .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow]) { press in
                     let amount: CGFloat = press.modifiers.contains(.shift) ? 10 : 1
                     switch press.key {

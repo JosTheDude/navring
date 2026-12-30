@@ -179,3 +179,27 @@ extension AnyTransition {
     /// For a row that comes and goes inside a tool.
     static var row: AnyTransition { .opacity.combined(with: .offset(y: -6)) }
 }
+
+/// Lets the arrow keys reach a handle, with an outline that shows on any accent in place of the system's blue box.
+private struct HandleFocus<Outline: InsettableShape>: ViewModifier {
+    let outline: Outline
+    @FocusState private var focused: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                ZStack {
+                    outline.strokeBorder(.white, lineWidth: 1.5)
+                    outline.inset(by: 1.5).strokeBorder(.black.opacity(0.75), lineWidth: 1.5)
+                }
+                .opacity(focused ? 1 : 0)
+            }
+            .focusable()
+            .focused($focused)
+            .focusEffectDisabled()
+    }
+}
+
+extension View {
+    func handleFocus(_ outline: some InsettableShape) -> some View { modifier(HandleFocus(outline: outline)) }
+}

@@ -62,6 +62,23 @@ import Testing
 
     private func settle(_ seconds: Double = 0.06) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
 
+    /// Frames of an upright video used to stretch the strip and push its handles out of it.
+    @Test func theTimelineLooksTheSameForUprightVideos() throws {
+        func picture(frame: CGSize) throws -> Data {
+            let image = NSImage(size: frame, flipped: false) { NSColor.gray.setFill(); $0.fill(); return true }
+            let model = MediaTimelineModel(url: nil, kind: .filmstrip, thumbnails: Array(repeating: image, count: 10))
+            let window = open(AnyView(MediaTimelineView(model: model)), size: CGSize(width: 700, height: 400))
+            defer { window.close() }
+            settle()
+            let view = try #require(window.contentView)
+            let strip = CGRect(x: 0, y: view.isFlipped ? view.bounds.height - 150 : 0, width: view.bounds.width, height: 150)
+            let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: strip))
+            view.cacheDisplay(in: strip, to: bitmap)
+            return try #require(bitmap.representation(using: .png, properties: [:]))
+        }
+        #expect(try picture(frame: CGSize(width: 90, height: 160)) == picture(frame: CGSize(width: 160, height: 90)))
+    }
+
     /// Rows that didn't wrap used to push the buttons out of these windows.
     @Test(arguments: ["media-", "images-", "pdf-", "files-"]) func everyToolFitsItsWindowEvenAtItsNarrowest(module: String) {
         let skipped = ["files-float", "files-settings", "pdf-password", "pdf-unlock", "pdf-openlocked"] // panels and fixed windows

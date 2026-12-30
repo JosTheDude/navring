@@ -33,6 +33,7 @@ enum TimelineKind {
     private var player: AVPlayer?
     var previewPlayer: AVPlayer? { player }
     private var timeObserver: Any?
+    private var isSeeking = false
 
     init(url: URL?, kind: TimelineKind, duration: Double = 8, thumbnails: [NSImage] = [], waveform: [CGFloat] = [], displaySize: CGSize = CGSize(width: 640, height: 360)) {
         self.url = url
@@ -112,9 +113,10 @@ enum TimelineKind {
         self.player = player
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.05, preferredTimescale: 600), queue: .main) { [weak self] time in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                // A time from before a seek would throw the playhead back.
+                guard let self, isPlaying, !isSeeking else { return }
                 playhead = min(max(0, time.seconds), duration)
-                if playhead >= end { pausePlayback() }
+                if playhead >= end || self.player?.timeControlStatus == .paused { pausePlayback() }
             }
         }
     }
@@ -139,7 +141,21 @@ enum TimelineKind {
 
     func seek(to seconds: Double) {
         playhead = min(max(0, seconds), duration)
-        player?.seek(to: CMTime(seconds: playhead, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        showPlayhead()
+    }
+
+    /// One seek at a time. A drag asks for more than the player can do, and each new seek would cancel the last.
+    private func showPlayhead() {
+        guard let player, !isSeeking else { return }
+        isSeeking = true
+        let goal = playhead
+        player.seek(to: CMTime(seconds: goal, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                isSeeking = false
+                if playhead != goal { showPlayhead() }
+            }
+        }
     }
 
     func clampRange() {
@@ -156,14 +172,14 @@ enum TimelineKind {
         return start...max(start, end)
     }
 
-    func nudgeStart(_ delta: Double) {
-        start = min(max(0, start + delta), max(0, end - 0.1))
-        playhead = start
+    func moveStart(to seconds: Double) {
+        start = min(max(0, seconds), max(0, end - 0.1))
+        seek(to: start)
     }
 
-    func nudgeEnd(_ delta: Double) {
-        end = max(min(duration, end + delta), start + 0.1)
-        playhead = end
+    func moveEnd(to seconds: Double) {
+        end = min(duration, max(seconds, start + 0.1))
+        seek(to: end)
     }
 
     func addCut() {
@@ -182,7 +198,7 @@ enum TimelineKind {
         let upper = index + 1 < cuts.count ? cuts[index + 1] - minimum : duration - minimum
         guard lower <= upper else { return }
         cuts[index] = min(max(lower, seconds), upper)
-        playhead = cuts[index]
+        seek(to: cuts[index])
     }
 
     func removeNearestCut() {
@@ -262,7 +278,9 @@ struct MediaTimelineView: View {
     @ObservedObject var model: MediaTimelineModel
     var showCuts = false
     @State private var handleDragStart: Double?
+    @State private var draggingStart = false
     @State private var cutDragStart: Double?
+    private static let grip: CGFloat = 14
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -272,7 +290,8 @@ struct MediaTimelineView: View {
             }
             if model.kind == .filmstrip { preview }
             GeometryReader { geometry in
-                let width = max(1, geometry.size.width)
+                let gutter = showCuts ? 0 : Self.grip
+                let width = max(1, geometry.size.width - gutter * 2)
                 ZStack(alignment: .leading) {
                     track(width: width)
                     if showCuts {
@@ -285,15 +304,19 @@ struct MediaTimelineView: View {
                     }
                     playhead(width: width)
                     if !showCuts {
+                        selectionFrame(width: width)
                         handle(isStart: true, width: width)
                         handle(isStart: false, width: width)
                     }
                 }
+                .frame(width: width)
                 .contentShape(Rectangle())
                 .onTapGesture { point in
                     model.seek(to: Double(point.x / width) * model.duration)
                 }
                 .accessibilityElement(children: .contain)
+                .padding(.horizontal, gutter)
+                .background(Color(white: 0.12))
             }
             .frame(minHeight: model.kind == .waveform ? 120 : 88, idealHeight: model.kind == .waveform ? 180 : 88, maxHeight: model.kind == .waveform ? nil : 88)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -302,7 +325,7 @@ struct MediaTimelineView: View {
                 Button(model.isPlaying ? "Pause" : showCuts ? "Play" : "Play range") { model.togglePlayback() }
                     .keyboardShortcut(.space, modifiers: [])
                     .accessibilityLabel(model.isPlaying ? "Pause playback" : showCuts ? "Play" : "Play selected range")
-                Text(showCuts ? "\(MediaFormatters.time(model.playhead)) of \(MediaFormatters.time(model.duration))" : "\(MediaFormatters.time(model.start)) – \(MediaFormatters.time(model.end))")
+                Text(showCuts ? "\(MediaFormatters.time(model.playhead)) of \(MediaFormatters.time(model.duration))" : "\(selectedLength) selected")
                     .font(.callout.monospacedDigit())
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -329,6 +352,11 @@ struct MediaTimelineView: View {
         }
         .onAppear { model.clampRange() }
         .onDisappear { model.pausePlayback() }
+    }
+
+    private var selectedLength: String {
+        let seconds = max(0, model.end - model.start)
+        return seconds < 60 ? String(format: "%.1f s", seconds) : MediaFormatters.time(seconds)
     }
 
     private func exactTimeField(_ label: String, value: Binding<Double>) -> some View {
@@ -375,19 +403,15 @@ struct MediaTimelineView: View {
 
     private func track(width: CGFloat) -> some View {
         ZStack(alignment: .leading) {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color(white: 0.12))
             if model.kind == .filmstrip {
                 HStack(spacing: 0) {
                     ForEach(Array(model.thumbnails.enumerated()), id: \.offset) { _, image in
-                        Image(nsImage: image)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        // An overlay, because an upright picture would make the whole strip taller.
+                        Color.clear
+                            .overlay { Image(nsImage: image).resizable().scaledToFill() }
                             .clipped()
                     }
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             } else {
                 Canvas { context, size in
                     let count = max(1, model.waveform.count)
@@ -420,28 +444,51 @@ struct MediaTimelineView: View {
             .allowsHitTesting(false)
     }
 
+    /// Joins the handles, so the kept part reads as one piece.
+    private func selectionFrame(width: CGFloat) -> some View {
+        let start = x(for: model.start, width: width), end = x(for: model.end, width: width)
+        return VStack {
+            Rectangle().frame(height: 3)
+            Spacer(minLength: 0)
+            Rectangle().frame(height: 3)
+        }
+        .foregroundStyle(Look.shared.accent)
+        .frame(width: max(0, end - start))
+        .offset(x: start)
+        .allowsHitTesting(false)
+    }
+
+    /// Sits outside the kept part, so it covers none of it and is whole at both ends of the track.
     private func handle(isStart: Bool, width: CGFloat) -> some View {
         let seconds = isStart ? model.start : model.end
-        return RoundedRectangle(cornerRadius: 4, style: .continuous)
+        let outer: CGFloat = 8
+        let shape = UnevenRoundedRectangle(topLeadingRadius: isStart ? outer : 0, bottomLeadingRadius: isStart ? outer : 0,
+                                           bottomTrailingRadius: isStart ? 0 : outer, topTrailingRadius: isStart ? 0 : outer, style: .continuous)
+        let held = handleDragStart != nil && draggingStart == isStart
+        return shape
             .fill(Look.shared.accent)
-            .overlay(RoundedRectangle(cornerRadius: 4).stroke(.black.opacity(0.4), lineWidth: 1))
-            .frame(width: 12, height: 76)
-            .offset(x: x(for: seconds, width: width) - 6, y: 0)
+            .overlay(Capsule().fill(.black.opacity(0.55)).frame(width: 2.5, height: held ? 34 : 22))
+            .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: held)
+            .frame(width: Self.grip)
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle().inset(by: -5))
+            .handleFocus(shape)
+            .offset(x: x(for: seconds, width: width) - (isStart ? Self.grip : 0))
             .gesture(DragGesture(minimumDistance: 0).onChanged { value in
                 let initial = handleDragStart ?? seconds
                 handleDragStart = initial
+                draggingStart = isStart
                 let initialX = x(for: initial, width: width)
-                let seconds = min(max(0, Double((initialX + value.translation.width) / width) * model.duration), model.duration)
-                if isStart { model.start = min(seconds, model.end - 0.1) } else { model.end = max(seconds, model.start + 0.1) }
-                model.playhead = isStart ? model.start : model.end
+                let seconds = Double((initialX + value.translation.width) / width) * model.duration
+                model.pausePlayback()
+                if isStart { model.moveStart(to: seconds) } else { model.moveEnd(to: seconds) }
             }.onEnded { _ in
                 handleDragStart = nil
             })
-            .focusable()
             .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
                 let step = press.modifiers.contains(.shift) ? 0.5 : 0.1
                 let delta = press.key == .leftArrow ? -step : step
-                if isStart { model.nudgeStart(delta) } else { model.nudgeEnd(delta) }
+                if isStart { model.moveStart(to: model.start + delta) } else { model.moveEnd(to: model.end + delta) }
                 return .handled
             }
             .accessibilityElement()
@@ -450,9 +497,8 @@ struct MediaTimelineView: View {
             .accessibilityHint("Use Left and Right Arrow to move. Hold Shift for bigger steps.")
             .accessibilityAdjustableAction { direction in
                 let delta = direction == .increment ? 0.1 : -0.1
-                if isStart { model.nudgeStart(delta) } else { model.nudgeEnd(delta) }
+                if isStart { model.moveStart(to: model.start + delta) } else { model.moveEnd(to: model.end + delta) }
             }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: seconds)
     }
 
     private func cutHandle(at position: CGFloat, width: CGFloat, index: Int) -> some View {
@@ -460,10 +506,12 @@ struct MediaTimelineView: View {
             .fill(Color.orange)
             .overlay(Circle().stroke(.white.opacity(0.85), lineWidth: 1))
             .frame(width: 14, height: 14)
+            .handleFocus(Circle())
             .offset(x: position - 7)
             .gesture(DragGesture(minimumDistance: 0).onChanged { value in
                 let initial = cutDragStart ?? model.cuts[index]
                 cutDragStart = initial
+                model.pausePlayback()
                 let initialX = x(for: initial, width: width)
                 let seconds = Double((initialX + value.translation.width) / width) * model.duration
                 model.moveCut(at: index, to: seconds)
@@ -471,7 +519,6 @@ struct MediaTimelineView: View {
                 model.cuts.sort()
                 cutDragStart = nil
             })
-            .focusable()
             .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
                 let step = press.modifiers.contains(.shift) ? 0.5 : 0.1
                 let delta = press.key == .leftArrow ? -step : step

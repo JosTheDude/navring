@@ -717,6 +717,32 @@ private final class ProgressFlag: @unchecked Sendable {
         }
     }
 
+    /// Moving a handle used to leave the player behind, so the preview was wrong and the range played from elsewhere.
+    @MainActor @Test func thePlayerFollowsTheTrimHandlesAndPlaysOnlyTheRange() async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("clip.mov")
+        try await MediaFixture.video(at: url, size: CGSize(width: 90, height: 160), duration: 2, sound: false)
+        let model = MediaTimelineModel(url: url, kind: .filmstrip)
+        model.load()
+        for _ in 0..<200 where model.thumbnails.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        let player = try #require(model.previewPlayer)
+        for step in 0...40 {
+            model.moveEnd(to: 2 - Double(step) * 0.01)
+            model.moveStart(to: Double(step) * 0.02)
+        }
+        for _ in 0..<100 where abs(player.currentTime().seconds - 0.8) > 0.01 { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(abs(player.currentTime().seconds - 0.8) < 0.01)
+        model.togglePlayback()
+        var seen: [Double] = []
+        for _ in 0..<200 where model.isPlaying {
+            seen.append(model.playhead)
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(!model.isPlaying)
+        #expect(seen.allSatisfy { $0 > 0.79 } && model.playhead >= 1.6 && model.playhead < 1.9)
+    }
+
     private func firstVideoTargetStart(_ url: URL) async throws -> Double {
         let track = try #require(try await AVURLAsset(url: url).loadTracks(withMediaType: .video).first)
         let segment = try #require(try await track.load(.segments).first { !$0.isEmpty })
