@@ -344,6 +344,8 @@ struct BackgroundAddToolView: View {
     @State private var padding = 48.0
     @State private var shadowRadius = 18.0
     @State private var shadowOpacity = 0.35
+    @State private var fullWidth: CGFloat?
+    @State private var error: String?
     @State private var task: Task<Void, Never>?
 
     init(url: URL, initialImage: CGImage? = nil) {
@@ -376,6 +378,7 @@ struct BackgroundAddToolView: View {
                     Slider(value: $shadowRadius, in: 0...80).accessibilityLabel("Shadow blur")
                     Slider(value: $shadowOpacity, in: 0...1).frame(width: 100).accessibilityLabel("Shadow opacity")
                 }
+                if let error { Text(error).hint(.orange) }
             }
         } actions: {
             DoneButton("Copy image") { try await copyOutput() }.disabled(image == nil)
@@ -461,7 +464,9 @@ struct BackgroundAddToolView: View {
 
     private func load() async {
         guard image == nil else { renderPreview(); return }
-        image = try? await loadImageAsync(url)
+        fullWidth = ImageEngine.size(of: url)?.width
+        do { image = try await loadImageAsync(url) }
+        catch { self.error = error.localizedDescription }
         renderPreview()
     }
 
@@ -473,12 +478,17 @@ struct BackgroundAddToolView: View {
         task?.cancel()
         guard let image else { return }
         let setting = settings()
+        // The preview is smaller than the picture, and padding and shadow are pixels of the picture
+        let scale = fullWidth.map { Double(image.width) / $0 } ?? 1
         task = Task {
             try? await Task.sleep(for: .milliseconds(100))
             guard !Task.isCancelled else { return }
-            output = try? await Task.detached(priority: .userInitiated) {
-                try ImageEngine.addBackground(image, colors: setting.0, direction: setting.1, padding: setting.2, shadowRadius: setting.3, shadowOpacity: setting.4)
+            let drawn = try? await Task.detached(priority: .userInitiated) {
+                try ImageEngine.addBackground(image, colors: setting.0, direction: setting.1, padding: Int((Double(setting.2) * scale).rounded()),
+                                              shadowRadius: setting.3 * scale, shadowOpacity: setting.4)
             }.value
+            guard !Task.isCancelled else { return }
+            output = drawn
         }
     }
 
