@@ -10,7 +10,7 @@ All code, art and copy here is our own. **Never** decompile another app, or copy
 - APIs newer than macOS 14 go behind `if #available`.
 - Originals are never overwritten or deleted. Output goes next to the source through `Output`. Deleting always means the Trash.
 - Long work goes through `Jobs.run`, off the main thread, with progress and cancellation. Errors are shown in plain words. A tool window stays until its save has worked, so a failed or cancelled save never loses edits. No `try!`, no force unwrap of anything a file or the system can influence.
-- Only three features may use the network: lyrics (LRCLIB), a custom website slice's icon, and the daily update check (GitHub's newest release, or newest beta for people who ask for betas; can be turned off), which downloads a release only when the person chooses to update. Never add another.
+- Only four features may use the network: lyrics (LRCLIB), a custom website slice's icon, Upload (only to the host the person chose, only for files they picked it for, off until set up, https only, redirects refused, key in the Keychain), and the daily update check (GitHub's newest release, or newest beta for people who ask for betas; can be turned off), which downloads a release only when the person chooses to update. Never add another.
 - Accessibility: every control has a label, every tool works from the keyboard, Escape closes, Reduce Motion is respected.
 - Copy is short, plain and in sentence case. Buttons say what they do ("Save copy", not "OK").
 - Keep code small and direct. No layers, protocols or options that nothing uses. Comment only the why.
@@ -56,7 +56,7 @@ All of them AVFoundation, batch where it makes sense, rotation and frame rate ke
 
 ## 5. Files (`Sources/Navring/Files`)
 
-`file.menu` (rings image, video, audio, pdf; children are the file operations below) and the same operations at top level in the file ring: `file.convert` (Word, RTF, text, Markdown, HTML and web archives to PDF, and between Word, RTF, HTML and text), `file.float` (its X or a right-click closes it and leaves the files alone), `file.airdrop`, `file.moveTo`, `file.copyTo` (recent and favourite folders as children, or choose; both with Undo), `file.terminal`, `file.copyPath`, `file.copyName`, `file.rename` (one or batch pattern), `file.duplicate`, `file.zip`, `file.unzip`, `file.shelf`, `file.info` (size, kind, dates, dimensions, SHA-256), `file.trash` (with Undo).
+`file.menu` (rings image, video, audio, pdf; children are the file operations below) and the same operations at top level in the file ring: `file.convert` (Word, RTF, text, Markdown, HTML and web archives to PDF, and between Word, RTF, HTML and text), `file.float` (its X or a right-click closes it and leaves the files alone), `file.airdrop`, `file.upload` (copies the link; asks first by default), `file.moveTo`, `file.copyTo` (recent and favourite folders as children, or choose; both with Undo), `file.terminal`, `file.copyPath`, `file.copyName`, `file.rename` (one or batch pattern), `file.duplicate`, `file.zip`, `file.unzip`, `file.shelf`, `file.info` (size, kind, dates, dimensions, SHA-256), `file.trash` (with Undo).
 
 - **Float.** Files float above every window on every Space as a stack; open it into thumbnails, Quick Look on click, drag out to any app, drop more in.
 - **Shelf.** A parking place for files that keeps them across restarts using bookmarks.

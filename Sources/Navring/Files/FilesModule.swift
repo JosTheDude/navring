@@ -26,7 +26,8 @@ enum FilesModule: Module {
     }
 
     static var settings: [SettingsPane] {
-        [SettingsPane(id: "files", title: "Files", symbol: "folder") { AnyView(FilesSettingsView()) }]
+        [SettingsPane(id: "files", title: "Files", symbol: "folder") { AnyView(FilesSettingsView()) },
+         SettingsPane(id: "upload", title: "Upload", symbol: "icloud.and.arrow.up") { AnyView(UploadSettingsView()) }]
     }
 
     static var snapshots: [Snapshot] {
@@ -74,7 +75,14 @@ enum FilesModule: Module {
             Snapshot(name: "files-float-collapsed", size: CGSize(width: 118, height: 72)) { AnyView(FloatView(model: collapsedFloat)) },
             Snapshot(name: "files-info", size: CGSize(width: 500, height: 420)) { AnyView(FileInfoView(info: info)) },
             Snapshot(name: "files-settings", size: CGSize(width: 520, height: 380)) { AnyView(FilesSettingsView(previewFavorites: [])) },
-        ]
+        ] + UploadHost.allCases.map { host in
+            Snapshot(name: "upload-settings-\(host.rawValue)", size: CGSize(width: 660, height: 520)) {
+                // Throwaway settings, so the person's own key is neither read nor shown
+                let settings = UploadSettings(defaults: UserDefaults(suiteName: "\(NSTemporaryDirectory())navring-snapshot") ?? UserDefaults(), keys: UploadKeys(read: { _ in "" }, save: { _, _ in }))
+                settings.host = host
+                return AnyView(UploadSettingsView(settings: settings))
+            }
+        }
     }
 
     private static func snapshotImageFile() -> URL {
@@ -123,6 +131,9 @@ enum FilesModule: Module {
             },
             actionItem("\(prefix).airdrop", "AirDrop", "airplayaudio", rings) { context in
                 shareByAirDrop(context.urls)
+            },
+            actionItem("\(prefix).upload", "Upload", "icloud.and.arrow.up", rings) { context in
+                Uploader.upload(context.urls)
             },
             transferItem(id: "\(prefix).moveTo", title: "Move to", copy: false, rings: rings),
             transferItem(id: "\(prefix).copyTo", title: "Copy to", copy: true, rings: rings),

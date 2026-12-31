@@ -16,7 +16,7 @@ import AppKit
         .video: ["video.convert", "video.compress", "video.trim", "video.speed", "video.crop", "video.split", "video.join", "file.menu"],
         .audio: ["audio.convert", "audio.compress", "audio.trim", "audio.speed", "audio.split", "audio.join", "file.menu"],
         .pdf: ["pdf.convert", "pdf.merge", "pdf.split", "pdf.organize", "pdf.sign", "pdf.compress", "file.menu"],
-        .file: ["file.convert", "file.uninstall", "file.float", "file.airdrop", "file.moveTo", "file.copyTo", "file.terminal", "file.copyPath"],
+        .file: ["file.convert", "file.uninstall", "file.float", "file.airdrop", "file.upload", "file.moveTo", "file.copyTo", "file.terminal", "file.copyPath"],
         .starter: ["system.clipboard", "system.screenshot", "system.focus", "system.awake", "system.missionControl", "system.darkMode", "system.music"],
     ]
 

@@ -17,7 +17,7 @@ for (const wire of document.querySelectorAll('.wire')) {
     say.textContent = `We send: ${sent}`; await trip(0, 1, 'message-circle'); bump(far)
     await new Promise(r => setTimeout(r, still() ? 900 : 260))
     say.textContent = `We get back: ${back}`; await trip(1, 0, wire.dataset.mark); bump(mac)
-    b.disabled = false; ticked(b); finished(icon('lock'), 'That\'s all of it', 'None of your files went along')
+    b.disabled = false; ticked(b); wire.dataset.mark === 'link' ? finished(icon('link'), 'Link copied', 'Only the file you picked went along') : finished(icon('lock'), 'That\'s all of it', 'None of your files went along')
   }
 }
 

@@ -178,7 +178,7 @@ export const groups = [
       limit: 'That\'s four places to remember, with gaps between them. There\'s no MP4 and no PDF to Word.',
       app: [lift('the file'), `Rest on ${menu('Convert')}. It only shows formats that file can become.`, 'Drop it on the one you want.', 'To check for yourself, turn Wi-Fi off and do it again.'],
       note: 'We don\'t have a server to upload to. Feel free to check <a href="https://github.com/JosTheDude/navring">our codebase</a> to back it up.',
-      asks: [['Are converter sites unsafe?', 'Many are honest and delete files later. You just have to take their word for it.'], ['Does Navring ever go online?', 'Only for song lyrics (if you say yes), a website slice\'s icon, and version checking. Never with your files!']] },
+      asks: [['Are converter sites unsafe?', 'Many are honest and delete files later. You just have to take their word for it.'], ['Does Navring ever go online?', 'Only for song lyrics (if you say yes), a website slice\'s icon, version checking, and Upload, if you set it up. Converting never sends your files anywhere!']] },
     { slug: 'organize-downloads', short: 'Organize your Downloads folder', title: 'How to organize your Downloads folder on a Mac', also: 'tidy downloads Tidy your Downloads folder Tidy a messy Downloads folder',
       answer: 'We all have that folder. Group it to see what\'s in there, delete what you don\'t need, and sort the rest.',
       file: null, path: ['Utilities', 'Organize folder'], done: ['That\'s the one', 'In the app you see every move first'],

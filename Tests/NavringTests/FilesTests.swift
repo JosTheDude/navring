@@ -71,7 +71,7 @@ private func write(_ text: String, to url: URL) throws {
         let all = flatten(Registry.items)
         let ids = Set(all.map(\.id))
         let expected: Set<String> = [
-            "file.menu", "file.convert", "file.uninstall", "file.float", "file.airdrop", "file.moveTo", "file.copyTo",
+            "file.menu", "file.convert", "file.uninstall", "file.float", "file.airdrop", "file.upload", "file.moveTo", "file.copyTo",
             "file.terminal", "file.copyPath", "file.copyName", "file.rename", "file.duplicate", "file.zip", "file.unzip",
             "file.shelf", "file.info", "file.trash", "file.leftovers", "file.organize", "file.openShelf",
         ]

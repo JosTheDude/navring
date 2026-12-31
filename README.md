@@ -47,7 +47,7 @@ Navring is a radial menu for macOS. It waits in the menu bar until you need it, 
 | **Video** | Convert, compress, trim, split, join, crop, change the speed |
 | **Audio** | Convert, compress, trim, split, join, change the speed |
 | **PDFs** | Merge, split, organize, sign, compress, turn into Word or images |
-| **Other files and apps** | Move, copy, AirDrop, float, zip, rename, uninstall |
+| **Other files and apps** | Move, copy, AirDrop, upload, float, zip, rename, uninstall |
 
 The sixth is the **Quick ring**, for the Mac itself. With nothing dragged, hold <kbd>⌥</kbd> <kbd>⌘</kbd> for your clipboard, screenshots, music, Focus and Keep Awake.
 
@@ -152,6 +152,7 @@ Keep Awake lasts 1, 3 or 8 hours, or until you turn it off. With your permission
 
 - **Float** files above every window, then drag them out wherever you need them.
 - **Shelf:** park files and find them again after a restart.
+- **Upload** files and get the link copied. Choose Hack Club CDN, Litterbox for temporary links, or any host with an upload API under **Settings → Upload**. Keys are kept in your Keychain.
 - **Move or copy** to recent and favourite folders, **AirDrop**, **rename** in bulk, **duplicate**, **zip** and **unzip**.
 - **Convert** between Word, RTF, HTML and text, or to PDF.
 - **Info** with dimensions and SHA-256, **copy the path or name**, or **open in Terminal**.
@@ -186,12 +187,13 @@ Keep Awake lasts 1, 3 or 8 hours, or until you turn it off. With your permission
 
 ## Your files stay put
 
-Every tool runs on your Mac. There is no account, no analytics and no Navring server to send anything to. The app goes online for three things only:
+Every tool runs on your Mac, except **Upload**, which is off until you set it up. There is no account, no analytics and no Navring server to send anything to. The app goes online for four things only:
 
 | What | Where | When |
 | --- | --- | --- |
 | Song lyrics | [LRCLIB](https://lrclib.net) | After you agree. It sends the title, artist, album and length of the song that is playing. |
 | A website slice's icon | That website | Once, when you add the slice |
+| Files you upload | The host you choose: Hack Club CDN, Litterbox or your own | Only when you pick **Upload**. It sends the files and their names, and asks first unless you turn that off. |
 | New versions | GitHub | It checks once a day, which you can turn off in Settings. It downloads a new version only when you choose to update. |
 
 **Clipboard history** is on by default and keeps items for 30 days, which you can change. It is stored in a folder only your account can read, but it is **not encrypted**. It skips anything a password manager marks as private. Time Machine leaves it out, but other backup apps may not. You can turn it off or exclude apps under **Settings → Clipboard**.

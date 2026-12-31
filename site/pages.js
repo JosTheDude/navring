@@ -95,8 +95,8 @@ page('/tools/', { title: 'Every tool', about: 'Every tool in Navring: convert, c
   <div>${tools.map(([k, n, list]) => `<div class="kind" data-kind="${k}" id="${k}"><h2>${n}</h2><ul>${list.map(([slice, name, text, guide, does = '', says]) => `<li data-slice="${slice}" data-does="${does || slice || name}" data-mark="${mark(does || slice || name)}"${says ? ` data-says="${plain(says)}"` : ''}>${tile(mark(does || slice || name))}<b><button>${name}</button></b><span>${text}${guide ? ` <a href="/guides/${guide}/" aria-label="Guide: ${groups.flatMap(g => g.guides).find(g => g.slug === guide).short}">Guide</a>` : ''}</span></li>`).join('')}</ul></div>`).join('')}</div></section>
 ${next('tools')}`)
 
-page('/security/', { title: 'Security', about: 'Navring runs all tools entirely on your Mac. Here is every time it touches the internet, how we use permissions, and where to find the code.', fruit: 'quick', script: '/security.js' }, `<section class="hello"><h1>Your files stay put.</h1>
-  <p class="lead">Navring runs all tools entirely on your Mac. No more relying on sketchy cloud convert services to keep your files safe.</p>
+page('/security/', { title: 'Security', about: 'Navring runs its tools entirely on your Mac. Here is every time it touches the internet, how we use permissions, and where to find the code.', fruit: 'quick', script: '/security.js' }, `<section class="hello"><h1>Your files stay put.</h1>
+  <p class="lead">Navring runs its tools entirely on your Mac. No more relying on sketchy cloud convert services to keep your files safe. Want to share a link? Upload is there, but it's off until you set it up.</p>
   <figure><div class="wall" data-fruit="quick" id="offline"></div></figure></section>
 
 <section><h2>Here's every time Navring touches the internet</h2><p class="lead">Yup, we keep it all public for you to review. Feel free to check our <a href="https://github.com/JosTheDude/navring">codebase</a> to back it up.</p>${rows(online.map(([t, d, to, sent, back, m]) => [to === 'package' ? 'refresh-cw' : to, t, d, `<div class="wire" data-sent="${plain(sent)}" data-back="${plain(back)}" data-mark="${m}"><span data-icon="laptop"></span><span class="wireway"><i></i></span><span data-icon="${to}"></span></div><div class="under"><p class="told" role="status">Curious what we send?</p><button class="push">Show me</button></div>`]))}</section>
@@ -125,7 +125,7 @@ for (const { name, kind: usual, guides } of groups) guides.forEach((g, i) => {
   ]
   const quick = `${g.file ? `Drag the file, press <kbd>⌥</kbd>` : `Hold <kbd>⌥</kbd> <kbd>⌘</kbd>`} and pick <b>${g.path.join('</b>, then <b>')}</b>.`
   page(`/guides/${g.slug}/`, { title: g.title, about, fruit, graph }, `<section class="ask"><div><h1>${g.title}</h1><p class="lead">${g.answer}</p>
-    <div class="quick"><img src="/icon.png" alt="" width="48" height="48"><p><b>The easy way is Navring.</b> ${quick} It's free, and your files never leave your Mac.</p></div>${get}</div>
+    <div class="quick"><img src="/icon.png" alt="" width="48" height="48"><p><b>The easy way is Navring.</b> ${quick} It's free, and it all happens on your Mac.</p></div>${get}</div>
   <figure><div class="wall try" data-fruit="${fruit}" data-kind="${kind}" data-path="${plain(g.path.join('|'))}" data-done="${plain(g.done.join('|'))}"><canvas aria-hidden="true"></canvas><div class="desk">${g.file ? `<button class="file${g.pile ? ' pile' : ''}" data-kind="${kind}" aria-label="${g.file}. Drag it, or press Return to open its ring."><span class="thumb">${art(g.file)}</span><span class="name">${g.file}</span></button>` : ''}</div></div>
   <figcaption>Go on, try it here! ${way}</figcaption></figure></section>
 

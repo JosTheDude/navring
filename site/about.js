@@ -62,6 +62,7 @@ export const tools = [
     ['Uninstall', 'Uninstall', 'The app, plus the settings, caches and data it leaves behind. You see the list first.', 'uninstall-an-app', '', 'Uninstalled|Its leftovers went to the Trash too'],
     ['Float', 'Float', 'Keep files above every window, then drag them out where you need them.'],
     ['AirDrop', 'AirDrop', 'Send it without opening Finder.'],
+    ['', 'Upload', 'Get a link to share, copied for you. Hack Club CDN, temporary links or your own host. It\'s off until you set it up.', '', 'Copy path'],
     ['Move to', 'Move and copy', 'To your recent and favourite folders.'],
     ['Terminal', 'Terminal and path', 'Open a folder in Terminal, or copy the path or name.'],
     ['', 'Zip, rename and duplicate', 'Zip and unzip, or rename a whole batch at once.', '', 'Zip'],
@@ -85,6 +86,7 @@ export const tools = [
 export const online = [
   ['Song lyrics', 'Only if you say yes! We send the song\'s title, artist, album and length to <a href="https://lrclib.net">LRCLIB</a> to find the words.', 'music', 'Slow Orange, The Pith, Peel, 2:48', '“Kitchen light at half past ten…”', 'captions'],
   ['A website slice\'s icon', 'Just once, when you add the slice. We ask that website for its icon.', 'globe', 'Hey barnav.pizza, what\'s your icon?', 'One small picture', 'image'],
+  ['Upload', 'Only if you set it up! The files you drop on Upload go to the host you chose, and we ask first.', 'cloud-upload', 'Lemons.jpg', 'A link, copied for you', 'link'],
   ['Version checking', 'We check for new versions once a day and it\'s fully configurable. Updates still run by you though!', 'package', 'What\'s the newest Navring?', 'A version number', 'gift'],
 ]
 // Name, words, what it says once you allow it, and once you take it back
@@ -120,7 +122,7 @@ export const questions = [
   ]],
   ['Your files', [
     ['copy', 'Will it change my originals?', 'Nope! We save edits as new files right next to them. And if you delete something, it only goes to the Trash.'],
-    ['lock', 'Do my files get uploaded?', 'Nope! Navring runs all tools entirely on your Mac. If you\'re curious, <a href="/security/">here\'s every time it touches the internet</a>.'],
+    ['lock', 'Do my files get uploaded?', 'Not unless you ask! Navring runs its tools entirely on your Mac. Only Upload sends files, to a host you choose, and it\'s off until you set it up. If you\'re curious, <a href="/security/">here\'s every time it touches the internet</a>.'],
     ['key-round', 'What does it ask permission for?', 'Accessibility, Screen Recording and Automation, each for certain tools. They\'re all fully optional and can be taken back.'],
     ['eye-off', 'Can I trust Share Safely to catch everything?', 'Not blindly! It looks for faces, names, emails, phone numbers, addresses, card numbers and codes, but it can miss some. Always check the picture before you share it.'],
   ]],
