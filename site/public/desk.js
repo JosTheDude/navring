@@ -1,15 +1,6 @@
 import { Ring, spring, still } from './ring.js'
 import { icons } from './icons.js'
 
-export const results = {
-  Convert: f => ['Converted', `${f.to} is ready`],
-  Compress: f => ['Compressed', `${f.small}, was ${f.size}`],
-  Background: () => ['Background removed', 'Saved as a new file'],
-  'Share Safely': () => ['Safe to share', '2 faces and 1 email hidden'],
-  Join: () => ['Joined', 'Saved as a new file'],
-  Merge: () => ['Merged', 'Saved as a new file'],
-}
-
 /** A desk of files that open the ring when dragged, like in the app. */
 export class Desk {
   /** `tell` hears what happens: lift, open, pick, done, rest. */
@@ -122,21 +113,20 @@ export class Desk {
 
   closeRing(really) {
     if (!this.at) return
-    if (this.stay && !really) return this.ring.highlight(null)
+    if (this.stay && !really) { if (!this.ring.el.querySelector('.on:hover')) this.ring.highlight(null); return } // Still lit under the pointer
     this.at = null
     this.root.classList.remove('ringing')
     this.ring.close()
   }
 
   drop(file) {
-    const i = this.ring.current, name = this.ring.slices[i][0], turn = ++this.turn
+    const i = this.ring.current, turn = ++this.turn
     this.keyFile = null
     this.ring.choose(i)
     const gone = file.animate({ scale: [1, 0.4], opacity: [1, 0] }, { duration: 160, easing: 'ease-in' })
     gone.finished.then(() => { if (this.turn === turn) this.home(file, true) }).catch(() => {})
     setTimeout(() => { if (this.turn === turn) this.closeRing() }, 170)
-    const known = results[name]
-    this.tell('done', file, i, ...(known ? known(file.dataset) : [name, 'Opens a window in the app']), !!known)
+    this.tell('done', file, i)
   }
 
   home(file, appear) {

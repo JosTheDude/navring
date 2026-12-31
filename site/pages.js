@@ -4,6 +4,8 @@ import { groups } from './guides.js'
 import { privacy, terms, updated } from './legal.js'
 import { moves, controls, tools, online, permissions, honest, questions } from './about.js'
 import { photo, video, pdf, others } from './public/art.js'
+import { rings } from './public/ring.js'
+import { job } from './public/jobs.js'
 
 const site = 'https://ring.barnav.pizza', out = new URL('./public/', import.meta.url)
 const home = readFileSync(new URL('index.html', out), 'utf8')
@@ -28,7 +30,7 @@ function page(path, { title, about, fruit = 'image', graph, script }, body) {
 <meta property="og:title" content="${plain(title)}"><meta property="og:description" content="${plain(about)}"><meta property="og:url" content="${site}${path}"><meta property="og:image" content="${site}/icon.png">
 <meta name="twitter:card" content="summary"><meta name="twitter:creator" content="@barnav"><meta name="author" content="@barnav">
 <link rel="canonical" href="${site}${path}"><link rel="icon" href="/icon.png"><link rel="stylesheet" href="/desk.css"><link rel="stylesheet" href="/site.css"><link rel="stylesheet" href="/guide.css">
-<link rel="modulepreload" href="/common.js"><link rel="modulepreload" href="/desk.js"><link rel="modulepreload" href="/ring.js"><link rel="modulepreload" href="/fruit.js"><link rel="modulepreload" href="/icons.js">
+<link rel="modulepreload" href="/common.js"><link rel="modulepreload" href="/desk.js"><link rel="modulepreload" href="/jobs.js"><link rel="modulepreload" href="/ring.js"><link rel="modulepreload" href="/fruit.js"><link rel="modulepreload" href="/icons.js">
 <script type="module" src="/guide.js"></script>
 ${script ? `<script type="module" src="${script}"></script>\n` : ''}${swap}${graph ? facts(graph) : ''}</head>
 <body>
@@ -139,3 +141,11 @@ ${addresses.map(a => `<url><loc>${site}${a}</loc></url>`).join('\n')}
 </urlset>
 `)
 console.log(`${addresses.length - 1} pages`)
+
+// A slice that opens nothing and says nothing stops the build
+for (const [kind, [, slices]] of Object.entries(rings)) for (const slice of slices) {
+  const root = kind.split('/')[0]
+  if (['get', 'app'].includes(root) || rings[`${kind}/${slice[0]}`]) continue
+  const { title, detail } = job(slice, root === 'quick' ? undefined : { kind: root, name: 'A.b', to: 'A.c', size: '2 MB', small: '1 MB' }, root === 'quick' ? undefined : photo)
+  if (!title || !detail || /undefined/.test(title + detail)) throw new Error(`${kind}/${slice[0]} does nothing`)
+}

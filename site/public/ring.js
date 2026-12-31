@@ -49,17 +49,19 @@ export class Ring {
     const [title, slices] = rings[kind]
     this.title = title
     this.slices = slices
-    this.el.innerHTML = slices.map(([name, icon], i) => {
+    // The floor fills the gaps, so crossing one never counts as leaving
+    this.el.innerHTML = `<circle class="floor" r="${OUTER}"/>` + slices.map(([name, icon], i) => {
       const a = -Math.PI / 2 + i * 2 * Math.PI / slices.length, x = 150 * Math.cos(a), y = 150 * Math.sin(a)
       return `<g class="slice"><path d="${wedge(i, slices.length)}"/><g class="what" transform="translate(${x} ${y})">
         <g class="mark"><svg x="-13" y="-25" width="26" height="26" viewBox="0 0 24 24" class="icon">${icons[icon]}</svg></g><text y="21">${name}</text></g></g>`
-    }).join('') + `<circle class="hub" r="${HUB}"/><text class="title" y="6">${title}</text>`
+    }).join('') + `<circle class="hub" r="${HUB}"/><text class="title" y="6">${title}</text>${kind.includes('/') ? '<path class="back" d="m4-45-7 7 7 7"/>' : ''}`
     this.groups = [...this.el.querySelectorAll('.slice')]
     this.label = this.el.querySelector('.title')
     this.highlight(null)
   }
 
   highlight(i) {
+    if (i !== null && i !== this.about) this.clear() // Pointing at something else is more interesting than the last result
     this.current = i
     this.groups.forEach((g, n) => g.classList.toggle('on', n === i))
     if (!this.telling) this.name()
@@ -73,7 +75,7 @@ export class Ring {
 
   /** The middle says how it went, right where you pressed. With `sub` it is a second line, without it a tick. */
   finish(title, sub) {
-    this.clear()
+    this.clear(); this.about = this.current
     const end = (what, delay, duration) => this.el.querySelector(what).animate({ strokeDashoffset: [1, 0] }, { duration: still() ? 0 : duration, delay: still() ? 0 : delay, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'both' })
     const word = () => { this.label.textContent = title.length > 10 && !sub ? 'Done' : title; this.label.style.fontSize = title.length > 13 && sub ? '15px' : ''; this.el.classList.add(sub ? 'told' : 'ticked-off') }
     this.el.insertAdjacentHTML('beforeend', sub ? `<text class="sub" y="20">${sub}</text>` : `<g class="yes-in"><circle r="${HUB - 1}" pathLength="1"/><path d="m-15 -14 10 10L16 -25" pathLength="1"/></g>`)

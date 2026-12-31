@@ -10,7 +10,7 @@ const files = [
   ['pdf', pdf, 'Lease.pdf', { to: 'Lease.docx', size: '14 MB', small: '3.2 MB' }],
 ]
 export const fileButtons = files.map(([kind, art, name, d]) =>
-  `<button class="file ${kind}" data-kind="${kind}" data-to="${d.to}" data-size="${d.size}" data-small="${d.small}" aria-label="${name}. Drag it, or press Return to open its ring."><span class="thumb">${art}</span><span class="name">${name}</span></button>`).join('')
+  `<button class="file ${kind}" data-kind="${kind}" data-name="${name}" data-to="${d.to}" data-size="${d.size}" data-small="${d.small}" aria-label="${name}. Drag it, or press Return to open its ring."><span class="thumb">${art}</span><span class="name">${name}</span></button>`).join('')
 export const others = {
   audio,
   orange: `<svg viewBox="0 0 96 72"><rect width="96" height="72" fill="#8fb7e8"/><path d="M0 54h96v18H0z" fill="#fff1dc"/><circle cx="48" cy="40" r="22" fill="#f4622a"/><circle cx="41" cy="33" r="6" fill="#ff9a4d"/><path d="M48 19c2-9 11-12 17-10-1 7-8 12-17 10z" fill="#3f6b57"/></svg>`,

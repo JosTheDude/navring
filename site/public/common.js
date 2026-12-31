@@ -156,7 +156,7 @@ export const squeeze = (where, { x, y, size }, i, n = 8) => splash(where, x, y, 
 /** Press a fruit and it gives, with a splash under your finger. With `spin` you can also turn it and let it run. */
 export function touchable(f, where, spin) {
   const { look } = f, spot = e => { const r = where.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top; return { x, y, dx: (x - look.x) / look.radius, dy: (y - look.y) / look.radius / Math.cos(look.tilt) } }
-  const on = e => !e.target.closest('button, a, .slice, .controls') && Math.hypot(spot(e).dx, spot(e).dy) < 1
+  const on = e => !e.target.closest('button, a, .slice, .floor, .hub, .controls') && Math.hypot(spot(e).dx, spot(e).dy) < 1
   let grip, speed = 0
   where.addEventListener('pointermove', e => { if (!grip) where.style.cursor = on(e) ? spin ? 'grab' : 'pointer' : '' })
   where.addEventListener('pointerdown', e => {

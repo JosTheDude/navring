@@ -137,7 +137,11 @@ With reduced motion on, things fade or change at once. Nothing turns.
 - Every picture is a real control from the app. It works with a mouse, a finger and the keyboard.
 - The island confirms what a piece did.
 - A ring answers first, in its own middle where you are looking: a line round it, then a tick. Then the result flies up to the island, which opens to catch it. Never only a message somewhere else on the screen.
-- Every slice on every ring does something when pressed. Never only a highlight.
+- Every slice on every ring does something when pressed. Never only a highlight, and never only "in the app". The build stops if one has nothing to say.
+- On the stage a slice with a ring inside opens it, by a press or by resting a file on it. The middle goes back, or on to the next ring. The file on the desk becomes the result until the ring starts over.
+- A tool that has a window in the app opens a small one on the stage: a 440px app window that grows out of the ring's middle (spring 0.42, 0.8) and shrinks back into it. It starts with something sensible already done, so saving always works. What you make in it is what lands on the desk. The red button, Escape, scrolling on or picking up a file closes it.
+- The middle always names the slice under the pointer. A result makes way as soon as you point at another one. The gaps belong to the nearest slice.
+- On the Quick ring, Dark Mode, Focus, Mission Control, Lock and Screenshot do it to the page.
 - The row of stops under the ring says where you are and jumps there.
 - Every button that works turns into a tick, even when the island says so too.
 - The menu is About, Tools, Security, FAQ, Guides, each its own page. The page you are on sits on `#2b2b2e`. Then the light switch, a 32px circle. Then GitHub as its own button (`#2b2b2e`, hover `#434347`), then Download. Scrolling folds the links and the switch away and GitHub down to its icon. Up to 380px wide, GitHub is always only the icon.

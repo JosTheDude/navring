@@ -1,6 +1,8 @@
 import { Desk } from './desk.js'
-import { fileButtons } from './art.js'
-import { still } from './ring.js'
+import { job } from './jobs.js'
+import { edit, editors } from './editor.js'
+import { fileButtons, photo, video as clip, pdf as paper, others } from './art.js'
+import { rings, spring, still } from './ring.js'
 import { Fruit, blend } from './fruit.js'
 import { $, icon, rest, relax, free, holds, after, delivered, holding, aim, squeeze, touchable } from './common.js'
 
@@ -12,7 +14,7 @@ let back, stale // The ring on the stage is from a drag that ended after you scr
 const later = ms => {
   relax(ms); clearTimeout(back)
   // The ring for this stop comes back
-  back = setTimeout(() => { if (!onStage()) stale = true; else if (!d.held && !d.keyFile && !d.ring.el.matches(':hover')) { tint(steps[step].kind); d.play({ ...steps[step], ...middle }) } }, Math.min(ms, 500) + 900)
+  back = setTimeout(() => { if (!onStage()) stale = true; else if (!shut && !d.held && !d.keyFile && !d.ring.el.matches(':hover')) { tint(steps[step].kind); restore(); d.play({ ...steps[step], ...middle }) } }, Math.min(ms, 500) + 900)
 }
 after.message = later
 
@@ -22,41 +24,101 @@ const tint = kind => { root.dataset.fruit = screen.dataset.fruit = kind; if (kin
 export const release = () => later(0)
 
 desk.insertAdjacentHTML('afterbegin', fileButtons)
+let dwell, effect, shut // Closes the tool's window, while there is one
 const d = new Desk(desk, (what, ...a) => {
-  if (what === 'pick') aim(half, d.ring.el, a[0])
+  clearTimeout(dwell)
+  if (what === 'pick') lean(a[0])
   if (d.intro && what !== 'done') return
-  if (what === 'lift') { clearTimeout(back); holding(what, d, a); tint(a[0].dataset.kind) }
-  else if (what === 'pick') { if (d.held || d.keyFile) holding(what, d, a) }
-  else if (what === 'done') {
-    const [file, i, title, detail, works] = a
-    shown.add(step)
-    squeeze(desk, d.at, i); half.push(i); setTimeout(() => aim(half, d.ring.el, null), 170)
-    // A file that drops by itself never takes the menu from someone using it
-    if (d.intro && island.matches(':hover, :focus-within')) { d.ring.finish(title); later(0) }
-    else delivered(d.ring, $('.thumb', file).innerHTML, title, detail, works)
-  } else if (what === 'rest') release()
+  if (what === 'lift') { shut?.(); clearTimeout(back); holding(what, d, a); tint(a[0].dataset.kind) }
+  else if (what === 'pick') {
+    if (d.held || d.keyFile) holding(what, d, a)
+    // Resting on a slice opens the ring inside it, as in the app
+    if (d.held && a[0] !== null && rings[inside(a[0])]) dwell = setTimeout(() => enter(inside(a[0])), 420)
+  }
+  else if (what === 'done') done(...a)
+  else if (what === 'rest') release()
 })
+
+const lean = i => aim(half, d.ring.el, i, d.ring.slices.length)
+const inside = i => `${d.ring.kind}/${d.ring.slices[i][0]}`, kinds = ['image', 'video', 'audio', 'pdf', 'quick']
+function enter(kind) {
+  d.ring.show(kind); d.ring.fade(); lean(null)
+  if (!still()) d.ring.el.animate({ scale: [0.94, 1] }, spring(0.32, 0.76))
+  if (d.held && !d.intro) holding('pick', d, [null])
+}
+// The file on the desk becomes the result, until the ring starts over
+const own = new Map(d.files.map(f => [f, f.innerHTML])), restore = () => { for (const [f, was] of own) if (f.innerHTML !== was) f.innerHTML = was }
+const first = file => ({ image: photo, video: clip, audio: others.audio, pdf: paper })[file.dataset.kind]
+const effects = { Area: 'flash', Window: 'flash', Screen: 'flash', Focus: 'focus', 'Mission Control': 'windows', Lock: 'lock' }
+function done(file, i, made) {
+  const slice = d.ring.slices[i], n = d.ring.slices.length, picture = file && $('.thumb', file)
+  const { title, detail, art, called } = { ...job(slice, file?.dataset, file && first(file)), ...made }
+  shown.add(step)
+  squeeze(desk, d.at, i, n); half.push(i, n); if (file) setTimeout(() => lean(d.ring.current), 180)
+  // A file that drops by itself never takes the menu from someone using it
+  if (d.intro && island.matches(':hover, :focus-within')) { d.ring.finish(title); later(0) }
+  else delivered(d.ring, art ?? icon(slice[1]), title, detail)
+  if (file && !d.intro) setTimeout(() => { picture.innerHTML = art; $('.name', file).textContent = called ?? file.dataset.name }, 160)
+  if (slice[0] === 'Dark Mode') $('.lamp').click()
+  if (effects[slice[0]]) {
+    clearTimeout(effect); delete screen.dataset.now; screen.offsetWidth // Starts over when pressed twice
+    screen.dataset.now = effects[slice[0]]; effect = setTimeout(() => delete screen.dataset.now, 1800)
+  }
+}
+
+// Some tools open a window first, as in the app. What you make there is what lands on the desk
+function open(file, i) {
+  const keys = !!d.keyFile, { x, y } = d.at
+  d.keyFile = null; if (d.held) d.home(d.held)
+  clearTimeout(back); free(); d.ring.clear(); d.ring.choose(i); squeeze(desk, d.at, i, d.ring.slices.length); half.push(i, d.ring.slices.length)
+  desk.classList.add('working')
+  shut = edit(screen, { x, y }, d.ring.slices[i][0], file && { ...file.dataset }, file && first(file), made => {
+    shut = null; desk.classList.remove('working'); d.ring.highlight(null); lean(null)
+    if (keys) file.focus({ preventScroll: true })
+    if (made) done(file, i, made); else later(0)
+  })
+}
 
 // The ring stays over the middle of the fruit, clear of the words
 d.stay = true
 touchable(half, desk)
-// You can also point at the ring and press a slice
+// A slice with a ring inside opens it. The others do their job
+const drop = d.drop.bind(d)
+d.drop = file => {
+  const i = d.ring.current, next = inside(i)
+  if (!d.intro && !rings[next] && editors[d.ring.slices[i][0]]) return open(file, i)
+  if (d.intro || !rings[next]) return file ? drop(file) : (d.ring.choose(i), done(null, i))
+  clearTimeout(dwell); enter(next)
+  if (d.keyFile) d.choose(0)
+  else if (d.held) { d.home(d.held); relax(0) }
+}
+// You can also point at the ring and press, anywhere on it
 {
-  const ring = d.ring.el, slice = e => d.ring.groups.indexOf(e.target.closest('.slice')), yours = () => (d.held && !d.intro) || d.keyFile
+  const ring = d.ring.el, hub = e => e.target.closest('.hub'), yours = () => (d.held && !d.intro) || d.keyFile
+  const slice = e => {
+    const i = d.ring.groups.indexOf(e.target.closest('.slice')), { x, y } = d.local(e.clientX, e.clientY)
+    return i < 0 && !hub(e) ? d.ring.hit(x - d.at.x, y - d.at.y, d.at.size) : i // A gap belongs to the slice nearest to it
+  }
   const take = () => { clearTimeout(back); if (d.intro) { d.turn++; d.intro = 0; if (d.held) d.home(d.held) } }
   let last = ''
   ring.addEventListener('pointermove', e => {
-    const at = `${e.clientX} ${e.clientY}`, i = slice(e), moved = last && at !== last; last = at // Scrolling also sends moves, from the same place
-    if (e.pointerType !== 'mouse' || !moved || yours() || i < 0) return
-    take(); if (i !== d.ring.current) d.choose(i)
+    const at = `${e.clientX} ${e.clientY}`, moved = last && at !== last; last = at // Scrolling also sends moves, from the same place
+    if (e.pointerType !== 'mouse' || !moved || yours()) return
+    take()
+    if (hub(e)) { if (d.ring.current !== null) d.choose(null); if (!d.ring.telling) d.ring.label.textContent = d.ring.kind.includes('/') ? 'Back' : 'Next ring'; return }
+    const i = slice(e); if (i !== null && i !== d.ring.current) d.choose(i)
   })
-  ring.addEventListener('pointerleave', () => { last = ''; if (yours() || d.intro) return; d.ring.highlight(null); aim(half, ring, null); if (!holds()) later(0) })
+  ring.addEventListener('pointerleave', () => { last = ''; if (yours() || d.intro) return; d.ring.highlight(null); lean(null); if (!holds()) later(0) })
   ring.addEventListener('click', e => {
-    const i = slice(e), file = d.files.find(f => f.dataset.kind === d.ring.kind); if (yours() || i < 0) return
-    take(); d.ring.highlight(i)
-    if (file) return d.drop(file)
-    d.ring.choose(i); squeeze(desk, d.at, i); half.push(i)
-    delivered(d.ring, icon(d.ring.slices[i][1]), d.ring.slices[i][0], 'Opens in the app', false)
+    if (yours()) return
+    take()
+    const { kind } = d.ring, [root] = kind.split('/')
+    if (hub(e)) {
+      if (kind !== root) return enter(kind.slice(0, kind.lastIndexOf('/')))
+      return stops[(kinds.indexOf(root) + 1) % kinds.length].click()
+    }
+    const i = slice(e); if (i === null) return
+    d.ring.highlight(i); d.drop(d.files.find(f => f.dataset.kind === root))
   })
 }
 d.meet = () => { const r = desk.getBoundingClientRect(), k = r.width / desk.offsetWidth; return { x: r.left + middle.x * k, y: r.top + middle.y * k } }
@@ -85,6 +147,7 @@ function place() {
   mac.style.setProperty('--far', far); mac.style.setProperty('--drop', `${gap + 16 * far + (high - gap - 24 - body * far) / 2}px`)
 }
 function go(to) {
+  shut?.()
   step = to; stale = false
   stops.forEach((b, i) => b.ariaCurrent = String(i + 1 === to))
   const now = stops[to - 1]; dock.classList.toggle('none', !now)
@@ -92,7 +155,7 @@ function go(to) {
   panels.forEach((p, i) => { p.classList.toggle('on', i === to); p.classList.toggle('past', i < to); p.inert = i !== to })
   if (d.held && !d.intro) return // Someone is dragging a file: leave it in their hand
   const s = steps[to]
-  clearTimeout(back); free()
+  clearTimeout(back); free(); restore()
   root.dataset.fruit = screen.dataset.fruit = s.kind; half.held = false
   d.play({ ...s, ...middle, drop: s.file && !shown.has(to) })
 }

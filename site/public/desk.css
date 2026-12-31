@@ -9,6 +9,7 @@
 .ring .title { fill: #fff; font-size: 19px; transition: translate .2s cubic-bezier(.2,.74,.26,1); }
 .ring .sub { fill: #a9a5ac; font-size: 13px; font-weight: 500; } .ring.told .title { translate: 0 -7px; } .ring.ticked-off .title { translate: 0 22px; font-size: 17px; }
 .yes-in { fill: none; stroke: var(--zest); stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; } .yes-in > * { stroke-dasharray: 1; } .yes-in circle { stroke-width: 3; rotate: -90deg; }
+.ring .floor { fill: none; } .ring .back { fill: none; stroke: #a9a5ac; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; } .ring:has(.yes-in, .sub) .back { opacity: 0; }
 .said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; pointer-events: none; }
 .icon { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .ring .icon { color: #e6e6e6; }

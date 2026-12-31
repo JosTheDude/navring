@@ -4,7 +4,8 @@ import { release } from './stage.js'
 import { Fruit } from './fruit.js'
 import { photo, video, pdf } from './art.js'
 import { Ring, rings, wedge, spring, still } from './ring.js'
-import { Desk, results } from './desk.js'
+import { Desk } from './desk.js'
+import { job } from './jobs.js'
 import './offline.js'
 
 const all = (s, el = document) => [...el.querySelectorAll(s)]
@@ -348,9 +349,9 @@ addEventListener('resize', segs)
   const teller = Object.assign(Object.create(Ring.prototype), { el: svg, slices, name() { this.label.style.fontSize = ''; this.label.textContent = slices[on][0] } })
   function press(i) {
     on = i; draw()
-    const [name, mark] = slices[i], known = results[name], a = svg.getBoundingClientRect(), b = el.getBoundingClientRect()
+    const { art, title, detail } = job(slices[i], { kind: 'image', name: 'Mountains.heic', to: 'Mountains.jpg', size: '8.4 MB', small: '2.1 MB' }, photo), a = svg.getBoundingClientRect(), b = el.getBoundingClientRect()
     teller.choose(i); squeeze(el, { x: a.left + a.width / 2 - b.left, y: a.top + a.height / 2 - b.top, size: a.width * 0.9 }, i); under.push(i)
-    delivered(teller, known ? photo : icon(mark), ...(known ? known({ to: 'Mountains.jpg' }) : [name, 'Opens a window in the app']), !!known)
+    delivered(teller, art, title, detail)
   }
   function draw(fresh) {
     const s = styles[style], at = i => [Math.cos, Math.sin].map(f => +(s.r * f(ang(i))).toFixed(2)) // Rounded, so no number is written like 9e-15
@@ -371,7 +372,7 @@ addEventListener('resize', segs)
     svg.ariaValueText = slices[on][0]; svg.ariaValueNow = String(on + 1)
     blur.style.clipPath = `path('${shapes.concat(s.hub).join('').replace(/([MLA])([^A-Za-z]*)/g, (_, c, n) => { n = n.trim().split(/[\s,]+/).map(Number); return c + n.map((v, i) => i < n.length - 2 ? v : v + 250).join(' ') })}')`
   }
-  svg.addEventListener('pointerover', e => { const g = e.target.closest('.slice'); if (g && +g.dataset.n !== on) { on = +g.dataset.n; draw() } })
+  svg.addEventListener('pointerover', e => { const g = e.target.closest('.slice'); if (g && +g.dataset.n !== on) { on = +g.dataset.n; teller.clear(); draw() } })
   svg.addEventListener('click', e => { const g = e.target.closest('.slice'); if (g) press(+g.dataset.n) })
   svg.addEventListener('pointerdown', () => svg.classList.add('touched')); svg.addEventListener('blur', () => svg.classList.remove('touched'))
   svg.addEventListener('keydown', e => { svg.classList.remove('touched'); if (/^Arrow/.test(e.key)) { e.preventDefault(); on = (on + (/Right|Down/.test(e.key) ? 1 : N - 1)) % N; draw() } else if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) { e.preventDefault(); press(on) } })

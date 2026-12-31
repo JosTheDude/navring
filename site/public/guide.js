@@ -3,21 +3,12 @@ import { $, icon, finished, delivered, holding, aim, squeeze, touchable, relax, 
 import { Fruit, blend } from './fruit.js'
 import { rings, still } from './ring.js'
 import { Desk } from './desk.js'
+import './jobs.js'
 
 addEventListener('scroll', rest, { passive: true })
 
 const more = ['More', 'circle-ellipsis']
-Object.assign(rings, {
-  app: ['App', [['Uninstall', 'trash-2'], ['Float', 'layers'], ['AirDrop', 'wifi'], ['Move to', 'folder'], ['Copy to', 'copy'], ['Terminal', 'terminal'], ['Copy path', 'link'], more]],
-  'image/Convert': ['Convert', [['JPG', 'image'], ['PNG', 'image'], ['HEIC', 'image'], ['TIFF', 'image'], ['PDF', 'file-text']]],
-  'image/Background': ['Background', [['Remove', 'user-square'], ['Add', 'palette']]],
-  'image/More': ['More', [['Resize', 'minimize-2'], ['Redact', 'eye-off'], ['Collage', 'layout-grid'], ['Read QR', 'scan'], ['Copy Text', 'file-text']]],
-  'image/More/Resize': ['Resize', [['50%', 'minimize-2'], ['1080 px', 'minimize-2'], ['1920 px', 'minimize-2'], ['4K', 'minimize-2'], ['Exact size', 'crop']]],
-  'video/Convert': ['Convert', [['MP4', 'play'], ['MOV', 'play'], ['GIF', 'image'], ['M4A sound', 'music'], ['WAV sound', 'music']]],
-  'pdf/Convert': ['Convert', [['JPG', 'image'], ['PNG', 'image'], ['Word', 'file-text'], ['Excel', 'file-text'], ['PowerPoint', 'file-text'], ['Text', 'file-text']]],
-  'pdf/More': ['More', [['Password', 'lock'], ['Searchable', 'search'], ['Page numbers', 'layers'], ['Copy text', 'file-text']]],
-  'quick/Utilities': ['Utilities', [['App leftovers', 'trash-2'], ['Organize folder', 'folder'], ['Open shelf', 'layers'], ['Lock', 'lock'], ['Mute', 'volume-x'], ['Colour', 'palette']]],
-})
+rings.app = ['App', [['Uninstall', 'trash-2'], ['Float', 'layers'], ['AirDrop', 'wifi'], ['Move to', 'folder'], ['Copy to', 'copy'], ['Terminal', 'terminal'], ['Copy path', 'link'], more]]
 
 const el = $('.try')
 if (el) {
