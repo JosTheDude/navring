@@ -2,7 +2,7 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { groups } from './guides.js'
 import { privacy, terms, updated } from './legal.js'
-import { moves, controls, tools, online, permissions, honest, questions } from './about.js'
+import { moves, controls, tools, online, permissions, questions } from './about.js'
 import { photo, video, pdf, others } from './public/art.js'
 import { rings } from './public/ring.js'
 import { job } from './public/jobs.js'
@@ -70,33 +70,29 @@ page('/about/', { title: 'About', about: 'Navring is a ring of tools for your Ma
 
 <section><h2>All the controls.</h2>${rows(controls)}</section>
 
-<section class="row"><div class="say"><h2>Made in the open.</h2></div><div><p class="lead">Navring is made by <a href="https://x.com/barnav">@barnav</a>. It is free, the code is <a href="https://github.com/JosTheDude/navring">on GitHub</a> under the MIT license, and it is built with Apple's own frameworks and nothing else. Bug reports, ideas and pull requests are welcome.</p></div></section>
+<section class="row"><div class="say"><h2>Made in the open.</h2></div><div><p class="lead">Navring is made by <a href="https://x.com/barnav">@barnav</a>. It's free, fully open source <a href="https://github.com/JosTheDude/navring">on GitHub</a>, and built with Apple's own frameworks and nothing else. Found a bug or have an idea? Feel free to send it our way!</p></div></section>
 
 ${next('about')}`)
 
-page('/tools/', { title: 'Every tool', about: 'Every tool in Navring: convert, compress, trim, merge, sign and more, for images, video, audio, PDFs, files and the Mac itself.', script: '/tools.js' }, `<section class="hello"><h1>Everything in the rings.</h1><p class="lead">Six rings, one for each kind of thing you can hold and one for the Mac itself. Every tool has its own direction.</p></section>
+page('/tools/', { title: 'Every tool', about: 'Every tool in Navring: convert, compress, trim, merge, sign and more, for images, video, audio, PDFs, files and the Mac itself.', script: '/tools.js' }, `<section class="hello"><h1>Everything in the rings.</h1><p class="lead">We made six rings: one for each kind of thing you can hold, and one for the Mac itself. Every tool has its own direction, so your hand gets to know them.</p></section>
 <section class="atlas"><div class="map"><div class="wall" data-fruit="image"><canvas aria-hidden="true"></canvas><div class="desk"></div>
     <div class="stops" role="group" aria-label="Which ring">${tools.map(([k, n], i) => `<button data-kind="${k}" aria-current="${!i}">${{ file: 'Files', quick: 'Quick' }[k] ?? n}</button>`).join('')}</div></div></div>
   <div>${tools.map(([k, n, list]) => `<div class="kind" data-kind="${k}" id="${k}"><h2>${n}</h2><ul>${list.map(([slice, name, text, guide]) => `<li data-slice="${slice}"><b>${name}</b><span>${text}${guide ? ` <a href="/guides/${guide}/" aria-label="Guide: ${groups.flatMap(g => g.guides).find(g => g.slug === guide).short}">Guide</a>` : ''}</span></li>`).join('')}</ul></div>`).join('')}</div></section>
 ${next('tools')}`)
 
-page('/security/', { title: 'Security', about: 'Every tool in Navring runs on your Mac. When it goes online, what it asks permission for, how updates are checked, and what to know first.', fruit: 'quick', script: '/offline.js' }, `<section class="hello"><h1>Your files stay put.</h1>
-  <p class="lead">Every tool runs on your Mac. There is no account, no analytics, and no Navring server to send anything to.</p>
-  <figure><div class="wall" data-fruit="quick" id="offline"></div><figcaption>Turn the Wi-Fi off and compress the photo. Nothing changes, because nothing was being sent.</figcaption></figure></section>
+page('/security/', { title: 'Security', about: 'Navring runs all tools entirely on your Mac. Here is every time it touches the internet, how we use permissions, and where to find the code.', fruit: 'quick', script: '/offline.js' }, `<section class="hello"><h1>Your files stay put.</h1>
+  <p class="lead">Navring runs all tools entirely on your Mac. No more relying on sketchy cloud convert services to keep your files safe.</p>
+  <figure><div class="wall" data-fruit="quick" id="offline"></div></figure></section>
 
-<section><h2>The three times it goes online.</h2>${rows(online)}</section>
+<section><h2>Here's every time Navring touches the internet</h2><p class="lead">Yup, we keep it all public for you to review. Feel free to check our <a href="https://github.com/JosTheDude/navring">codebase</a> to back it up.</p>${rows(online)}</section>
 
-<section><h2>What it asks for.</h2><p class="lead">Each one is optional. macOS asks when you first use a tool that needs it, and you can take it back in System Settings.</p>${rows(permissions)}</section>
+<section><h2>Permissions information</h2><p class="lead">All permissions are fully optional and can be taken back. But if you're curious how we use them...</p>${rows(permissions)}</section>
 
-<section class="row"><div class="say"><h2>Updates have to match.</h2></div><div><p class="lead">Before Navring replaces itself, it checks that the new version is signed with the same certificate as the one you have, and that it is the version you asked for. If either is wrong, it isn't installed. It never updates without you.</p></div></section>
-
-<section><h2>Good to know first.</h2>${rows(honest)}</section>
-
-<section class="row"><div class="say"><h2>Found a hole?</h2></div><div><p class="lead">Please <a href="https://github.com/JosTheDude/navring/security/advisories/new">report it privately on GitHub</a>, so it can be fixed before anyone uses it. For what is kept and for how long, read the <a href="/privacy/">privacy policy</a>.</p></div></section>
+<section class="row"><div class="say"><h2>Feel free to steal the code</h2></div><div><p class="lead">Navring is fully open source, so there's nothing to hide. Read it, build it yourself, or take the parts you like for your own app. It's all <a href="https://github.com/JosTheDude/navring">on GitHub</a> under the <a href="https://github.com/JosTheDude/navring/blob/main/LICENSE">MIT license</a>, so just keep our copyright notice with it.</p></div></section>
 
 ${next('security')}`)
 
-page('/faq/', { title: 'Questions and answers', about: 'Is Navring free? Do my files get uploaded? How do I open the ring? Short answers about installing, using and removing Navring.', fruit: 'pdf', graph: [asked(questions.flatMap(([, list]) => list))] }, `<section class="hello"><h1>Before you ask.</h1><p class="lead">Short answers. If yours isn't here, <a href="https://github.com/JosTheDude/navring/issues">ask on GitHub</a>.</p></section>
+page('/faq/', { title: 'Questions and answers', about: 'Is Navring free? Do my files get uploaded? How do I open the ring? Short answers about installing, using and removing Navring.', fruit: 'pdf', graph: [asked(questions.flatMap(([, list]) => list))] }, `<section class="hello"><h1>Before you ask.</h1><p class="lead">We kept the answers short. If yours isn't here, feel free to <a href="https://github.com/JosTheDude/navring/issues">ask us on GitHub</a>!</p></section>
 ${questions.map(([n, list]) => `<section class="faq"><h2>${n}</h2><div>${list.map(([q, a]) => `<details name="faq"><summary>${q}</summary><p>${a}</p></details>`).join('')}</div></section>`).join('\n')}
 ${next('faq')}`)
 
@@ -126,9 +122,9 @@ for (const { name, kind: usual, guides } of groups) guides.forEach((g, i) => {
 })
 
 page('/guides/', { title: 'Mac guides for PDFs, photos and video', about: 'How to compress, convert, merge, sign and resize files on a Mac. Short guides, with Navring or the apps you already have.' }, `<section class="index"><h1>What do you need done?</h1>
-  <p class="lead">Short guides for everyday jobs on a Mac. Each one has the easy way, and the way with only Apple's apps.</p>
+  <p class="lead">Short guides for everyday jobs on your Mac. We'll show you the easy way, plus how to do it with only Apple's apps.</p>
   <label class="find"><span data-icon="search"></span><input type="search" placeholder="Try “compress” or “heic”" aria-label="Search the guides" autocomplete="off" spellcheck="false"><kbd>/</kbd></label>
-  <p class="none" role="status" hidden>Nothing for that yet. <a href="https://github.com/JosTheDude/navring/issues">Ask for a guide on GitHub</a>.</p>
+  <p class="none" role="status" hidden>We don't have that one yet. Feel free to <a href="https://github.com/JosTheDude/navring/issues">ask for it on GitHub</a>!</p>
   ${groups.map(g => `<div class="group" data-fruit="${g.kind}"><h2>${g.name}</h2>${links(g.guides).replace(/<li><a href="\/guides\/(.*?)\/"/g, (_, slug) => { const it = g.guides.find(x => x.slug === slug); return `<li data-find="${plain(`${it.title} ${it.short} ${it.also} ${it.answer} ${it.path.join(' ')} ${slug}`).toLowerCase()}"><a href="/guides/${slug}/"` })}</div>`).join('\n  ')}</section>`)
 
 for (const p of [privacy, terms]) page(`/${p.slug}/`, p, `<article class="legal"><h1>${p.title}</h1><p class="lead">${p.lead}</p><p class="date">Last changed ${updated}</p>

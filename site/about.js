@@ -80,45 +80,40 @@ export const tools = [
 ]
 
 export const online = [
-  ['Song lyrics', 'After you agree. The song\'s title, artist, album and length go to <a href="https://lrclib.net">LRCLIB</a>.'],
-  ['A website slice\'s icon', 'Once, when you add the slice. Navring asks that website for it.'],
-  ['New versions', 'It asks GitHub once a day, unless you turn that off. It only downloads one when you choose to update.'],
+  ['Song lyrics', 'Only if you say yes! We send the song\'s title, artist, album and length to <a href="https://lrclib.net">LRCLIB</a> to find the words.'],
+  ['A website slice\'s icon', 'Just once, when you add the slice. We ask that website for its icon.'],
+  ['Version checking', 'We check for new versions once a day and it\'s fully configurable. Updates still run by you though!'],
 ]
 export const permissions = [
-  ['Accessibility', 'To paste from clipboard history, and to lock the keyboard or the screen.'],
-  ['Screen Recording', 'To take screenshots.'],
-  ['Automation', 'To control Music and Spotify, switch Dark Mode, lock the screen, and see what is open or selected in Finder.'],
-]
-export const honest = [
-  ['Clipboard history is not encrypted', 'It is on from the start and keeps items for 30 days, in a folder only your account can read. It skips what password managers mark as private. You can change that, leave out apps, or turn it off.'],
-  ['Apple hasn\'t notarized it', 'macOS will say so the first time you open the zip version. The <a href="' + repo + '">code is public</a>, so you can read it or build it yourself.'],
-  ['Lid-closed mode needs your password', 'Only if you turn it on. It adds a rule that allows two power commands and nothing else. Settings, Awake removes it again.'],
+  ['Accessibility', 'To paste from clipboard history, and to hold the keyboard or the screen temporarily for tools like "Keyboard Cleaning".'],
+  ['Screen Recording', 'So you can take screenshots.'],
+  ['Automation', 'To control Music and Spotify, flip Dark Mode, lock the screen, and see what you have open or selected in Finder.'],
 ]
 
 export const questions = [
   ['Getting it', [
-    ['Is it really free?', 'Yes. It is open source under the MIT license, with no paid version.'],
-    ['Which Macs does it run on?', 'Any Mac with macOS 14 or later, Apple silicon or Intel.'],
-    ['Why does macOS block it the first time?', 'Navring is not notarized by Apple. Homebrew takes care of it. If you download the zip, choose Open Anyway under System Settings, Privacy &amp; Security.'],
-    ['How do updates work?', 'Navring checks once a day and tells you. Choose Update now under Settings, General, and it installs the new version and reopens. It never installs one by itself.'],
+    ['Is it really free?', 'Yup! It\'s fully open source under the MIT license, and there\'s no paid version.'],
+    ['Which Macs does it run on?', 'Any Mac on macOS 14 or later. Apple silicon and Intel both work!'],
+    ['Why does macOS block it the first time?', 'We haven\'t had Navring notarized by Apple, so macOS double checks with you. Homebrew takes care of that for you. If you download it here, choose Open Anyway under System Settings, Privacy &amp; Security.'],
+    ['How do updates work?', 'We check for new versions once a day and let you know. Hit Update now under Settings, General, and Navring installs it and reopens. Nothing installs without you!'],
     ['How do I remove it?', '<code>brew uninstall --cask navring</code> keeps your settings. Add <code>--zap</code> to remove those and your clipboard history too. If you turned on Keep Awake with the lid closed, remove that first under Settings, Awake.'],
   ]],
   ['Using the ring', [
     ['How do I open it?', 'Drag a file and press <kbd>⌥</kbd>. For the Quick ring, hold <kbd>⌥</kbd> <kbd>⌘</kbd> with nothing in your hand.'],
-    ['Can I change the keys?', 'Yes, for both rings. You can also change how long you hold them, and how far you pull to choose.'],
-    ['Can I add my own things?', 'Add apps, websites, folders and Shortcuts as slices. Reorder or remove any slice. What you leave out is still there, under More or Utilities.'],
+    ['Can I change the keys?', 'Yup, for both rings! You can also change how long you hold them, and how far you pull to choose.'],
+    ['Can I add my own things?', 'Of course! Add your own apps, websites, folders and Shortcuts as slices, then reorder or remove whatever you like. Anything you leave out is still there, under More or Utilities.'],
     ['How do I close it without choosing?', 'Press <kbd>esc</kbd>, or let go in the middle or outside the ring.'],
-    ['Does it work on several files?', 'Yes. Drag them together to convert, merge, move or rename them in one go.'],
+    ['Does it work on several files?', 'Yup! Drag them together to convert, merge, move or rename them in one go.'],
   ]],
   ['Your files', [
-    ['Will it change my originals?', 'No. Edits are saved as new files next to them. Deleting always means the Trash.'],
-    ['Do my files get uploaded?', 'No. Every tool runs on your Mac, and it works with the Wi-Fi off. <a href="/security/">Here is when it does go online</a>.'],
-    ['What does it ask permission for?', 'Accessibility, Screen Recording and Automation, each for certain tools. All of them are optional.'],
-    ['Can I trust Share Safely to catch everything?', 'No. It looks for faces, names, emails, phone numbers, addresses, card numbers and codes, but it can miss some. Check the picture before you share it.'],
+    ['Will it change my originals?', 'Nope! We save edits as new files right next to them. And if you delete something, it only goes to the Trash.'],
+    ['Do my files get uploaded?', 'Nope! Navring runs all tools entirely on your Mac. If you\'re curious, <a href="/security/">here\'s every time it touches the internet</a>.'],
+    ['What does it ask permission for?', 'Accessibility, Screen Recording and Automation, each for certain tools. They\'re all fully optional and can be taken back.'],
+    ['Can I trust Share Safely to catch everything?', 'Not blindly! It looks for faces, names, emails, phone numbers, addresses, card numbers and codes, but it can miss some. Always check the picture before you share it.'],
   ]],
   ['Something else', [
-    ['Something is broken. What now?', `<a href="${repo}/issues">Open an issue on GitHub</a> with your macOS version, what you did and what happened. Issues are public, so take private details out first.`],
-    ['Can I try new features early?', 'Yes. There is a beta: <code>brew install --cask JosTheDude/tap/navring@beta</code>. Uninstall the normal one first. Your settings stay.'],
-    ['Who makes it?', '<a href="https://x.com/barnav">@barnav</a>. Say hi, or send a pull request.'],
+    ['Something is broken. What now?', `<a href="${repo}/issues">Open an issue on GitHub</a> with your macOS version, what you did and what happened, and we\'ll take a look. Issues are public, so take private details out first.`],
+    ['Can I try new features early?', 'Yup, we have a beta! <code>brew install --cask JosTheDude/tap/navring@beta</code>. Uninstall the normal one first. Don\'t worry, your settings stay.'],
+    ['Who makes it?', '<a href="https://x.com/barnav">@barnav</a>. Feel free to say hi, or send a pull request!'],
   ]],
 ]

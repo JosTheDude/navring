@@ -163,7 +163,14 @@ With reduced motion on, things fade or change at once. Nothing turns.
 - The words are in `about.js`, built by `pages.js`. Each page has one headline, one plain paragraph and one thing to play with. The rest is text.
 - Facts sit in rows: 22px term, 19px answer, a `#e3dfe5` line between them. The three moves on About are the same rows with a 38 to 68px term.
 - On Tools the ring stays beside the list and follows it. Pointing at a tool lights its slice. Pressing a slice colours its row in the wall colour for 2200ms. Up to 1000px wide the ring sits above the list.
-- Security says the weak spots too: no notarization, clipboard history not encrypted.
+- Security is short: when Navring touches the internet, permissions, and the open code. The weak spots are said elsewhere: no notarization in the FAQ and terms, clipboard history not encrypted in the privacy policy.
+
+## Voice
+
+- Written by barnav, talking to one person. "We" is Navring, "you" is the reader. Never "I".
+- Casual and warm: "Yup", "Nope!", "Feel free to", "if you're curious". Not in every line, and at most one exclamation mark in an answer.
+- Say the good part plainly, then invite people to check it: "Feel free to check our codebase to back it up."
+- Privacy and terms are friendly too, but the exact facts come first.
 
 ## Guides, privacy and terms
 
