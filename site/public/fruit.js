@@ -80,9 +80,11 @@ void main() {
 
 const rgb = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16) / 255)
 const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t)
+export const dark = () => document.documentElement.dataset.theme === 'dark'
+// Wall, rind, flesh, and the wall when it is dark
 export const fruits = Object.fromEntries(Object.entries({
-  image: ['#ffb42e', '#f2600c', '#ff8c1f'], video: ['#ffbe93', '#f0784a', '#ff6f61'], audio: ['#ff9d86', '#c9301f', '#f26450'],
-  pdf: ['#ffec8a', '#f2b600', '#ffd52e'], quick: ['#d9f08a', '#4f9a22', '#9fd43a'],
+  image: ['#ffb42e', '#f2600c', '#ff8c1f', '#421322'], video: ['#ffbe93', '#f0784a', '#ff6f61', '#4a182b'], audio: ['#ff9d86', '#c9301f', '#f26450', '#430d1a'],
+  pdf: ['#ffec8a', '#f2b600', '#ffd52e', '#3b2510'], quick: ['#d9f08a', '#4f9a22', '#9fd43a', '#1c3018'],
 }).map(([k, v]) => [k, v.map(rgb)]))
 
 const base = 0.86 // How far the face leans back, in radians
@@ -98,6 +100,7 @@ export class Fruit {
     canvas.addEventListener('webglcontextlost', e => e.preventDefault())
     canvas.addEventListener('webglcontextrestored', () => { this.start(); this.draw() })
     new ResizeObserver(() => this.draw()).observe(canvas)
+    addEventListener('theme', () => this.paint(performance.now()))
   }
 
   start() {
@@ -138,7 +141,7 @@ export class Fruit {
     gl.uniform1f(at.high, h); gl.uniform2f(at.middle, look.x * scale, look.y * scale); gl.uniform1f(at.radius, look.radius * scale)
     gl.uniform2f(at.lean, look.tilt + this.lean[0], this.lean[1]); gl.uniform1f(at.turn, look.turn * Math.PI / 180)
     gl.uniform1f(at.cell, Math.max(1, Math.round((look.cell ?? 2) * scale))); gl.uniform1f(at.lit, this.lit); gl.uniform1f(at.slice, this.slice ?? -1); gl.uniform1f(at.shade, look.shade / look.radius)
-    gl.uniform3fv(at.wall, look.colors[0]); gl.uniform3fv(at.rind, look.colors[1]); gl.uniform3fv(at.flesh, look.colors[2])
+    gl.uniform3fv(at.wall, look.colors[dark() ? 3 : 0]); gl.uniform3fv(at.rind, look.colors[1]); gl.uniform3fv(at.flesh, look.colors[2])
     gl.drawArrays(gl.TRIANGLES, 0, 3)
     this.after?.()
     if (moving) this.draw(); else this.last = null

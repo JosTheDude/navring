@@ -19,7 +19,7 @@ export const privacy = { slug: 'privacy', title: 'Privacy policy', about: 'What 
       <dt>Screen Recording</dt><dd>To take screenshots.</dd>
       <dt>Automation</dt><dd>To control Music and Spotify, switch Dark Mode, and see which Finder folder is open.</dd></dl>
       <p>If you let Keep Awake run with the lid closed, it asks for your password once and adds a rule that allows two power commands. Settings, Awake removes it again.</p>`],
-    ['This website', `<p>No cookies, no analytics, no ads. It is hosted by Cloudflare, which handles ordinary request details, such as your IP address, to deliver the page and keep it safe. See <a href="https://www.cloudflare.com/privacypolicy/">Cloudflare's policy</a>.</p>
+    ['This website', `<p>No cookies, no analytics, no ads. If you switch between light and dark, your browser remembers it, and it is never sent anywhere. The site is hosted by Cloudflare, which handles ordinary request details, such as your IP address, to deliver the page and keep it safe. See <a href="https://www.cloudflare.com/privacypolicy/">Cloudflare's policy</a>.</p>
       <p>Downloads come from GitHub, so GitHub sees that request. The same is true if you install with Homebrew.</p>`],
     ['Removing everything', `<p>With Homebrew, <code>brew uninstall --cask --zap navring</code> removes the app, its settings and its clipboard history. If you used the zip, move Navring to the Trash, then clear what it left in your Library.</p>`],
     ['Changes and questions', `<p>If this changes, the new version goes here with a new date. Older versions are in the <a href="${repo}">public code</a>. If something is unclear, ${ask}.</p>`],

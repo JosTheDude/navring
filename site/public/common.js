@@ -50,6 +50,22 @@ addEventListener('pointerdown', e => { if (!island.contains(e.target)) fold() })
 addEventListener('scroll', () => { if (opened !== null && Math.abs(scrollY - opened) > 24) fold() }, { passive: true })
 addEventListener('keydown', e => { if (e.key === 'Escape' && opened !== null) { fold(); dots.focus() } })
 addEventListener('resize', fold); addEventListener('pageshow', e => { if (e.persisted) fold() })
+// Light or dark follows the Mac until you choose. Choosing what the Mac has goes back to following it
+const night = matchMedia('(prefers-color-scheme: dark)'), system = () => night.matches ? 'dark' : 'light'
+function lights(now) {
+  const bar = $('meta[name=theme-color]'); if (bar) bar.content = now === 'dark' ? '#421322' : '#ffb42e'
+  if (root.dataset.theme !== now) { root.dataset.theme = now; dispatchEvent(new Event('theme')) }
+}
+function chosen() { let saved; try { saved = localStorage.theme } catch {} lights(/^(dark|light)$/.test(saved) ? saved : system()) }
+for (const b of document.querySelectorAll('.lamp')) b.onclick = e => {
+  const next = root.dataset.theme === 'dark' ? 'light' : 'dark', r = b.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2
+  const flip = () => { lights(next); try { if (next === system()) delete localStorage.theme; else localStorage.theme = next } catch {} }
+  if (e.detail) b.blur() // Pressed with a pointer, so the menu may fold again
+  if (still() || !document.startViewTransition) return flip()
+  root.style.setProperty('--x', `${x}px`); root.style.setProperty('--y', `${y}px`); root.style.setProperty('--far', `${Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y))}px`)
+  root.classList.add('flip'); document.startViewTransition(flip).finished.finally(() => root.classList.remove('flip'))
+}
+chosen(); night.addEventListener('change', chosen); addEventListener('storage', chosen); addEventListener('pageshow', chosen)
 /** Something other than the menu is showing. `relax` brings the menu back. */
 export const hold = () => { clearTimeout(calm); clearTimeout(parcel); busy = true }
 export const relax = ms => { clearTimeout(calm); calm = setTimeout(free, ms) }

@@ -1,11 +1,12 @@
 // The end of every page: the name, half sunk in juice. The level follows the scroll, and the surface moves when you do.
 import { still } from './ring.js'
-import { blend } from './fruit.js'
+import { blend, dark } from './fruit.js'
 
 const canvas = document.querySelector('.juice'), CELL = 3, kinds = ['image', 'video', 'audio', 'pdf', 'quick']
 const two = (x, y) => (x / 2 + y * y * 0.75) % 1
 const bayer = Array.from({ length: 64 }, (_, i) => { const x = i % 8, y = i >> 3; return two(x >> 2, y >> 2) / 16 + two(x >> 1 & 1, y >> 1 & 1) / 4 + two(x & 1, y & 1) + 1 / 128 })
-const bytes = colors => colors.map(c => c.map(v => Math.round(v * 255))), WHITE = [255, 255, 255], PLUM = [42, 15, 51]
+const bytes = colors => colors.map(c => c.map(v => Math.round(v * 255)))
+const PLUM = [42, 15, 51], CREAM = [255, 241, 220], page = () => dark() ? [29, 12, 36] : [255, 255, 255]
 
 if (canvas) {
   const pen = canvas.getContext('2d'), sheet = () => document.createElement('canvas').getContext('2d'), back = sheet(), ink = sheet(), name = sheet()
@@ -38,13 +39,13 @@ if (canvas) {
     let moving = false
     for (let n = Math.round(ms / 4); n > 0; n--) moving = wave()
     if (turn < 1) { turn = Math.min(1, turn + ms / 420); moving = true }
-    const [wall, rind, flesh] = bytes(blend(kinds[from], kinds[kind], turn)), one = back.createImageData(cols, rows), other = ink.createImageData(cols, rows)
+    const [day, rind, flesh, night] = bytes(blend(kinds[from], kinds[kind], turn)), wall = dark() ? night : day, empty = page(), letters = dark() ? CREAM : PLUM, one = back.createImageData(cols, rows), other = ink.createImageData(cols, rows)
     const put = (data, at, c) => { data[at] = c[0]; data[at + 1] = c[1]; data[at + 2] = c[2]; data[at + 3] = 255 }
     const top = rows * (1.02 - 0.72 * full), band = rows * 0.42
     for (let x = 0; x < cols; x++) for (let y = 0; y < rows; y++) {
       const deep = (y - top + up[x]) / band, grid = bayer[(y & 7) << 3 | x & 7], at = (y * cols + x) * 4
-      put(one.data, at, deep < 1 ? deep > grid ? wall : WHITE : (deep - 1) * 1.1 > grid ? flesh : wall)
-      put(other.data, at, deep * 0.9 > grid ? rind : PLUM)
+      put(one.data, at, deep < 1 ? deep > grid ? wall : empty : (deep - 1) * 1.1 > grid ? flesh : wall)
+      put(other.data, at, deep * 0.9 > grid ? rind : letters)
     }
     back.putImageData(one, 0, 0); ink.putImageData(other, 0, 0)
     // The squares stay sharp, and so do the edges of the letters
@@ -64,6 +65,7 @@ if (canvas) {
   canvas.addEventListener('pointermove', e => { if (was !== undefined) push(e.offsetX, Math.min(1.1, Math.abs(e.offsetX - was) * 0.035), 13); was = e.offsetX })
   canvas.addEventListener('pointerleave', () => { was = undefined })
   canvas.addEventListener('click', e => { from = kind; kind = (kind + 1) % kinds.length; turn = still() ? 1 : 0; push(e.offsetX, -3.4, 16); draw() })
+  addEventListener('theme', () => paint(performance.now()))
   addEventListener('scroll', () => { const before = full; level(); if (seen && full !== before) draw() }, { passive: true })
   new ResizeObserver(() => { if (canvas.clientWidth !== wide) fit() }).observe(canvas)
   fit()

@@ -41,6 +41,31 @@ Each ring has a fruit. The accent (`--zest`) follows it everywhere.
 | PDF | Lemon | `#ffec8a` | `#f2b600` | `#ffd52e` | `#ffdc4a` |
 | Quick | Lime | `#d9f08a` | `#4f9a22` | `#9fd43a` | `#b6e34f` |
 
+### Dark
+
+The lights go down and the fruit stays lit. A deep plum page, wine-dark walls, fruit at full brightness. Never grey, never plain black, never an inverted page.
+
+| Name | Light | Dark |
+| --- | --- | --- |
+| Page | `#ffffff` | `#1d0c24` |
+| Text | Plum | Cream |
+| Body text | `#6b5670` | `#bfaac4` |
+| Lines | `#e3dfe5` | `#412a4b` |
+| Quiet surface, hover | `#f4f1f5`, `#e9e4eb` | `#2e1838`, `#3e244a` |
+| Link | `#c23a0a` | `#ff9d5c` |
+| Main button | Plum with cream text | The ring's accent with plum text |
+| Second button on a wall, hover | `rgb(255 250 240 / .72)`, `#fffaf0` | `rgb(255 241 220 / .14)`, `/ .24` |
+| Edge round black pieces | none | 1px `rgb(255 241 220 / .16)` |
+| Focus | `#2f6fed` | `#7ba7ff` on the page, cream on walls |
+| Wall: images, video, audio, PDF, quick | as above | `#421322`, `#4a182b`, `#430d1a`, `#3b2510`, `#1c3018` |
+| Dither rising up a wall | Flesh | 55% rind, 45% wall |
+
+- It follows the Mac. The sun and moon button in the menu switches it, and the last row of the phone menu does the same. The choice stays in the browser, and choosing what the Mac already has goes back to following it.
+- The new look spreads out in a circle from the button, 560ms. With reduced motion it changes at once.
+- It is set in the head of each page, before anything shows, so there is never a white flash.
+- App windows, the ring, the island and drawings are the same in both. Paper stays white with plum text.
+- File names that lie on the fruit get a plum backing, `rgb(29 12 36 / .8)`.
+
 Drawings (the photo, film, orange, album covers, paper) use their own flat colours. They never appear on text or controls.
 
 ## Type
@@ -114,7 +139,7 @@ With reduced motion on, things fade or change at once. Nothing turns.
 - Every slice on every ring does something when pressed. Never only a highlight.
 - The row of stops under the ring says where you are and jumps there.
 - Every button that works turns into a tick, even when the island says so too.
-- The menu is About, Tools, Security, FAQ, Guides, each its own page. The page you are on sits on `#2b2b2e`. Then GitHub as its own button (`#2b2b2e`, hover `#434347`), then Download. Scrolling folds the links away and GitHub down to its icon. Up to 380px wide, GitHub is always only the icon.
+- The menu is About, Tools, Security, FAQ, Guides, each its own page. The page you are on sits on `#2b2b2e`. Then the light switch, a 32px circle. Then GitHub as its own button (`#2b2b2e`, hover `#434347`), then Download. Scrolling folds the links and the switch away and GitHub down to its icon. Up to 380px wide, GitHub is always only the icon.
 - On a phone, two lines at the end of the menu open the island downward into the list of pages: 18px, 44px rows. The lines turn into a cross. Scrolling, or a press anywhere else, closes it.
 - One piece plays by itself once, so it says what it does. After that it waits for you.
 - On a phone the Homebrew button goes away. You can't use it there.
@@ -154,6 +179,7 @@ With reduced motion on, things fade or change at once. Nothing turns.
 - Anything that moves by itself in a loop.
 - A rectangular focus outline round a ring. Keyboard focus shows on the ring's middle.
 - The island growing from nothing when a page loads.
+- Only a bright page. It was blinding at night.
 - A footer wordmark whose letters lift or change colour one by one.
 - Apple's SF Symbols or SF Pro files on the web. Icons are Lucide.
 - Another product's name, words or pictures.
