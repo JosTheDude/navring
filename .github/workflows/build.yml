@@ -44,10 +44,20 @@ jobs:
         run: |
           codesign --verify --deep --strict build/Navring.app
           codesign -dvv build/Navring.app 2>&1 | grep -F "${SIGN_IDENTITY:+Authority=}${SIGN_IDENTITY:-Signature=adhoc}"
+      - name: Check the disk image
+        run: |
+          disk="$RUNNER_TEMP/disk"
+          hdiutil attach -quiet -nobrowse -readonly -mountpoint "$disk" build/*.dmg
+          codesign --verify --deep --strict "$disk/Navring.app"
+          test "$(readlink "$disk/Applications")" = /Applications
+          test -f "$disk/.DS_Store" && test -f "$disk/.background.tiff"
+          hdiutil detach -quiet "$disk"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: Navring
-          path: build/*.zip
+          path: |
+            build/*.dmg
+            build/*.zip
 
   # Apart from the build, so that tests and pull requests never run with a token that can write
   release:
@@ -71,7 +81,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         # A tag with a hyphen, such as v0.2.0-beta.1, is a beta. It is never the latest release, so only people who ask for betas hear of it.
         run: |
-          gh release create "$GITHUB_REF_NAME" build/*.zip --generate-notes --title "Navring ${GITHUB_REF_NAME#v}" \
+          gh release create "$GITHUB_REF_NAME" build/*.dmg build/*.zip --generate-notes --title "Navring ${GITHUB_REF_NAME#v}" \
+            --notes "**To install,** download \`Navring-${GITHUB_REF_NAME#v}.dmg\`. The zip is there for Homebrew and for Navring's own updates." \
             ${{ contains(github.ref_name, '-') && '--prerelease --latest=false' || '' }}
       - name: Update Homebrew cask
         env:

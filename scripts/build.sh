@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds a universal build/Navring.app and a release zip. Pass `install` to also copy it to /Applications.
+# Builds a universal build/Navring.app, the disk image people download, and the zip that Homebrew and the updater use. Pass `install` to also copy it to /Applications.
 # ARCHS=arm64 builds for one architecture only, which is quicker while developing.
 set -eu
 cd "$(dirname "$0")/.."
@@ -26,7 +26,22 @@ cp Resources/AppIcon.icns "$APP/Contents/Resources/"
 cp Resources/Info.plist "$APP/Contents/"
 codesign --force --sign "${SIGN_IDENTITY:--}" --options runtime --entitlements Resources/Navring.entitlements "$APP"
 ditto -c -k --keepParent "$APP" "build/Navring-$VERSION.zip"
-echo "Built $APP and build/Navring-$VERSION.zip"
+
+# The disk image: the app beside a link to Applications, laid out by the files that scripts/disk-image.* made
+DISK=build/disk
+mkdir "$DISK"
+ditto "$APP" "$DISK/Navring.app"
+ln -s /Applications "$DISK/Applications"
+cp Resources/disk-image/background.tiff "$DISK/.background.tiff"
+cp Resources/disk-image/DS_Store "$DISK/.DS_Store"
+# hdiutil sometimes fails with "Resource busy" while macOS scans the new files
+for try in 1 2 3 4 5; do
+    hdiutil create -quiet -ov -srcfolder "$DISK" -volname Navring -fs HFS+ -format ULMO "build/Navring-$VERSION.dmg" && break
+    [ "$try" -lt 5 ] || exit 1
+    sleep 3
+done
+rm -rf "$DISK"
+echo "Built $APP, build/Navring-$VERSION.dmg and build/Navring-$VERSION.zip"
 
 if [ "${1:-}" = install ]; then
     osascript -e 'quit app id "io.github.josthedude.Navring"' 2>/dev/null || true # a clean quit resets Awake and Focus

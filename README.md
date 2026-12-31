@@ -225,7 +225,7 @@ Open Navring, and a short welcome window lets you try both rings and choose whic
 <details>
 <summary><b>Install without Homebrew</b></summary>
 
-1. Download the zip from [Releases](https://github.com/JosTheDude/navring/releases/latest), open it, and drag Navring to Applications.
+1. [Download the disk image](https://ring.barnav.pizza/download), open it, and drag Navring into Applications.
 2. Open Navring. macOS blocks it the first time, because the app is not notarized by Apple.
 3. Go to **System Settings → Privacy & Security**, scroll down and choose **Open Anyway**.
 
@@ -347,7 +347,7 @@ Navring is written in Swift with SwiftUI and AppKit. It uses Apple's frameworks 
 ```sh
 ./scripts/test.sh             # all tests
 ./scripts/test.sh PDFTests    # some of them
-./scripts/build.sh            # build/Navring.app and a release zip
+./scripts/build.sh            # build/Navring.app, a disk image and a zip
 
 # Draw the ring views to PNG files without opening the app
 swift build && .build/debug/Navring --snapshot out ring
