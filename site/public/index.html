@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en" data-fruit="image">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="darkreader-lock">
 <title>Navring: your Mac's tools, a flick away</title>
 <meta name="description" content="A radial menu for macOS. Pick up a file, press Option, and drop it on what you want done. Free and open source.">
 <meta property="og:title" content="Navring"><meta property="og:description" content="Your Mac's tools, a flick away. Free and open source."><meta property="og:url" content="https://ring.barnav.pizza/"><meta property="og:image" content="https://ring.barnav.pizza/icon.png">
@@ -11,7 +11,7 @@
 <link rel="modulepreload" href="/common.js"><link rel="modulepreload" href="/desk.js"><link rel="modulepreload" href="/ring.js"><link rel="modulepreload" href="/fruit.js"><link rel="modulepreload" href="/icons.js"><link rel="modulepreload" href="/art.js">
 <script type="module" src="/stage.js"></script><script type="module" src="/toys.js"></script>
 <style>@media (prefers-reduced-motion: no-preference) { @view-transition { navigation: auto; } } [data-theme=dark] { background: #1d0c24; }</style><!-- Here and not in site.css, which Chrome reads too late for it -->
-<script>document.documentElement.dataset.theme = (() => { try { return /^(dark|light)$/.exec(localStorage.theme)?.[0] } catch {} })() ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')</script>
+<script>try { document.documentElement.dataset.theme = localStorage.theme === 'dark' ? 'dark' : 'light' } catch {}</script>
 <script type="speculationrules">{"prefetch":[{"where":{"and":[{"href_matches":"/*"},{"not":{"href_matches":"/download"}}]},"eagerness":"moderate"}]}</script>
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Navring","description":"A radial menu for macOS that converts, compresses and edits files on your Mac.","url":"https://ring.barnav.pizza/","image":"https://ring.barnav.pizza/icon.png","applicationCategory":"UtilitiesApplication","operatingSystem":"macOS 14 or later","downloadUrl":"https://ring.barnav.pizza/download","license":"https://github.com/JosTheDude/navring/blob/main/LICENSE","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@type":"Person","name":"barnav","url":"https://barnav.pizza"}}</script>
 </head>

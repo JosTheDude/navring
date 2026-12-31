@@ -60,7 +60,8 @@ The lights go down and the fruit stays lit. A deep plum page, wine-dark walls, f
 | Wall: images, video, audio, PDF, quick | as above | `#421322`, `#4a182b`, `#430d1a`, `#3b2510`, `#1c3018` |
 | Dither rising up a wall | Flesh | 55% rind, 45% wall |
 
-- It follows the Mac. The sun and moon button in the menu switches it, and the last row of the phone menu does the same. The choice stays in the browser, and choosing what the Mac already has goes back to following it.
+- Light is the default, whatever the Mac uses. The sun and moon button in the menu switches it, and the last row of the phone menu does the same. The choice stays in the browser.
+- Every page has `<meta name="darkreader-lock">`, so the Dark Reader extension doesn't recolour a site that has its own dark look.
 - The new look spreads out in a circle from the button, 560ms. With reduced motion it changes at once.
 - It is set in the head of each page, before anything shows, so there is never a white flash.
 - App windows, the ring, the island and drawings are the same in both. Paper stays white with plum text.
@@ -180,6 +181,7 @@ With reduced motion on, things fade or change at once. Nothing turns.
 - A rectangular focus outline round a ring. Keyboard focus shows on the ring's middle.
 - The island growing from nothing when a page loads.
 - Only a bright page. It was blinding at night.
+- Going dark by itself because the Mac is dark.
 - A footer wordmark whose letters lift or change colour one by one.
 - Apple's SF Symbols or SF Pro files on the web. Icons are Lucide.
 - Another product's name, words or pictures.
