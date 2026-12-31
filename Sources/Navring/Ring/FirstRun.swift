@@ -17,8 +17,7 @@ import SwiftUI
         }
         let window = makeWindow()
         let delegate = WindowDelegate {
-            UserDefaults.standard.set(true, forKey: "ring.firstRunComplete")
-            UserDefaults.standard.removeObject(forKey: FirstRunView.pageKey)
+            closed(.standard)
             Self.window = nil
             Self.delegate = nil
         }
@@ -27,6 +26,13 @@ import SwiftUI
         self.window = window
         Task { await Permissions.launchSystemEvents() }
         floatIn(window)
+    }
+
+    /// Only the last page ends the setup. Closed earlier, for example to quit after allowing something, it comes back on the same page.
+    static func closed(_ defaults: UserDefaults) {
+        guard defaults.integer(forKey: FirstRunView.pageKey) >= FirstRunView.pages - 1 else { return }
+        defaults.set(true, forKey: "ring.firstRunComplete")
+        defaults.removeObject(forKey: FirstRunView.pageKey)
     }
 
     private static func floatIn(_ window: EscapableWindow) {

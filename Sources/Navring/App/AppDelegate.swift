@@ -6,6 +6,12 @@ import AppKit
         Registry.modules.forEach { $0.start() }
     }
 
+    /// Command-Q leaves the app running, so opening it again has to bring an unfinished setup back.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        FirstRunController.showIfNeeded()
+        return true
+    }
+
     /// Shown while a window is open. It also makes Command-V, Command-A and the rest work in text fields.
     private func mainMenu() -> NSMenu {
         let app = NSMenu(title: "Navring")

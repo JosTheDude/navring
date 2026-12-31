@@ -17,6 +17,21 @@ import Testing
         #expect(height >= FirstRunView.size.height && height < FirstRunView.size.height + 40)
     }
 
+    /// Quitting to allow something used to end the setup for good.
+    @Test func theSetupComesBackUntilItsLastPage() throws {
+        let suite = "\(NSTemporaryDirectory())navring-setup-test-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        for page in 0..<FirstRunView.pages - 1 {
+            defaults.set(page, forKey: FirstRunView.pageKey)
+            FirstRunController.closed(defaults)
+            #expect(!defaults.bool(forKey: "ring.firstRunComplete") && defaults.integer(forKey: FirstRunView.pageKey) == page)
+        }
+        defaults.set(FirstRunView.pages - 1, forKey: FirstRunView.pageKey)
+        FirstRunController.closed(defaults)
+        #expect(defaults.bool(forKey: "ring.firstRunComplete"))
+    }
+
     @Test func thePermissionCardStaysOnScreenNextToSettings() {
         let screen = CGRect(x: 0, y: 0, width: 1512, height: 944), size = CGSize(width: 488, height: 128)
         let settings = CGRect(x: 400, y: 300, width: 715, height: 600)
