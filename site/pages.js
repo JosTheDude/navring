@@ -47,7 +47,7 @@ ${part('footer')}
   mkdirSync(dir, { recursive: true }); writeFileSync(new URL('index.html', dir), html); addresses.push(path)
 }
 
-const get = `<div class="actions"><a class="btn dark" href="/download" data-icon="download">Download for Mac</a><button class="btn soft" data-brew data-icon="copy">Copy Homebrew command</button></div>`
+const get = `<div class="actions"><a class="btn dark" href="/download" data-icon="download"><span class="here">Download for Mac</span><span class="away">Send to your Mac</span></a><button class="btn soft" data-brew data-icon="copy">Copy Homebrew command</button><button class="btn soft more" data-more data-icon="ellipsis" aria-label="More ways to get Navring"></button></div>`
 const steps = (list, name) => `<ol class="steps" data-name="${plain(name)}">${list.map(s => `<li><label><input type="checkbox"><span class="n"></span><span>${s}</span></label></li>`).join('')}</ol>`
 const tile = name => `<span class="tile" data-icon="${name}"></span>`
 // The icon a slice has in the app's rings

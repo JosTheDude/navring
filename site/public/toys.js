@@ -1,5 +1,5 @@
 // The small working pieces further down the page. Each one does what the app does, with pretend files.
-import { $, icon, finished, ticked, got, touchable, copyBrew, css, squeeze, holding, aim, delivered, pull, seen, effect } from './common.js'
+import { $, icon, finished, ticked, got, touchable, app, away, brew, command, send, css, squeeze, holding, aim, delivered, pull, seen, effect } from './common.js'
 import { release } from './stage.js'
 import { Fruit, blend } from './fruit.js'
 import { photo, video, pdf, arts, fileButtons } from './art.js'
@@ -557,11 +557,9 @@ for (const el of all('.card')) {
 // The last ring gets the app
 {
   const el = $('#end'), desk = $('.desk', el), half = new Fruit($('canvas', el), { tilt: 0.8 })
-  const all4 = rings.get[1], phone = matchMedia('(max-width: 760px)')
-  let n
-  const fit = () => { rings.get[1] = all4.filter(([name]) => !phone.matches || name !== 'Homebrew'); n = rings.get[1].length } // No Terminal on a phone
-  fit()
-  const go = { Download: () => { location.href = '/download' }, Homebrew: () => copyBrew({ currentTarget: wait }), 'Source code': () => { location.href = 'https://github.com/JosTheDude/navring' }, Releases: () => { location.href = 'https://github.com/JosTheDude/navring/releases' } }
+  const n = rings.get[1].length
+  if (away.matches) rings.get[1][0] = ['Send to Mac', 'share']
+  const go = { Download: () => { location.href = '/download' }, 'Send to Mac': () => send(app, wait), Homebrew: () => command(brew, wait), 'Source code': () => { location.href = 'https://github.com/JosTheDude/navring' }, Releases: () => { location.href = 'https://github.com/JosTheDude/navring/releases' } }
   const d = new Desk(desk, (what, ...a) => {
     if (what === 'lift') holding(what, d, a)
     else if (what === 'pick') {
@@ -571,13 +569,12 @@ for (const el of all('.card')) {
       const name = d.ring.slices[a[1]][0]
       squeeze(desk, d.at, a[1], n); half.push(a[1], n); aim(half, d.ring.el, null)
       if (name === 'Download') { got(); ticked(wait) }
-      else if (name !== 'Homebrew') release()
+      else if (name !== 'Homebrew' && name !== 'Send to Mac') release()
       go[name]()
     } else if (what === 'rest') { aim(half, d.ring.el, null); release() }
   }, 'get')
-  phone.addEventListener('change', () => { d.reset(true); fit(); d.ring.kind = null; d.ring.show('get') })
   // The ring waits in the middle of the fruit, so there is something to drop on
-  const wait = Object.assign(document.createElement('a'), { className: 'waiting', href: '/download', ariaLabel: 'Download Navring', draggable: false, innerHTML: icon('download') }); desk.prepend(wait)
+  const wait = Object.assign(document.createElement('a'), { className: 'waiting', href: '/download', ariaLabel: away.matches ? 'Send Navring to your Mac' : 'Download Navring', draggable: false, innerHTML: icon(away.matches ? 'share' : 'download') }); desk.prepend(wait)
   touchable(half, desk, true)
   d.meet = () => { const r = wait.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } }
   const lay = () => { const small = innerWidth < 761; Object.assign(half.look, { x: el.clientWidth / 2, y: small ? 462 : 600, radius: small ? 270 : 420, shade: small ? 75 : 70 }); half.draw() }

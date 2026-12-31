@@ -161,7 +161,8 @@ With reduced motion on, things fade or change at once. Nothing turns.
 - A small white hand plays with each toy once, so it is clear that you can too. It comes in when you stop at a toy, uses it the way you would, puts back what it can and leaves. It sends real pointer events, so the toy itself answers.
 - You always win over the hand. It lets go the moment you press, type or move the mouse over that toy, and a toy you have used is never shown. It never takes the keyboard's focus, and the menu says nothing about what it did. One toy at a time, never in a loop, and not at all with reduced motion.
 - A new toy gets its own few steps with `hand()` from `hand.js`.
-- On a phone the Homebrew button goes away. You can't use it there.
+- A phone or tablet can't run Navring, so there every download says "Send to your Mac" and opens the share sheet. The link it sends starts the download when a Mac opens it. A round "…" beside it (46px, 44px in the footer) opens a small menu that does it right there: Download here, Copy or Send Homebrew command. A command in the text opens the same menu. The test is a finger with no hover, never the width.
+- That menu is black like the island: 296px, 48px rows, 24px corners, icons in the accent. It springs out of its button (0.5, 0.58), stays clear of the island, ticks the row you pressed, then goes. Scrolling or a press elsewhere closes it.
 - In the opening, the ring opens in the middle of the fruit, below the words, never over them.
 
 - After the last stop the opening shrinks into an iMac on white: near-black bezel, chin and stand in the fruit colour, no logo. In a tall window it is only the bezel.
@@ -180,7 +181,7 @@ With reduced motion on, things fade or change at once. Nothing turns.
 - About: three moves on three walls (files to pull, a big Option key that also answers the real one, a ring to drop on), and control rows that light up when their real key is pressed.
 - FAQ: a lemon to spin. It picks a question and answers it.
 - Pressing a tool on Tools does its job on the ring beside it, or in the island when the ring is out of sight.
-- Commands inside an answer copy themselves when pressed.
+- Commands inside an answer copy themselves when pressed. On a phone they ask: send or copy.
 - On Tools the ring stays beside the list and follows it. Pointing at a tool lights its slice. Pressing a slice colours its row in the wall colour for 2200ms. Up to 1000px wide the ring sits above the list.
 - Security is about locks. The photo's window is a padlock. A sketchy cloud follows the pointer with its eyes, asks for the photo and never gets it. It sleeps when Wi-Fi is off. Under it, the real requests travel along a wire, permissions flip like switches, and a piece of the real code is there to steal. The cloud is a joke about converters in general, never a named one.
 - Security is short: when Navring touches the internet, permissions, and the open code. The weak spots are said elsewhere: no notarization in the FAQ and terms, clipboard history not encrypted in the privacy policy.

@@ -142,16 +142,57 @@ export function ticked(b) {
   setTimeout(() => { if (b.ticking === run) yes.remove() }, 1400)
 }
 export const got = () => finished('<img src="/icon.png" width="42" alt="">', 'Downloading Navring', 'Free and open source')
+// A phone can't run Navring, so there the download and the commands go to your Mac. site.css asks the same question to swap the words
+export const away = matchMedia('(hover: none) and (pointer: coarse) and (scripting: enabled)')
+export const app = { title: 'Navring', url: `${location.origin}/?get` } // Opened on a Mac, this starts the download
+export async function copy(text, b) {
+  const link = text === app.url, where = link ? 'Open it on your Mac' : away.matches ? "For your Mac's Terminal" : 'Paste it into Terminal'
+  try { await navigator.clipboard.writeText(text); ticked(b); finished(icon('clipboard'), 'Copied', where) }
+  catch { finished(icon(link ? 'laptop' : 'terminal'), link ? 'Open this on your Mac' : 'Copy this', text, false) }
+}
+/** Hands the app or a command to the phone's share sheet. Copies it where there is none. */
+export async function send(what, b) {
+  if (!navigator.share) return copy(what.url ?? what.text, b)
+  try { await navigator.share(what); ticked(b); finished(icon('share'), 'Shared', what.url ? 'Open it on your Mac' : "For your Mac's Terminal") }
+  catch (e) { if (!['AbortError', 'InvalidStateError'].includes(e.name)) copy(what.url ?? what.text, b) } // Closing the sheet is an answer too
+}
+export const command = (text, b) => away.matches ? send({ text }, b) : copy(text, b)
 addEventListener('click', e => {
   const a = e.target.closest('a[href="/download"]')
   if (!a || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
-  got(); if (a.matches('.btn, .waiting')) ticked(a)
+  const b = a.matches('.btn, .waiting, .offer a') ? a : null
+  if (away.matches && !a.closest('.offer')) { e.preventDefault(); return send(app, b) }
+  got(); ticked(b)
 })
-export async function copyBrew(e) {
-  const b = e?.currentTarget // Gone once the copy has finished
-  try { await navigator.clipboard.writeText(brew); ticked(b); finished(icon('clipboard'), 'Copied', 'Paste it into Terminal') }
-  catch { finished(icon('terminal'), 'Copy this', brew, false) }
+// Sent from a phone and opened on a Mac: get going
+if (location.search === '?get') {
+  history.replaceState(history.state, '', location.pathname)
+  if (!away.matches && /Mac/.test(navigator.platform)) addEventListener('load', () => { got(); location.href = '/download' })
 }
+
+// The small menu on a phone, for when you'd rather do it right there
+const offer = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'offer', popover: 'auto' }))
+const row = (art, words, act) => {
+  const b = Object.assign(document.createElement(act ? 'button' : 'a'), { innerHTML: `${icon(art)}${words}` })
+  if (act) b.onclick = () => act(b); else b.href = '/download'
+  return b
+}
+/** Pressing `b` opens the menu beside it, with what `rows` makes. */
+function offers(b, rows) {
+  b.popoverTargetElement = offer // The browser opens and closes it, and gives the focus back
+  b.addEventListener('click', () => {
+    if (offer.matches(':popover-open')) return
+    offer.replaceChildren(...rows())
+    const r = b.getBoundingClientRect(), wide = 296, high = offer.children.length * 48 + 12, x = r.left + r.width / 2
+    const up = r.bottom + high + 20 > innerHeight, beside = up && r.top - high < 80 && r.right + wide + 22 < innerWidth // Clear of the island on a phone on its side
+    if (beside) return Object.assign(offer.style, { left: `${r.right + 10}px`, top: `${innerHeight - high - 12}px`, transformOrigin: `0 ${r.top + r.height / 2 - innerHeight + high + 12}px` })
+    const left = Math.max(12, Math.min(x - wide / 2, root.clientWidth - wide - 12))
+    Object.assign(offer.style, { left: `${left}px`, top: `${up ? r.top - high - 10 : r.bottom + 10}px`, transformOrigin: `${x - left}px ${up ? '100%' : '0'}` })
+  })
+}
+const tuck = () => { if (offer.matches(':popover-open')) offer.hidePopover() }
+offer.addEventListener('click', e => { if (e.target.closest('a, button')) setTimeout(tuck, 1160) }) // After its tick
+addEventListener('scroll', tuck, { passive: true }); addEventListener('resize', tuck)
 
 /** Leans a fruit toward slice `i` of `n`, and lights that segment. */
 export function aim(f, ring, i, n = 8) {
@@ -254,11 +295,13 @@ export function seen(el, then) {
   const eye = new IntersectionObserver(([e]) => { if (e.isIntersecting) { eye.disconnect(); then() } }, { threshold: 0.6 }); eye.observe(el)
 }
 
-for (const el of document.querySelectorAll('[data-icon]')) el.insertAdjacentHTML('afterbegin', icon(el.dataset.icon))
-for (const el of document.querySelectorAll('[data-brew]')) el.onclick = copyBrew
-// A command inside a sentence copies itself when you press it
+for (const el of document.querySelectorAll('[data-icon]')) el.insertAdjacentHTML('afterbegin', icon(away.matches && el.matches('[href="/download"]') ? 'share' : el.dataset.icon))
+for (const el of document.querySelectorAll('[data-brew]')) { el.onclick = () => command(brew, el); if (away.matches && el.ariaLabel) el.ariaLabel = el.ariaLabel.replace('Copy', 'Send') }
+for (const el of document.querySelectorAll('[data-more]')) offers(el, () => [row('download', 'Download here'), row('copy', 'Copy Homebrew command', b => copy(brew, b)), row('share', 'Send Homebrew command', b => send({ text: brew }, b))])
+// A command inside a sentence copies itself when you press it. On a phone it asks where to
 for (const code of document.querySelectorAll('main :is(details, .part, .rows) code')) if (code.textContent.startsWith('brew')) {
-  const b = Object.assign(document.createElement('button'), { className: 'copy', ariaLabel: `Copy ${code.textContent}` })
+  const text = code.textContent, b = Object.assign(document.createElement('button'), { className: 'copy', ariaLabel: `${away.matches ? 'Send or copy' : 'Copy'} ${text}` })
   code.replaceWith(b); b.append(code)
-  b.onclick = async () => { try { await navigator.clipboard.writeText(code.textContent); finished(icon('clipboard'), 'Copied', 'Paste it into Terminal') } catch { finished(icon('terminal'), 'Copy this', code.textContent, false) } }
+  if (away.matches) offers(b, () => [row('share', 'Send to your Mac', b => send({ text }, b)), row('copy', 'Copy command', b => copy(text, b))])
+  else b.onclick = () => copy(text)
 }
