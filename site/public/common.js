@@ -13,9 +13,10 @@ const root = document.documentElement
 root.style.setProperty('--morph', css(spring(0.42, 0.78)))
 root.style.setProperty('--dial', css(spring(0.62, 0.84)))
 root.style.setProperty('--snap', css(spring(0.3, 0.82)))
+root.style.setProperty('--jelly', css(spring(0.5, 0.58)))
 root.style.setProperty('--dither', tile())
 
-// The island is the menu, and it always stays usable. What just happened drops out from behind it and settles below.
+// The island is the menu, and it always stays usable. What just happened pours out from under it and hangs below, still joined to it.
 const island = $('#island'), news = $('#news'), views = Object.fromEntries([...document.querySelectorAll('header .view')].map(v => [v.dataset.view, v]))
 const dots = $('.dots', island), places = $('.places', island)
 let busy = false, calm, parcel, opened = null // Where the page was when the phone menu opened
@@ -33,12 +34,28 @@ function menu(small) {
   return small ? sizes.small : sizes.open
 }
 const fit = (el, w, h) => Object.assign(el.style, { width: `${w}px`, height: `${h}px`, borderRadius: `${Math.min(h / 2, 30)}px` })
+// The jelly between the menu and the message. Wide while the message squeezes out, thinner the further it stretches
+const neck = Object.assign(document.createElement('div'), { className: 'neck', innerHTML: '<svg aria-hidden="true"><path/><path class="rim"/></svg>' }); news.after(neck)
+let stretch
+function pour(until = performance.now() + 1100) {
+  cancelAnimationFrame(stretch)
+  const a = island.getBoundingClientRect(), b = news.getBoundingClientRect(), gap = b.top - a.bottom
+  neck.classList.toggle('on', gap > 0 && getComputedStyle(news).visibility === 'visible')
+  const foot = 34, waist = Math.max(8, Math.min(26 + (12 - gap) * 6, b.width / 2 - 26 - foot)), mid = gap / 2
+  const side = s => `${s * (waist + foot)} 0C${s * (waist + 9)} 0 ${s * waist} ${mid * 0.4} ${s * waist} ${mid}S${s * (waist + 9)} ${gap} ${s * (waist + foot)} ${gap}`
+  const [fill, rim] = neck.querySelectorAll('path')
+  fill.setAttribute('d', `M${side(-1)}V${gap + 2}H${waist + foot}V${gap}C${waist + 9} ${gap} ${waist} ${gap - mid * 0.4} ${waist} ${mid}S${waist + 9} 0 ${waist + foot} 0V-2H${-waist - foot}Z`)
+  rim.setAttribute('d', `M${side(-1)}M${side(1)}`)
+  neck.style.top = `${a.bottom}px`
+  if (performance.now() < until) stretch = requestAnimationFrame(() => pour(until))
+}
 /** Shows a message under the menu, or tucks it away again without a name. */
 function tell(name) {
   for (const n of ['file', 'done']) views[n].classList.toggle('on', n === name)
   news.classList.toggle('fell', !!name)
   if (name) fit(news, views[name].offsetWidth, views[name].offsetHeight); else news.removeAttribute('style')
-  root.style.setProperty('--room', name ? `${views[name].offsetHeight - 36}px` : '0px') // The opening's headline makes room
+  pour()
+  root.style.setProperty('--room', name ? `${views[name].offsetHeight - 32}px` : '0px') // The opening's headline makes room
 }
 export const rest = () => {
   const w = menu(!(opened !== null || scrollY < innerHeight * 0.3 || island.matches(':hover, :focus-within')))
@@ -113,18 +130,18 @@ export function delivered(ring, art, title, detail, works = true, sub = 'in the 
     })
   }, works ? 640 : 220)
 }
-/** The button itself closes into a tick, then opens again. */
+/** The button's icon turns into a tick, then back. With no icon, its words do. The button never changes size. */
 export function ticked(b) {
   if (!b) return
-  const { color, borderRadius } = getComputedStyle(b), side = (b.offsetWidth - b.offsetHeight) / 2, run = b.ticking = Symbol()
-  if (!b.classList.contains('ticked')) b.style.setProperty('--ink', color)
+  const art = $(':scope > svg', b), run = b.ticking = Symbol(), tick = '<path class="yes" d="m5 12.6 4.6 4.6L19 7.4" pathLength="1"/>'
+  if (!b.classList.contains('ticked')) b.style.setProperty('--ink', getComputedStyle(b).color)
   $('.yes', b)?.remove()
-  b.classList.add('ticked')
-  b.insertAdjacentHTML('beforeend', '<span class="yes" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m5 12.6 4.6 4.6L19 7.4" pathLength="1"/></svg></span>')
-  const yes = $('.yes', b), wide = `inset(0 0 round ${borderRadius})`, round = `inset(0 ${side}px round ${b.offsetHeight / 2}px)`
+  b.classList.add('ticked');
+  (art ?? b).insertAdjacentHTML('beforeend', art ? tick : `<span class="yes" aria-hidden="true"><svg viewBox="0 0 24 24">${tick.replace(' class="yes"', '')}</svg></span>`)
+  const yes = $('.yes', b)
   if (!still()) {
-    b.animate([{ clipPath: wide, easing: spring(0.34, 0.8).easing }, { clipPath: round, offset: 0.26 }, { clipPath: round, offset: 0.76, easing: 'cubic-bezier(.2,.74,.26,1)' }, { clipPath: wide }], 1500)
-    $('path', yes).animate({ strokeDashoffset: [1, 0] }, { duration: 260, delay: 170, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'backwards' })
+    (art ?? $('svg', yes)).animate({ scale: [0.7, 1] }, spring(0.34, 0.6));
+    (art ? yes : $('path', yes)).animate({ strokeDashoffset: [1, 0] }, { duration: 260, delay: 60, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'backwards' })
   }
   setTimeout(() => { if (b.ticking === run) b.classList.remove('ticked') }, 1160)
   setTimeout(() => { if (b.ticking === run) yes.remove() }, 1400)

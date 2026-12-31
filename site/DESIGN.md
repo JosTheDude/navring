@@ -1,6 +1,6 @@
 # Navring site design
 
-The look: half a citrus sits on a calm, flat colour like a turntable. It is a real 3D shape with dithered shading, like a two-colour print. The app's own ring floats above it and really works. A black island at the top is the menu. What is happening drops out from behind it, as a second black pill just below.
+The look: half a citrus sits on a calm, flat colour like a turntable. It is a real 3D shape with dithered shading, like a two-colour print. The app's own ring floats above it and really works. A black island at the top is the menu. What is happening pours out from under it like jelly, as a second black pill that hangs just below on a soft neck.
 
 ## Fruit and dither
 
@@ -103,7 +103,7 @@ Springs copy SwiftUI's `spring(response, damping)`.
 | What | Value |
 | --- | --- |
 | Island changes shape | spring 0.42, 0.78 |
-| A message drops out from behind the menu, and goes back | the island's spring / 260ms |
+| A message pours out from under the menu, and goes back | spring 0.5, 0.58 / 260ms. The neck between them is drawn from where both really are on every frame: wide while they are close, thinner as it stretches |
 | Fruit turns | tied to the scroll, one eighth of a turn per stop, resting for half of the way |
 | Fruit colour | blends with the same scroll |
 | The page steps back into an iMac | tied to the scroll, over 70% of a screen after the last stop, eased at both ends |
@@ -125,7 +125,7 @@ Springs copy SwiftUI's `spring(response, damping)`.
 | Island progress ring | 500ms, then a 220ms tick |
 | A stop drops its file | 900ms after the ring is ready, once per stop |
 | Juice drops | 420ms and up, on a drop or a press |
-| Button to tick | closes to a circle, draws the tick, opens again. 1500ms |
+| Button to tick | the icon springs from 0.7 and becomes a drawn tick, 260ms, then back after 1160ms. The button keeps its size and its words |
 | Fruit spun by hand | keeps going, slows over about 420ms |
 | Keycaps | go down 2px while the real key is held |
 | Going to another page | the old one fades in 110ms, the new one fades in and rises 14px in 300ms. The island stays where it is |
@@ -143,7 +143,8 @@ With reduced motion on, things fade or change at once. Nothing turns.
 ## Rules for the pieces
 
 - Every picture is a real control from the app. It works with a mouse, a finger and the keyboard.
-- The island confirms what a piece did, in a pill that settles 8px under the menu: 60px tall, 44px while a file is held. The menu never gives up its place and works the whole time. Presses go through the message to the page. It hides while the phone menu is open, and the opening's headline moves down a little to make room.
+- The island confirms what a piece did, in a pill that settles 12px under the menu, always joined to it by a neck of the same black: 60px tall, 44px while a file is held. The menu never gives up its place and works the whole time. Presses go through the message to the page. It hides while the phone menu is open, and the opening's headline moves down a little to make room.
+- A ring under 300px wide lies flat, with a soft shadow. The thick edge and the tilt are only for big rings, because they would fill the gaps between small slices.
 - A ring answers first, in its own middle where you are looking: a line round it, then a tick. Then the result flies up to the island, which lets a message out to catch it. Never only a message somewhere else on the screen.
 - Every slice on every ring does something when pressed. Never only a highlight, and never only "in the app". The build stops if one has nothing to say.
 - On the stage a slice with a ring inside opens it, by a press or by resting a file on it. The middle goes back, or on to the next ring. The file on the desk becomes the result until the ring starts over.
@@ -153,7 +154,7 @@ With reduced motion on, things fade or change at once. Nothing turns.
 - The styles ring is a whole ring too, in all five styles: sub-rings, tool windows, a middle that goes back or on to the next ring, and four files to drop on it. Its wall and fruit follow the kind. The accent stays the one you chose. Arrows, Return and Escape work on it. On a phone, rings with fewer than eight slices show their names.
 - On the Quick ring, Dark Mode, Focus, Mission Control, Lock and Screenshot do it to the page.
 - The row of stops under the ring says where you are and jumps there.
-- Every button that works turns into a tick, even when the island says so too.
+- Every button that works turns its icon into a tick, in the same place and size, even when the island says so too. A button with no icon swaps its words for the tick. A button never changes size or shape for it.
 - The menu is About, Tools, Security, FAQ, Guides, each its own page. The page you are on sits on `#2b2b2e`. Then the light switch, a 32px circle. Then GitHub as its own button (`#2b2b2e`, hover `#434347`), then Download. Scrolling folds the links and the switch away and GitHub down to its icon, and a small two-line menu button appears left of GitHub, so it is clear there is more. Pointing at the island opens it again, and so does pressing the button. For 600ms after that a click on a link does nothing, because the links slide in under the pointer. Up to 380px wide, GitHub is always only the icon.
 - On a phone, two lines at the end of the menu open the island downward into the list of pages: 18px, 44px rows. The lines turn into a cross. Scrolling, or a press anywhere else, closes it.
 - One piece plays by itself once, so it says what it does. After that it waits for you.

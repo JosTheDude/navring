@@ -24,8 +24,9 @@ a { color: inherit; } button, input { font: inherit; letter-spacing: inherit; co
 /* Island */
 .island { position: fixed; top: 12px; left: 50%; translate: -50% 0; z-index: 30; width: 120px; height: 44px; border-radius: 22px; background: #000; color: #fff; overflow: hidden; font-size: 14px; letter-spacing: -.01em; box-shadow: 0 8px 24px rgb(42 15 51 / .24), 0 0 0 1px var(--rim); transition: width var(--morph), height var(--morph), border-radius var(--morph); }
 /* What just happened. It waits behind the menu, drops out below it and goes back. Presses go through it */
-.news { position: fixed; top: 64px; left: 50%; translate: -50% -52px; z-index: 29; width: 120px; height: 44px; border-radius: 22px; background: #000; color: #fff; overflow: hidden; font-size: 14px; letter-spacing: -.01em; box-shadow: 0 0 0 1px var(--rim); pointer-events: none; visibility: hidden; transition: translate .26s var(--out), width .26s var(--out), height .26s var(--out), border-radius .26s, box-shadow .2s, visibility 0s .26s; }
-.news.fell { translate: -50% 0; visibility: visible; box-shadow: 0 8px 24px rgb(42 15 51 / .24), 0 0 0 1px var(--rim); transition: translate var(--morph), width var(--morph), height var(--morph), border-radius var(--morph), box-shadow .3s, visibility 0s; } .island:has([aria-expanded=true]) + .news { visibility: hidden; }
+.news { position: fixed; top: 68px; left: 50%; translate: -50% -56px; z-index: 29; width: 120px; height: 44px; border-radius: 22px; background: #000; color: #fff; overflow: hidden; font-size: 14px; letter-spacing: -.01em; box-shadow: 0 0 0 1px var(--rim); pointer-events: none; visibility: hidden; transition: translate .26s var(--out), width .26s var(--out), height .26s var(--out), border-radius .26s, box-shadow .2s, visibility 0s .26s; }
+.news.fell { translate: -50% 0; visibility: visible; box-shadow: 0 8px 24px rgb(42 15 51 / .24), 0 0 0 1px var(--rim); transition: translate var(--jelly), width var(--morph), height var(--morph), border-radius var(--morph), box-shadow .3s, visibility 0s; } .island:has([aria-expanded=true]) ~ :is(.news, .neck) { visibility: hidden; }
+.neck { position: fixed; left: 50%; z-index: 30; pointer-events: none; visibility: hidden; } .neck.on { visibility: visible; } .neck svg { position: absolute; width: 1px; height: 1px; overflow: visible; fill: #000; } .neck .rim { fill: none; stroke: var(--rim); }
 .view { position: absolute; top: 0; left: 50%; translate: -50% 0; width: max-content; max-width: calc(100vw - 24px); height: 44px; padding: 0 6px; display: flex; align-items: center; gap: 4px; white-space: nowrap; opacity: 0; scale: .86; filter: blur(8px); visibility: hidden; transition: opacity .12s, scale .12s, filter .12s, visibility 0s .12s; }
 .view.on { opacity: 1; scale: 1; filter: none; visibility: visible; transition: opacity .24s .08s, scale .32s .06s var(--out), filter .24s .08s, visibility 0s; }
 .view img { width: 22px; height: 22px; } .view b { font-weight: 600; margin: 0 8px 0 4px; }
@@ -91,6 +92,8 @@ h1 { font-size: clamp(44px, 6.7vw, 112px); line-height: 1; } .panel h2 { font-si
 .screen .file.image { top: var(--first); } .screen .file.video { top: calc(var(--first) + var(--row)); } .screen .file.audio { top: calc(var(--first) + 2 * var(--row)); } .screen .file.pdf { top: calc(var(--first) + 3 * var(--row)); }
 .tight .ring text:not(.title, .sub) { display: none; } .tight .ring .title { font-size: 22px; } .tight .ring .sub { font-size: 17px; } .tight .ring .mark { transform: translate(0, 18px) scale(1.5); }
 .ring { z-index: 4; filter: drop-shadow(0 5px 0 #060606); transform: perspective(900px) rotateX(10deg); transition: transform .3s var(--out); } .ring.fixed { transform: none; }
+/* On a small ring the thick edge would fill half of every gap, so it lies flat */
+.tight .ring { filter: drop-shadow(0 10px 16px rgb(42 15 51 / .26)); transform: none; }
 .file.shown::after { content: ''; position: absolute; left: 50%; top: 40px; width: 20px; height: 28px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 28'%3E%3Cpath d='M2 2v19l4.6-4.2 3 7.2 3.8-1.6-3-7H17z' stroke='%23fff' stroke-width='1.6' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat; }
 
 :is(.screen, .try, .map) .ring.open :is(.slice, .floor) { pointer-events: all; cursor: pointer; } .screen .ring.open .hub { pointer-events: auto; cursor: pointer; } :is(.screen, .try) .ring.open .hub:hover { fill: #29292b; stroke: var(--zest); }
@@ -247,8 +250,8 @@ footer { padding-top: 72px; font-size: 16px; } footer > div { width: calc(100% -
 
 /* A button that worked turns into a tick */
 .btn, .push, .waiting { position: relative; transition: scale .16s var(--out), background .16s, opacity .16s, color .16s; } .btn > *, .push > *, .waiting > *, .brew > * { transition: opacity .16s; }
-.ticked { color: transparent !important; } .ticked > :not(.yes) { opacity: 0; } .yes { position: absolute; inset: 0; display: grid; place-items: center; color: var(--ink); transition: opacity .16s; } :not(.ticked) > .yes { opacity: 0; }
-.yes svg { width: 22px !important; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; } .yes path { stroke-dasharray: 1; } .waiting .yes svg { width: 48px !important; }
+.ticked:has(> .yes) { color: transparent !important; } .ticked:has(> .yes) > :not(.yes), .ticked > svg > :not(.yes) { opacity: 0; } :is(.btn, .push, .pill) > svg > * { transition: opacity .16s; } span.yes { position: absolute; inset: 0; display: grid; place-items: center; color: var(--ink); transition: opacity .16s; } :not(.ticked) > span.yes, :not(.ticked) > svg > .yes { opacity: 0; }
+.yes svg { width: 22px !important; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; } .yes path, path.yes { stroke-dasharray: 1; } path.yes { stroke-width: 2.6; } .waiting .yes svg { width: 48px !important; }
 
 @media (max-width: 1000px) { .row, .flip, .faq { grid-template-columns: minmax(0, 1fr); gap: 32px; } .flip > .say { order: 0; } .bento { grid-template-columns: minmax(0, 1fr); gap: 48px; } .bento > *, .bento > .w { grid-column: auto; } }
 /* The stack when it is narrow: one under the other */
