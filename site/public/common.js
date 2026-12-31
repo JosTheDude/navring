@@ -17,7 +17,8 @@ root.style.setProperty('--dither', tile())
 
 // The island: one black shape that takes the size of whatever it shows.
 const island = $('#island'), views = Object.fromEntries([...island.querySelectorAll('.view')].map(v => [v.dataset.view, v]))
-let busy = false, calm, parcel
+const dots = $('.dots', island), places = $('.places', island)
+let busy = false, calm, parcel, opened = null // Where the page was when the phone menu opened
 // Scrolling folds the menu: the links slide shut and GitHub keeps only its icon
 let sizes = {}
 function menu(small) {
@@ -32,18 +33,30 @@ function menu(small) {
 }
 export function show(what) {
   const name = what === 'small' ? 'nav' : what
+  if (name !== 'nav') shut()
   for (const [n, v] of Object.entries(views)) { v.classList.toggle('on', n === name); v.inert = n !== name }
-  const w = name === 'nav' ? menu(what === 'small') : views[name].offsetWidth, h = views[name].offsetHeight
+  const w = name === 'nav' ? menu(what === 'small') : views[name].offsetWidth, h = views[name].offsetHeight + (opened !== null ? places.offsetHeight : 0)
   Object.assign(island.style, { width: `${w}px`, height: `${h}px`, borderRadius: `${Math.min(h / 2, 30)}px` })
 }
-export const rest = () => { if (!busy) show(scrollY < innerHeight * 0.3 || island.matches(':hover, :focus-within') ? 'nav' : 'small') }
+export const rest = () => { if (!busy) show(opened !== null || scrollY < innerHeight * 0.3 || island.matches(':hover, :focus-within') ? 'nav' : 'small') }
 for (const e of ['pointerenter', 'pointerleave', 'focusin']) island.addEventListener(e, rest)
 island.addEventListener('focusout', () => setTimeout(rest))
+
+// On a phone the island opens downward into the list of pages, and gets out of the way as soon as you look elsewhere
+function shut() { if (opened !== null) { opened = null; dots.ariaExpanded = 'false'; dots.blur(); island.classList.remove('opened') } }
+const fold = () => { if (opened !== null) { shut(); rest() } }
+dots.onclick = () => { if (opened !== null) return fold(); free(); opened = scrollY; dots.ariaExpanded = 'true'; island.classList.add('opened'); rest() }
+addEventListener('pointerdown', e => { if (!island.contains(e.target)) fold() })
+addEventListener('scroll', () => { if (opened !== null && Math.abs(scrollY - opened) > 24) fold() }, { passive: true })
+addEventListener('keydown', e => { if (e.key === 'Escape' && opened !== null) { fold(); dots.focus() } })
+addEventListener('resize', fold); addEventListener('pageshow', e => { if (e.persisted) fold() })
 /** Something other than the menu is showing. `relax` brings the menu back. */
 export const hold = () => { clearTimeout(calm); clearTimeout(parcel); busy = true }
 export const relax = ms => { clearTimeout(calm); calm = setTimeout(free, ms) }
 export const free = () => { clearTimeout(calm); clearTimeout(parcel); busy = false; rest() }
 export const holds = () => busy
+// The first size is just there. Growing into it on every page would be an entrance nobody asked for
+island.classList.add('sizing'); rest(); island.offsetWidth; island.classList.remove('sizing')
 /** What to do once a message has been read. The opening also brings its ring back. */
 export const after = { message: relax }
 

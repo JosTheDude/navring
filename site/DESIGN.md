@@ -99,6 +99,7 @@ Springs copy SwiftUI's `spring(response, damping)`.
 | Button to tick | closes to a circle, draws the tick, opens again. 1500ms |
 | Fruit spun by hand | keeps going, slows over about 420ms |
 | Keycaps | go down 2px while the real key is held |
+| Going to another page | the old one fades in 110ms, the new one fades in and rises 14px in 300ms. The island stays where it is |
 | Menu folds | the island's spring, the words gone in 120ms |
 | Footer juice | rises with the scroll, pushed by the pointer, settles by itself. Still with reduced motion |
 | Step number to tick | spring 0.3, 0.82 |
@@ -113,7 +114,8 @@ With reduced motion on, things fade or change at once. Nothing turns.
 - Every slice on every ring does something when pressed. Never only a highlight.
 - The row of stops under the ring says where you are and jumps there.
 - Every button that works turns into a tick, even when the island says so too.
-- The menu is About, Tools, Security, FAQ, Guides, each its own page. The page you are on sits on `#2b2b2e`. Then GitHub as its own button (`#2b2b2e`, hover `#434347`), then Download. Scrolling folds the links away and GitHub down to its icon. Up to 360px wide, GitHub is always only the icon.
+- The menu is About, Tools, Security, FAQ, Guides, each its own page. The page you are on sits on `#2b2b2e`. Then GitHub as its own button (`#2b2b2e`, hover `#434347`), then Download. Scrolling folds the links away and GitHub down to its icon. Up to 380px wide, GitHub is always only the icon.
+- On a phone, two lines at the end of the menu open the island downward into the list of pages: 18px, 44px rows. The lines turn into a cross. Scrolling, or a press anywhere else, closes it.
 - One piece plays by itself once, so it says what it does. After that it waits for you.
 - On a phone the Homebrew button goes away. You can't use it there.
 - In the opening, the ring opens in the middle of the fruit, below the words, never over them.
@@ -151,6 +153,7 @@ With reduced motion on, things fade or change at once. Nothing turns.
 - Two feels side by side: the citrus one won.
 - Anything that moves by itself in a loop.
 - A rectangular focus outline round a ring. Keyboard focus shows on the ring's middle.
+- The island growing from nothing when a page loads.
 - A footer wordmark whose letters lift or change colour one by one.
 - Apple's SF Symbols or SF Pro files on the web. Icons are Lucide.
 - Another product's name, words or pictures.

@@ -9,6 +9,8 @@ const site = 'https://ring.barnav.pizza', out = new URL('./public/', import.meta
 const home = readFileSync(new URL('index.html', out), 'utf8')
 // The menu and footer come from the front page. Its #links need the front page in front of them.
 const part = tag => home.match(new RegExp(`<${tag}[ >].*?</${tag}>`, 's'))[0].replaceAll('href="#top"', 'href="/"').replaceAll('href="#', 'href="/#')
+// How one page turns into the next, and loading it a moment early
+const swap = home.match(/<style>.*?speculationrules.*?<\/script>\n/s)[0]
 const plain = s => s.replace(/<[^>]+>/g, '').replaceAll('"', '&quot;')
 const addresses = ['/']
 
@@ -28,10 +30,10 @@ function page(path, { title, about, fruit = 'image', graph, script }, body) {
 <link rel="canonical" href="${site}${path}"><link rel="icon" href="/icon.png"><link rel="stylesheet" href="/desk.css"><link rel="stylesheet" href="/site.css"><link rel="stylesheet" href="/guide.css">
 <link rel="modulepreload" href="/common.js"><link rel="modulepreload" href="/desk.js"><link rel="modulepreload" href="/ring.js"><link rel="modulepreload" href="/fruit.js"><link rel="modulepreload" href="/icons.js">
 <script type="module" src="/guide.js"></script>
-${script ? `<script type="module" src="${script}"></script>\n` : ''}${graph ? facts(graph) : ''}</head>
+${script ? `<script type="module" src="${script}"></script>\n` : ''}${swap}${graph ? facts(graph) : ''}</head>
 <body>
 <a class="skip" href="#main">Skip to the page</a>
-${part('header').replace(`href="${path.startsWith('/guides/') ? '/guides/' : path}"`, '$& aria-current="page"')}
+${part('header').replaceAll(`href="${path.startsWith('/guides/') ? '/guides/' : path}"`, '$& aria-current="page"')}
 
 <main id="main">
 ${body}
