@@ -55,6 +55,10 @@ struct CustomSlice: Codable, Equatable, Identifiable {
     @Published var showsLabels: Bool {
         didSet { defaults.set(showsLabels, forKey: "ring.showsLabels") }
     }
+    /// The small ring has icons only. The name of the slice under the pointer shows in the middle.
+    @Published var isSmall: Bool {
+        didSet { defaults.set(isSmall, forKey: "ring.isSmall") }
+    }
     @Published var pull: RingPull {
         didSet { defaults.set(pull.rawValue, forKey: "ring.pull") }
     }
@@ -78,6 +82,7 @@ struct CustomSlice: Codable, Equatable, Identifiable {
         holdDelay = defaults.object(forKey: "ring.holdDelay") == nil ? 0.55 : defaults.double(forKey: "ring.holdDelay")
         offerFinderSelection = defaults.bool(forKey: "ring.offerFinderSelection")
         showsLabels = defaults.object(forKey: "ring.showsLabels") == nil ? true : defaults.bool(forKey: "ring.showsLabels")
+        isSmall = defaults.bool(forKey: "ring.isSmall")
         pull = defaults.string(forKey: "ring.pull").flatMap(RingPull.init) ?? .short
         pullOpensSubmenus = defaults.object(forKey: "ring.pullOpensSubmenus") == nil ? true : defaults.bool(forKey: "ring.pullOpensSubmenus")
         pausedUntil = defaults.object(forKey: "ring.pausedUntil") as? Date

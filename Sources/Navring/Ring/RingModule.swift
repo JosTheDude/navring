@@ -78,6 +78,13 @@ enum RingModule: Module {
                 return AnyView(RingOverlayView(state: state, style: style, material: .frosted, accent: .orange, showsLabels: true, presented: true))
             })
         }
+        for style in RingStyle.allCases {
+            for (name, state) in [("", RingSampleData.state()), ("-second", RingSampleData.secondLevelState()), ("-paged", RingSampleData.pagedState())] {
+                result.append(Snapshot(name: "ring-small-\(style.rawValue)\(name)", size: CGSize(width: 440, height: 440)) {
+                    AnyView(RingOverlayView(state: state, style: style, material: .frosted, accent: .orange, showsLabels: false, presented: true, isSmall: true))
+                })
+            }
+        }
         result.append(Snapshot(name: "ring-paged", size: CGSize(width: 680, height: 680)) {
             AnyView(
                 RingOverlayView(

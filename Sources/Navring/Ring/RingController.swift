@@ -402,7 +402,8 @@ import CoreGraphics
             urls: urls
         )
         levels = [RingLevel(allItems: plan.items)]
-        let size = CGSize(width: RingOverlayView.diameter, height: RingOverlayView.diameter)
+        let side = RingOverlayView.diameter * RingOverlayView.scale(isSmall: RingSettings.shared.isSmall)
+        let size = CGSize(width: side, height: side)
         let centre = RingGeometry.clampedCentre(point, size: size, screens: NSScreen.screens.map(\.visibleFrame))
         let panel = RingPanel(initialView: visualView(presented: false))
         wire(panel: panel)
@@ -871,8 +872,9 @@ import CoreGraphics
             style: look.style,
             material: look.material,
             accent: look.accent,
-            showsLabels: RingSettings.shared.showsLabels,
-            presented: presented
+            showsLabels: RingSettings.shared.showsLabels && !RingSettings.shared.isSmall,
+            presented: presented,
+            isSmall: RingSettings.shared.isSmall
         )
     }
 

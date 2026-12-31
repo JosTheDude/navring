@@ -14,6 +14,9 @@ final class RingContainerView: NSView {
     var onDrop: @MainActor (NSDraggingInfo) -> Bool = { _ in false }
     var onDragEnd: @MainActor () -> Void = {}
 
+    /// How big the ring is drawn. Every point handed on is one in the full-size ring.
+    var scale: CGFloat = 1
+
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
 
@@ -33,9 +36,11 @@ final class RingContainerView: NSView {
         addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
     }
 
-    private func point(for event: NSEvent) -> CGPoint {
-        convert(event.locationInWindow, from: nil)
+    func ringPoint(_ inWindow: CGPoint) -> CGPoint {
+        RingOverlayView.ringPoint(convert(inWindow, from: nil), scale: scale)
     }
+
+    private func point(for event: NSEvent) -> CGPoint { ringPoint(event.locationInWindow) }
 
     override func mouseMoved(with event: NSEvent) {
         onMove(point(for: event))
@@ -58,11 +63,11 @@ final class RingContainerView: NSView {
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        onDragMove(convert(sender.draggingLocation, from: nil), sender)
+        onDragMove(ringPoint(sender.draggingLocation), sender)
     }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        onDragMove(convert(sender.draggingLocation, from: nil), sender)
+        onDragMove(ringPoint(sender.draggingLocation), sender)
     }
 
     override func draggingExited(_ sender: NSDraggingInfo?) {
@@ -100,6 +105,7 @@ final class RingPanel: NSPanel {
         container = RingContainerView(frame: frame)
         // Points in the container stay the ring's own, which start inside the margin.
         container.setBoundsOrigin(NSPoint(x: -margin, y: -margin))
+        container.scale = RingOverlayView.scale(isSmall: initialView.isSmall)
         hosting = RingPassthroughHostingView(rootView: initialView)
         hosting.sizingOptions = []
         hosting.frame = container.bounds

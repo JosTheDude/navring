@@ -7,6 +7,18 @@ import Testing
 @Suite struct RingGeometryTests {
     private let centre = CGPoint(x: 200, y: 200)
 
+    @Test @MainActor func theSmallRingIsHitWhereItIsDrawn() {
+        let centre = RingOverlayView.centre, scale = RingOverlayView.scale(isSmall: true)
+        let icon = CGPoint(x: centre.x, y: centre.y - 132 * scale) // the first slice, as drawn
+        func hit(_ point: CGPoint) -> RingHit {
+            RingGeometry.hit(at: RingOverlayView.ringPoint(point, scale: scale), centre: centre, count: 4,
+                             innerRadius: RingOverlayView.hitInnerRadius(for: .ring), outerRadius: RingOverlayView.hitOuterRadius)
+        }
+        #expect(hit(icon) == .slice(0) && hit(centre) == .centre)
+        #expect(hit(CGPoint(x: centre.x, y: centre.y - 150)) == .outside)
+        #expect(RingOverlayView.ringPoint(icon, scale: 1) == icon)
+    }
+
     @Test func sliceAnglesAreClockwiseFromTwelveOclock() {
         #expect(RingGeometry.hit(at: CGPoint(x: 200, y: 80), centre: centre, count: 4, innerRadius: 50, outerRadius: 150) == .slice(0))
         #expect(RingGeometry.hit(at: CGPoint(x: 320, y: 200), centre: centre, count: 4, innerRadius: 50, outerRadius: 150) == .slice(1))

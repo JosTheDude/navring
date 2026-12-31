@@ -179,7 +179,7 @@ Keep Awake lasts 1, 3 or 8 hours, or until you turn it off. With your permission
   <img src="docs/styles.png" alt="The five ring styles side by side: ring, solar, glass, liquid and mono">
 </p>
 
-- **Look:** five styles, three materials (clear, frosted and solid) and any accent colour.
+- **Look:** five styles, three materials (clear, frosted and solid), any accent colour, and a small size with icons only.
 - **Rings:** reorder, add or remove slices in every ring. What you leave out is still there, under More or Utilities.
 - **Your own slices:** add an app, a website, a folder or a Shortcut from the Shortcuts app.
 - **Feel:** change both sets of keys, the hold delay, and how far you pull to choose.

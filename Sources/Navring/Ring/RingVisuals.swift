@@ -192,6 +192,13 @@ struct RingOverlayView: View {
     /// Room around the ring for a slice that is pulled out.
     static let margin: CGFloat = 80
 
+    static func scale(isSmall: Bool) -> CGFloat { isSmall ? 0.68 : 1 }
+
+    /// A place in the view as a place in the full-size ring, which is what every radius here is for.
+    static func ringPoint(_ point: CGPoint, scale: CGFloat) -> CGPoint {
+        CGPoint(x: centre.x + (point.x - centre.x) / scale, y: centre.y + (point.y - centre.y) / scale)
+    }
+
     static func hitInnerRadius(for style: RingStyle) -> CGFloat {
         style == .liquid ? 118 : 63
     }
@@ -202,8 +209,12 @@ struct RingOverlayView: View {
     let accent: Color
     let showsLabels: Bool
     let presented: Bool
+    var isSmall = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// Icons and the text in the middle shrink less than the ring, so they stay easy to read.
+    private var glyphs: CGFloat { isSmall ? 1.2 : 1 }
 
     /// Changes when a second level or another page takes the ring over.
     private var level: String { "\(state.levelTitle ?? "").\(state.pageIndex)" }
@@ -264,6 +275,7 @@ struct RingOverlayView: View {
             pageIndicator
         }
         .frame(width: Self.diameter, height: Self.diameter)
+        .scaleEffect(Self.scale(isSmall: isSmall))
         .allowsHitTesting(false)
         .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.5), value: state.chosenID)
         .animation(reduceMotion ? nil : .spring(response: 0.2, dampingFraction: 0.62), value: state.pull)
@@ -467,8 +479,9 @@ struct RingOverlayView: View {
         }
     }
 
-    @ViewBuilder private func icon(for slice: RingVisualSlice, size: CGFloat, highlighted: Bool, monochrome: Bool) -> some View {
-        ZStack(alignment: .bottomTrailing) {
+    private func icon(for slice: RingVisualSlice, size: CGFloat, highlighted: Bool, monochrome: Bool) -> some View {
+        let size = size * glyphs
+        return ZStack(alignment: .bottomTrailing) {
             Group {
                 if let image = slice.image {
                     Image(nsImage: image)
@@ -502,7 +515,7 @@ struct RingOverlayView: View {
             if style == .mono {
                 VStack(spacing: 3) {
                     Text(state.centreTitle)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 13 * glyphs, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.92))
                         .lineLimit(state.levelTitle == nil ? 2 : 1)
                         .multilineTextAlignment(.center)
@@ -529,20 +542,20 @@ struct RingOverlayView: View {
                         VStack(spacing: 4) {
                             if let levelTitle = state.levelTitle, levelTitle != state.centreTitle {
                                 Text(levelTitle)
-                                    .font(.system(size: 9, weight: .medium))
+                                    .font(.system(size: 9 * glyphs, weight: .medium))
                                     .foregroundStyle(accent.opacity(0.95))
                                     .textCase(.uppercase)
                                     .tracking(0.5)
                                     .lineLimit(1)
                             }
                             Text(state.centreTitle)
-                                .font(.system(size: 14, weight: .semibold))
+                                .font(.system(size: 14 * glyphs, weight: .semibold))
                                 .foregroundStyle(.white.opacity(0.94))
                                 .multilineTextAlignment(.center)
                                 .lineLimit(state.levelTitle == nil ? 3 : 2)
                                 .minimumScaleFactor(0.72)
                                 .fixedSize(horizontal: false, vertical: true)
-                                .padding(.horizontal, 15)
+                                .padding(.horizontal, isSmall ? 9 : 15)
                             if state.levelTitle != nil { backLabel }
                         }
                     }
@@ -557,7 +570,7 @@ struct RingOverlayView: View {
     private var backLabel: some View {
         Label("Back", systemImage: "chevron.left")
             .labelStyle(.titleAndIcon)
-            .font(.system(size: 10.5, weight: .semibold))
+            .font(.system(size: 10.5 * glyphs, weight: .semibold))
             .foregroundStyle(.white.opacity(state.backHighlighted ? 1 : 0.72))
     }
 
@@ -566,7 +579,7 @@ struct RingOverlayView: View {
             HStack(spacing: 11) {
                 Image(systemName: "chevron.left")
                 Text("\(state.pageIndex + 1) of \(state.pageCount)")
-                    .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                    .font(.system(size: 10 * glyphs, weight: .semibold).monospacedDigit())
                 Image(systemName: "chevron.right")
             }
             .foregroundStyle(.white.opacity(0.72))

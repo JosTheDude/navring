@@ -264,7 +264,15 @@ struct LookSettingsView: View {
                         customSwatch
                     }
                 }
-                Toggle("Show slice labels", isOn: $settings.showsLabels)
+                Picker("Size", selection: $settings.isSmall) {
+                    Text("Small").tag(true)
+                    Text("Regular").tag(false)
+                }
+                .pickerStyle(.segmented)
+                Toggle("Show slice labels", isOn: settings.isSmall ? .constant(false) : $settings.showsLabels)
+                    .disabled(settings.isSmall)
+            } footer: {
+                Text("The small ring has icons only. The name shows in the middle when you point at a slice.")
             }
             Section {
                 Picker("Pull to choose", selection: $settings.pull) {
@@ -282,6 +290,7 @@ struct LookSettingsView: View {
         .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: material)
         .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: accentHex)
         .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: settings.showsLabels)
+        .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.75), value: settings.isSmall)
     }
 
     /// Follows the pointer like the real ring.
@@ -292,8 +301,9 @@ struct LookSettingsView: View {
                 style: style,
                 material: material,
                 accent: Color(hex: accentHex) ?? .white,
-                showsLabels: settings.showsLabels,
-                presented: true
+                showsLabels: settings.showsLabels && !settings.isSmall,
+                presented: true,
+                isSmall: settings.isSmall
             )
             .scaleEffect(Self.previewScale)
             .frame(width: Self.previewSide, height: Self.previewSide)
@@ -304,7 +314,8 @@ struct LookSettingsView: View {
         .contentShape(Rectangle())
         .onContinuousHover { phase in
             guard case let .active(point) = phase else { return pull = 0 }
-            let ringPoint = CGPoint(x: point.x / Self.previewScale, y: point.y / Self.previewScale)
+            let full = CGPoint(x: point.x / Self.previewScale, y: point.y / Self.previewScale)
+            let ringPoint = RingOverlayView.ringPoint(full, scale: RingOverlayView.scale(isSmall: settings.isSmall))
             let hit = RingGeometry.hit(
                 at: ringPoint,
                 centre: RingOverlayView.centre,
