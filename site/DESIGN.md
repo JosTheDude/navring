@@ -112,6 +112,8 @@ Springs copy SwiftUI's `spring(response, damping)`.
 | A picked slice jumps out | 260ms `cubic-bezier(.2,.74,.26,1)` |
 | Hover and press | 140 to 160ms, press shrinks to 0.96 |
 | App pieces snap (chosen button, music tab, windows) | spring 0.3, 0.82 |
+| Cards arrive | once when they come into view: the file drops in (spring 0.5, 0.66), the tools rise 40ms apart |
+| A file in a card | turns over for Convert, squashes for Compress, dashes for Speed, hops for the rest. Spring 0.42, 0.62 |
 | Share Safely scan | 1100ms, once when it comes into view |
 | Signature draws | 1200ms, once when it comes into view |
 | Background wipes away | 700ms, once when it comes into view |
@@ -146,6 +148,8 @@ With reduced motion on, things fade or change at once. Nothing turns.
 - On the stage a slice with a ring inside opens it, by a press or by resting a file on it. The middle goes back, or on to the next ring. The file on the desk becomes the result until the ring starts over.
 - A tool that has a window in the app opens a small one on the stage: a 440px app window that grows out of the ring's middle (spring 0.42, 0.8) and shrinks back into it. It starts with something sensible already done, so saving always works. What you make in it is what lands on the desk. The red button, Escape, scrolling on or picking up a file closes it.
 - The middle always names the slice under the pointer. A result makes way as soon as you point at another one. The gaps belong to the nearest slice.
+- Under the opening, four cards sum up images, video, audio and PDF for anyone who scrolled past: 2 by 2, one column on a phone. Each has its fruit's wall, one file, six tools as black pills and a link to the rest. Pointing at a tool shows what the file would become. Pressing it, or dropping the file on it, does it. Pressing the file starts it over.
+- The styles ring is a whole ring too, in all five styles: sub-rings, tool windows, a middle that goes back or on to the next ring, and four files to drop on it. Its wall and fruit follow the kind. The accent stays the one you chose. Arrows, Return and Escape work on it. On a phone, rings with fewer than eight slices show their names.
 - On the Quick ring, Dark Mode, Focus, Mission Control, Lock and Screenshot do it to the page.
 - The row of stops under the ring says where you are and jumps there.
 - Every button that works turns into a tick, even when the island says so too.

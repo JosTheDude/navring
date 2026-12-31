@@ -1,10 +1,10 @@
 import { Desk } from './desk.js'
 import { job } from './jobs.js'
 import { edit, editors } from './editor.js'
-import { fileButtons, photo, video as clip, pdf as paper, others } from './art.js'
+import { fileButtons, arts } from './art.js'
 import { rings, spring, still } from './ring.js'
 import { Fruit, blend } from './fruit.js'
-import { $, icon, rest, relax, free, holds, after, delivered, holding, aim, squeeze, touchable } from './common.js'
+import { $, icon, rest, relax, free, holds, after, delivered, holding, aim, squeeze, touchable, effect } from './common.js'
 
 const root = document.documentElement, island = $('#island')
 const mac = $('.imac'), screen = $('.screen'), words = $('.words'), dock = $('.stops', screen), desk = $('.desk', screen)
@@ -24,7 +24,7 @@ const tint = kind => { root.dataset.fruit = screen.dataset.fruit = kind; if (kin
 export const release = () => later(0)
 
 desk.insertAdjacentHTML('afterbegin', fileButtons)
-let dwell, effect, shut // Closes the tool's window, while there is one
+let dwell, shut // Closes the tool's window, while there is one
 const d = new Desk(desk, (what, ...a) => {
   clearTimeout(dwell)
   if (what === 'pick') lean(a[0])
@@ -48,8 +48,7 @@ function enter(kind) {
 }
 // The file on the desk becomes the result, until the ring starts over
 const own = new Map(d.files.map(f => [f, f.innerHTML])), restore = () => { for (const [f, was] of own) if (f.innerHTML !== was) f.innerHTML = was }
-const first = file => ({ image: photo, video: clip, audio: others.audio, pdf: paper })[file.dataset.kind]
-const effects = { Area: 'flash', Window: 'flash', Screen: 'flash', Focus: 'focus', 'Mission Control': 'windows', Lock: 'lock' }
+const first = file => arts[file.dataset.kind]
 function done(file, i, made) {
   const slice = d.ring.slices[i], n = d.ring.slices.length, picture = file && $('.thumb', file)
   const { title, detail, art, called } = { ...job(slice, file?.dataset, file && first(file)), ...made }
@@ -59,11 +58,7 @@ function done(file, i, made) {
   if (d.intro && island.matches(':hover, :focus-within')) { d.ring.finish(title); later(0) }
   else delivered(d.ring, art ?? icon(slice[1]), title, detail)
   if (file && !d.intro) setTimeout(() => { picture.innerHTML = art; $('.name', file).textContent = called ?? file.dataset.name }, 160)
-  if (slice[0] === 'Dark Mode') $('.lamp').click()
-  if (effects[slice[0]]) {
-    clearTimeout(effect); delete screen.dataset.now; screen.offsetWidth // Starts over when pressed twice
-    screen.dataset.now = effects[slice[0]]; effect = setTimeout(() => delete screen.dataset.now, 1800)
-  }
+  effect(screen, slice[0])
 }
 
 // Some tools open a window first, as in the app. What you make there is what lands on the desk

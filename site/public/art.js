@@ -17,3 +17,5 @@ export const others = {
   shot: `<svg viewBox="0 0 96 72"><rect width="96" height="72" fill="#f4f1f5"/><rect x="8" y="10" width="48" height="13" rx="6.5" fill="#d9d3dd"/><rect x="40" y="29" width="48" height="13" rx="6.5" fill="#2f6fed"/><rect x="8" y="48" width="56" height="13" rx="6.5" fill="#d9d3dd"/></svg>`,
   app: `<svg viewBox="0 0 72 72"><rect width="72" height="72" rx="17" fill="#4f7fa8"/><path d="M20 48V26l16 14 16-14v22" fill="none" stroke="#fff1dc" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
 }
+/** The picture each kind of file starts with. */
+export const arts = { image: photo, video, audio, pdf }

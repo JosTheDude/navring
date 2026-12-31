@@ -161,7 +161,7 @@ export const squeeze = (where, { x, y, size }, i, n = 8) => splash(where, x, y, 
 /** Press a fruit and it gives, with a splash under your finger. With `spin` you can also turn it and let it run, and `stopped` hears when it is done. */
 export function touchable(f, where, spin, stopped) {
   const { look } = f, spot = e => { const r = where.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top; return { x, y, dx: (x - look.x) / look.radius, dy: (y - look.y) / look.radius / Math.cos(look.tilt) } }
-  const on = e => !e.target.closest('button, a, .slice, .floor, .hub, .controls, .answer') && Math.hypot(spot(e).dx, spot(e).dy) < 1
+  const on = e => !e.target.closest('button, a, .slice, .floor, .hub, .controls, .answer, .win') && Math.hypot(spot(e).dx, spot(e).dy) < 1
   let grip, speed = 0
   where.addEventListener('pointermove', e => { if (!grip) where.style.cursor = on(e) ? spin ? 'grab' : 'pointer' : '' })
   where.addEventListener('pointerdown', e => {
@@ -220,6 +220,16 @@ export function pull(el, { far = Infinity, move, drop } = {}) {
   }
   el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end)
   el.addEventListener('click', e => { if (was >= 4) { e.stopImmediatePropagation(); was = 0 } }, true) // Letting go is not a press
+}
+
+const effects = { Area: 'flash', Window: 'flash', Screen: 'flash', Focus: 'focus', 'Mission Control': 'windows', Lock: 'lock' }
+let playing
+/** Some tools on the Quick ring do it to the page. The rest of the look is in the CSS, on `data-now`. */
+export function effect(where, name) {
+  if (name === 'Dark Mode') $('.lamp').click()
+  if (!effects[name]) return
+  clearTimeout(playing); delete where.dataset.now; where.offsetWidth // Starts over when pressed twice
+  where.dataset.now = effects[name]; playing = setTimeout(() => delete where.dataset.now, 1800)
 }
 
 /** Calls `then` once, when most of `el` is on the screen. */

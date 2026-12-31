@@ -1,11 +1,12 @@
 // The small working pieces further down the page. Each one does what the app does, with pretend files.
-import { $, icon, finished, ticked, got, touchable, copyBrew, css, squeeze, holding, aim, delivered } from './common.js'
+import { $, icon, finished, ticked, got, touchable, copyBrew, css, squeeze, holding, aim, delivered, pull, seen, effect } from './common.js'
 import { release } from './stage.js'
-import { Fruit } from './fruit.js'
-import { photo, video, pdf } from './art.js'
+import { Fruit, blend } from './fruit.js'
+import { photo, video, pdf, arts, fileButtons } from './art.js'
 import { Ring, rings, wedge, spring, still } from './ring.js'
 import { Desk } from './desk.js'
 import { job } from './jobs.js'
+import { edit, editors } from './editor.js'
 import './offline.js'
 
 const all = (s, el = document) => [...el.querySelectorAll(s)]
@@ -25,6 +26,46 @@ function slide(el) {
 const segs = () => all('.seg').forEach(slide)
 addEventListener('change', e => { const s = e.target.closest?.('.seg'); if (s) slide(s) })
 addEventListener('resize', segs)
+
+// The four kinds in short, for anyone who scrolled past the opening. Pointing at a tool shows what it does, pressing it does it
+for (const el of all('#glance .wall')) {
+  const { kind } = el.dataset, tools = rings[kind][1].slice(0, 6) // The last two are rings of their own
+  $('.what', el).insertAdjacentHTML('afterend', `<div class="holds">${all('.file', new DOMParser().parseFromString(fileButtons, 'text/html')).find(f => f.dataset.kind === kind).outerHTML}<small></small></div>
+    <div class="chips">${tools.map(([name, mark]) => `<button class="pill">${icon(mark)}<span>${name}</span></button>`).join('')}<a href="/tools/#${kind}">All ${{ image: 'image', video: 'video', audio: 'audio', pdf: 'PDF' }[kind]} tools</a></div>`)
+  const file = $('.file', el), thumb = $('.thumb', file), chips = all('.pill', el), f = file.dataset, start = { art: arts[kind], detail: f.size }
+  let now = start // What the file is. Pointing at a tool only shows what it would be
+  const see = ({ art, called, detail }) => { thumb.innerHTML = art; $('.name', file).textContent = called ?? f.name; $('small', el).textContent = detail }
+  const made = i => job(tools[i], f, arts[kind])
+  const turns = { Convert: ['none', 'perspective(400px) rotateY(90deg)', 'none'], Compress: ['none', 'scale(.62, .5)', 'none'], Speed: ['none', 'translateX(-16px) skewX(8deg)', 'translateX(10px) skewX(-6deg)', 'none'] }
+  const move = to => { if (!still()) thumb.animate({ transform: to }, spring(0.42, 0.62)) }
+  const hop = ['none', 'translateY(-14px) scale(1.06)', 'none']
+  const press = i => {
+    now = made(i); ticked(chips[i]); move(turns[tools[i][0]] ?? hop); setTimeout(() => see(now), still() ? 0 : 90)
+    finished(now.art, now.title, now.detail)
+  }
+  file.ariaLabel = `${f.name}. Drop it on a tool, or press it to start over.`
+  see(start)
+  chips.forEach((b, i) => {
+    b.onclick = () => press(i)
+    b.onpointerenter = e => { if (e.pointerType === 'mouse' && !e.buttons) see(made(i)) }
+    b.onpointerleave = () => see(now)
+  })
+  let over = -1
+  const at = i => { if (i === over) return; over = i; chips.forEach((b, n) => b.classList.toggle('near', n === i)); see(i < 0 ? now : made(i)) }
+  pull(file, {
+    move: (_, e) => at(chips.findIndex(b => { const r = b.getBoundingClientRect(); return e.clientX > r.left - 4 && e.clientX < r.right + 4 && e.clientY > r.top - 4 && e.clientY < r.bottom + 4 })),
+    drop: () => { const i = over; at(-1); if (i >= 0) press(i) },
+  })
+  file.onclick = () => { now = start; see(now); move(hop) }
+  if (!still()) {
+    el.classList.add('new')
+    seen(el, () => {
+      el.classList.remove('new')
+      file.animate({ translate: ['0 -70px', '0 0'], rotate: ['-10deg', '0deg'], opacity: [0, 1] }, spring(0.5, 0.66))
+      chips.forEach((b, i) => b.animate({ translate: ['0 18px', '0 0'], opacity: [0, 1] }, { ...spring(0.42, 0.76), delay: 60 + i * 40, fill: 'backwards' }))
+    })
+  }
+}
 
 // Share Safely
 {
@@ -317,9 +358,10 @@ addEventListener('resize', segs)
   }
 }
 
-// Styles
+// Styles. A whole ring, sub-menus, windows and all, drawn five ways
 {
-  const slices = rings.image[1], N = slices.length, ang = i => -Math.PI / 2 + i * 2 * Math.PI / N
+  let kind = 'image', slices = rings[kind][1], N = slices.length // The ring that shows
+  const ang = i => -Math.PI / 2 + i * 2 * Math.PI / N
   const disc = (x, y, r) => `M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0Z`
   const tile = (x, y, w, h, r) => `M${x - w / 2 + r} ${y - h / 2}h${w - 2 * r}a${r} ${r} 0 0 1 ${r} ${r}v${h - 2 * r}a${r} ${r} 0 0 1 ${-r} ${r}h${2 * r - w}a${r} ${r} 0 0 1 ${-r} ${-r}v${2 * r - h}a${r} ${r} 0 0 1 ${r} ${-r}Z`
   const band = (i, R, r) => { const p = (q, a) => `${(q * Math.cos(a)).toFixed(2)} ${(q * Math.sin(a)).toFixed(2)}`, a = ang(i) - Math.PI / N, b = ang(i) + Math.PI / N; return `M${p(r, a)}L${p(R, a)}A${R} ${R} 0 0 1 ${p(R, b)}L${p(r, b)}A${r} ${r} 0 0 0 ${p(r, a)}Z` }
@@ -331,11 +373,11 @@ addEventListener('resize', segs)
     Mono: { r: 152, shape: (i, x, y) => disc(x, y, 27), hub: tile(0, 0, 140, 66, 33), out: 44, bare: true },
   }
   const colours = [['White', '#ffffff'], ['Orange', '#ffab40'], ['Lime', '#b6e34f'], ['Sky', '#7cc4ff']]
-  const el = fill('look', `<canvas class="ground" aria-hidden="true"></canvas><div class="big"><div class="blur"><canvas></canvas></div><svg class="ring fixed" viewBox="-250 -250 500 500" role="slider" tabindex="0" aria-label="Slice. Return uses it" aria-valuemin="1" aria-valuemax="8"></svg></div>
+  const el = fill('look', `<canvas class="ground" aria-hidden="true"></canvas><div class="big"><div class="blur"><canvas></canvas></div><svg class="ring fixed" viewBox="-250 -250 500 500" role="slider" tabindex="0" aria-label="Slice. Return uses it" aria-valuemin="1"></svg></div>${fileButtons}
     <div class="win plain controls">${seg('Style', Object.keys(styles))}${seg('Material', ['Clear', 'Frosted', 'Solid'], 2)}
       <div class="colours" role="group" aria-label="Accent colour">${colours.map(([n, c], i) => `<button aria-pressed="${i === 1}" aria-label="${n}" title="${n}" style="--c:${c}"></button>`).join('')}<label title="Any colour">${icon('plus')}<input type="color" value="#ff7a5c" aria-label="Any colour"></label></div></div>`)
   const big = $('.big', el), svg = $('svg', big), blur = $('.blur', big)
-  let style = 'Ring', on = 1
+  let style = 'Ring', on = 1 // The slice you point at, or null
   // Frosted glass is a blurred copy of the fruit, cut to the slices. Browsers don't all cut a real backdrop blur.
   const ground = $('.ground', el), copy = $('canvas', blur), under = new Fruit(ground, { tilt: 0.42, cell: 2 })
   const lay = () => { const small = innerWidth < 761; Object.assign(under.look, { x: ground.clientWidth / 2, y: small ? 210 : 330, radius: small ? 250 : 390, shade: 0 }); under.draw() }
@@ -345,46 +387,110 @@ addEventListener('resize', segs)
     copy.getContext('2d').drawImage(ground, (b.left - a.left) * k, (b.top - a.top) * k, b.width * k, b.height * k, 0, 0, 500, 500)
   }
   new ResizeObserver(lay).observe(ground); lay(); touchable(under, el, true)
-  // These slices are drawn in five styles, but they answer a press like every other ring
-  const teller = Object.assign(Object.create(Ring.prototype), { el: svg, slices, name() { this.label.style.fontSize = ''; this.label.textContent = slices[on][0] } })
-  function press(i) {
-    on = i; draw()
-    const { art, title, detail } = job(slices[i], { kind: 'image', name: 'Mountains.heic', to: 'Mountains.jpg', size: '8.4 MB', small: '2.1 MB' }, photo), a = svg.getBoundingClientRect(), b = el.getBoundingClientRect()
-    teller.choose(i); squeeze(el, { x: a.left + a.width / 2 - b.left, y: a.top + a.height / 2 - b.top, size: a.width * 0.9 }, i); under.push(i)
-    delivered(teller, art, title, detail)
+  // These slices are drawn in five styles, but they answer like every other ring
+  const files = all('.file', el), root = () => kind.split('/')[0], own = f => files.find(x => x.dataset.kind === f), inside = i => `${kind}/${slices[i][0]}`
+  const teller = Object.assign(Object.create(Ring.prototype), { el: svg, name() {
+    const says = this.label.textContent = on === null ? rings[kind][0] : slices[on][0]
+    this.label.style.fontSize = says.length > (styles[style].bare ? 9 : 13) ? '15px' : ''
+  } })
+  const point = i => { if (i === on) return; on = i; teller.clear(); draw(); aim(under, big, i, N) }
+  function enter(to) {
+    if (to.split('/')[0] !== root()) { const juice = to.split('/')[0]; el.dataset.fruit = juice; under.look.colors = blend(juice, juice, 0) }
+    kind = to; slices = rings[to][1]; N = slices.length; on = null
+    draw('ring'); aim(under, big, null)
   }
+  const middle = () => { const a = svg.getBoundingClientRect(), b = el.getBoundingClientRect(); return { x: a.left + a.width / 2 - b.left, y: a.top + a.height / 2 - b.top, size: a.width * 0.9 } }
+  let shut // Closes the tool's window, while there is one
+  // A slice with a ring inside opens it, a tool with a window opens that, and the others do their job
+  function press(i) {
+    const file = own(root()), name = slices[i][0]
+    if (rings[inside(i)]) return enter(inside(i))
+    point(i); teller.choose(i)
+    if (!editors[name]) return done(i)
+    const keys = svg.matches(':focus-visible') && !svg.classList.contains('touched')
+    teller.clear(); squeeze(el, middle(), i, N); under.push(i, N); el.classList.add('working')
+    shut = edit(el, middle(), name, file && { ...file.dataset }, file && arts[root()], made => {
+      shut = null; el.classList.remove('working'); if (keys) svg.focus({ preventScroll: true })
+      if (made) done(i, made); else release()
+    })
+  }
+  function done(i, made) {
+    const file = own(root()), { title, detail, called, art } = { ...job(slices[i], file?.dataset, file && arts[root()]), ...made }
+    squeeze(el, middle(), i, N); under.push(i, N)
+    delivered(teller, art ?? icon(slices[i][1]), title, detail)
+    if (file) { $('.thumb', file).innerHTML = art; $('.name', file).textContent = called ?? file.dataset.name; if (!still()) $('.thumb', file).animate({ transform: ['scale(.7)', 'none'] }, spring(0.34, 0.6)) }
+    effect(el, slices[i][0])
+  }
+  const back = () => kind.includes('/') ? enter(kind.slice(0, kind.lastIndexOf('/'))) : enter(kinds[(kinds.indexOf(kind) + 1) % kinds.length])
+  const kinds = ['image', 'video', 'audio', 'pdf', 'quick']
+  // Drop a file on a slice. Resting on one opens the ring inside it, as in the app
+  const spot = e => { const r = svg.getBoundingClientRect(), x = e.clientX - r.left - r.width / 2, y = e.clientY - r.top - r.height / 2, far = Math.hypot(x, y) / r.width * 500; return far < 70 || far > 262 ? null : (Math.round((Math.atan2(y, x) + Math.PI / 2) / (2 * Math.PI / N)) + N) % N }
+  let dwell, lifted
+  for (const f of files) {
+    pull(f, {
+      move(_, e) {
+        if (lifted !== f) { lifted = f; shut?.(); if (kind !== f.dataset.kind) enter(f.dataset.kind); else point(null); holding('lift', null, [f]) }
+        const i = spot(e); if (i === on) return
+        clearTimeout(dwell); point(i); holding('pick', { ring: { slices } }, [i])
+        if (i !== null && rings[inside(i)]) dwell = setTimeout(() => { enter(inside(i)); holding('pick', null, [null]) }, 420)
+      },
+      drop(_, e) {
+        clearTimeout(dwell); lifted = null; const i = e.type === 'pointerup' ? spot(e) : null
+        release(); if (i !== null) press(i); else point(null)
+      },
+    })
+    f.onclick = e => { // Its own ring, and the file as it was
+      shut?.(); $('.thumb', f).innerHTML = arts[f.dataset.kind]; $('.name', f).textContent = f.dataset.name; enter(f.dataset.kind)
+      if (!e.detail) { svg.focus(); point(0) }
+    }
+  }
+  /** `fresh` builds the slices again, for another ring or, with 'style', another style. */
   function draw(fresh) {
     const s = styles[style], at = i => [Math.cos, Math.sin].map(f => +(s.r * f(ang(i))).toFixed(2)) // Rounded, so no number is written like 9e-15
     const shapes = slices.map((_, i) => s.shape(i, ...at(i), i === on))
     if (fresh) {
-      teller.clear()
+      teller.clear(); teller.slices = slices
       svg.innerHTML = slices.map(([name, ic], i) => {
         const [x, y] = at(i), o = s.out ? [(s.r + s.out) * Math.cos(ang(i)), (s.r + s.out) * Math.sin(ang(i))] : [x, y + 19]
         const side = s.out ? Math.cos(ang(i)) > 0.3 ? 'start' : Math.cos(ang(i)) < -0.3 ? 'end' : 'middle' : 'middle'
         return `<g class="slice" data-n="${i}"><path/><svg x="${x - 13}" y="${s.out ? y - 13 : y - 25}" width="26" height="26" viewBox="0 0 24 24" class="icon">${icon(ic).replace(/<\/?svg[^>]*>/g, '')}</svg><text x="${s.out ? o[0] - (side === 'start' ? 12 : side === 'end' ? -12 : 0) : x}" y="${s.out ? o[1] + 4 : o[1]}" style="text-anchor:${side}">${name}</text></g>`
-      }).join('') + `<path class="hub" d="${s.hub}"/><text class="title" y="6"></text>`
+      }).join('') + `<path class="hub" d="${s.hub}"/><text class="title" y="6"></text>${kind.includes('/') ? '<path class="back" d="m4-45-7 7 7 7"/>' : ''}`; svg.ariaValueMax = String(N)
       teller.label = $('.title', svg); teller.groups = all('.slice', svg)
-      svg.classList.toggle('bare', !!s.bare); svg.classList.toggle('outside', !!s.out)
-      if (!still()) svg.animate({ scale: [0.86, 1], rotate: ['-24deg', '0deg'], opacity: [0, 1] }, spring(0.42, 0.8))
+      svg.classList.toggle('bare', !!s.bare); svg.classList.toggle('outside', !!s.out); svg.classList.toggle('roomy', N < 8)
+      if (!still()) svg.animate(fresh === 'style' ? { scale: [0.86, 1], rotate: ['-24deg', '0deg'], opacity: [0, 1] } : { scale: [0.94, 1] }, spring(...fresh === 'style' ? [0.42, 0.8] : [0.32, 0.76]))
+      if (fresh === 'ring') teller.fade()
     }
     all('.slice', svg).forEach((g, i) => { g.classList.toggle('on', i === on); $('path', g).setAttribute('d', shapes[i]) })
-    if (!teller.telling) teller.name()
-    svg.ariaValueText = slices[on][0]; svg.ariaValueNow = String(on + 1)
+    teller.current = on; svg.classList.toggle('lit', on !== null); if (!teller.telling) teller.name()
+    svg.ariaValueText = on === null ? rings[kind][0] : slices[on][0]; svg.ariaValueNow = String((on ?? 0) + 1)
     blur.style.clipPath = `path('${shapes.concat(s.hub).join('').replace(/([MLA])([^A-Za-z]*)/g, (_, c, n) => { n = n.trim().split(/[\s,]+/).map(Number); return c + n.map((v, i) => i < n.length - 2 ? v : v + 250).join(' ') })}')`
   }
-  svg.addEventListener('pointerover', e => { const g = e.target.closest('.slice'); if (g && +g.dataset.n !== on) { on = +g.dataset.n; teller.clear(); draw() } })
-  svg.addEventListener('click', e => { const g = e.target.closest('.slice'); if (g) press(+g.dataset.n) })
+  const slice = e => e.target.closest('.slice')?.dataset.n
+  let last = ''
+  svg.addEventListener('pointermove', e => {
+    const at = `${e.clientX} ${e.clientY}`, moved = last && at !== last; last = at // New slices under a still pointer are not pointed at
+    if (e.pointerType !== 'mouse' || !moved) return
+    if (e.target.closest('.hub')) { point(null); if (!teller.telling) teller.label.textContent = kind.includes('/') ? 'Back' : 'Next ring' }
+    else if (slice(e)) point(+slice(e))
+  })
+  svg.addEventListener('pointerleave', () => { last = ''; aim(under, big, null); if (on === null) teller.name() })
+  svg.addEventListener('click', e => { if (slice(e)) press(+slice(e)); else if (e.target.closest('.hub')) back() })
   svg.addEventListener('pointerdown', () => svg.classList.add('touched')); svg.addEventListener('blur', () => svg.classList.remove('touched'))
-  svg.addEventListener('keydown', e => { svg.classList.remove('touched'); if (/^Arrow/.test(e.key)) { e.preventDefault(); on = (on + (/Right|Down/.test(e.key) ? 1 : N - 1)) % N; draw() } else if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) { e.preventDefault(); press(on) } })
-  const paint = c => { big.style.setProperty('--zest', c); $('.controls', el).style.setProperty('--zest', c) }
+  svg.addEventListener('keydown', e => {
+    svg.classList.remove('touched')
+    if (/^Arrow/.test(e.key)) { e.preventDefault(); const by = /Right|Down/.test(e.key) ? 1 : -1; point(on === null ? 0 : (on + by + N) % N) }
+    else if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) { e.preventDefault(); if (on === null) back(); else { const was = kind; press(on); if (kind !== was) point(0) } }
+    else if ((e.key === 'Escape' || e.key === 'Backspace') && kind.includes('/')) { e.preventDefault(); back(); point(0) }
+  })
+  const paint = c => { el.style.setProperty('--zest', c); if (on === null) point(0) } // So there is something in that colour
   el.addEventListener('change', e => {
-    if (e.target.name === 'Style') { style = e.target.value; draw(true) }
+    if (e.target.name === 'Style') { style = e.target.value; on ??= 0; draw('style') }
     if (e.target.name === 'Material') big.dataset.material = e.target.value
   })
-  const own = $('[type=color]', el), swatches = all('.colours button', el)
-  swatches.forEach(b => b.onclick = () => { paint(b.style.getPropertyValue('--c')); swatches.forEach(x => x.ariaPressed = String(x === b)); own.parentElement.classList.remove('on') })
-  own.oninput = () => { paint(own.value); own.parentElement.style.setProperty('--c', own.value); own.parentElement.classList.add('on'); swatches.forEach(x => x.ariaPressed = 'false') }
-  big.dataset.material = 'Solid'; paint('#ffab40'); draw(true)
+  const any = $('[type=color]', el), swatches = all('.colours button', el)
+  swatches.forEach(b => b.onclick = () => { paint(b.style.getPropertyValue('--c')); swatches.forEach(x => x.ariaPressed = String(x === b)); any.parentElement.classList.remove('on') })
+  any.oninput = () => { paint(any.value); any.parentElement.style.setProperty('--c', any.value); any.parentElement.classList.add('on'); swatches.forEach(x => x.ariaPressed = 'false') }
+  big.dataset.material = 'Solid'; paint('#ffab40'); draw('style')
 }
 
 // The last ring gets the app
