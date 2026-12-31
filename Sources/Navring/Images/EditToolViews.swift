@@ -82,7 +82,7 @@ struct CropToolView: View {
                     Button("Reset crop") { resetCrop() }
                 }
                 if let error { Text(error).hint(.orange) }
-                Text("Drag to move or resize. Arrow keys move, Option+arrows resize, Shift makes bigger steps.").hint()
+                Text("Drag a corner or edge to resize, or inside to move. Arrow keys move, Option+arrows resize, Shift makes bigger steps.").hint()
             }
         } actions: {
             DoneButton("Copy cropped image") { try await copyOutput() }
@@ -235,7 +235,7 @@ struct AnnotateToolView: View {
                     Button("Delete selected") { document.deleteSelected() }
                         .disabled(document.selectedID == nil)
                 }
-                Text("Arrow keys move, Option+arrows resize, [ and ] select, Delete removes.").hint()
+                Text("Drag the dots to reshape what is selected. Arrow keys move, Option+arrows resize, [ and ] select, Delete removes.").hint()
                 if let error { Text(error).hint(.orange) }
             }
             .glides(with: tool == .text)
@@ -344,7 +344,7 @@ struct RedactToolView: View {
                     SlidingPicker(title: "New boxes", selection: $style, options: RedactionStyle.allCases.map { ($0, $0.title) })
                     Button("Add area") { addCentreRegion() }
                 }
-                Text("Drag to cover details. Arrow keys move, Option+arrows resize, [ and ] select.").hint()
+                Text("Drag to cover details, or drag a corner or edge to resize. Arrow keys move, Option+arrows resize, [ and ] select.").hint()
                 if let error { Text(error).hint(.orange) }
             }
         } actions: {
@@ -499,7 +499,7 @@ struct ShareSafelyToolView: View {
                         if scanFailed { throw CancellationError() } // the reason is already shown above
                     }
                 }
-                Text("Arrow keys move, Option+arrows resize, [ and ] select.").hint()
+                Text("Drag a corner or edge to resize. Arrow keys move, Option+arrows resize, [ and ] select.").hint()
                 if let error, !scanFailed { Text(error).hint(.orange) }
             }
             .glides(with: analyzing)

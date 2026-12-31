@@ -63,6 +63,18 @@ struct Annotation: Identifiable, Equatable, Sendable {
         return CGRect(x: min(start.x, end.x), y: min(start.y, end.y), width: abs(end.x - start.x), height: abs(end.y - start.y))
     }
 
+    /// Stretched from its own bounds to `rect`.
+    func fitted(to rect: CGRect) -> Annotation {
+        let old = bounds
+        func fit(_ point: CGPoint) -> CGPoint {
+            CGPoint(x: rect.minX + (old.width > 0 ? (point.x - old.minX) / old.width * rect.width : 0),
+                    y: rect.minY + (old.height > 0 ? (point.y - old.minY) / old.height * rect.height : 0))
+        }
+        var copy = self
+        copy.start = fit(start); copy.end = fit(end); copy.points = points.map(fit)
+        return copy
+    }
+
     func moved(by delta: CGPoint) -> Annotation {
         var copy = self
         copy.start.x += delta.x; copy.start.y += delta.y
@@ -126,14 +138,6 @@ struct Annotation: Identifiable, Equatable, Sendable {
         selectedID = nil
     }
 
-    func hitTest(_ point: CGPoint) -> Annotation? {
-        for annotation in annotations.reversed() {
-            let margin = max(0.012, annotation.width / 500)
-            if annotation.bounds.insetBy(dx: -margin, dy: -margin).contains(point) { return annotation }
-        }
-        return nil
-    }
-
     func undo() {
         guard let previous = undoStack.popLast() else { return }
         redoStack.append(annotations)
@@ -195,6 +199,40 @@ enum AnnotationRenderer {
         max(1, CGFloat(annotation.width) * max(1, min(size.width, size.height) / 900))
     }
 
+    private static func radius(_ annotation: Annotation, size: CGSize) -> CGFloat {
+        max(scaledWidth(annotation, size: size) * 2.5, min(size.width, size.height) * 0.025)
+    }
+
+    private static func fontSize(_ annotation: Annotation, size: CGSize) -> CGFloat { max(14, scaledWidth(annotation, size: size) * 4) }
+
+    private static func textLine(_ text: String, size: CGFloat, color: CGColor? = nil) -> CTLine {
+        var attributes: [NSAttributedString.Key: Any] = [.font: CTFontCreateWithName("Helvetica-Bold" as CFString, size, nil)]
+        attributes[.foregroundColor] = color
+        return CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
+    }
+
+    /// Where an annotation is drawn, in unit coordinates. Text and steps have a size of their own.
+    static func bounds(of annotation: Annotation, imageSize size: CGSize) -> CGRect {
+        guard size.width > 0, size.height > 0 else { return annotation.bounds }
+        switch annotation.kind {
+        case .step:
+            let radius = radius(annotation, size: size), x = radius / size.width, y = radius / size.height
+            return CGRect(x: annotation.start.x - x, y: annotation.start.y - y, width: x * 2, height: y * 2)
+        case .text:
+            let font = fontSize(annotation, size: size)
+            let width = CTLineGetTypographicBounds(textLine(annotation.text, size: font), nil, nil, nil)
+            return CGRect(x: annotation.start.x, y: annotation.start.y, width: max(font, width) / size.width, height: font * 1.25 / size.height)
+        default: return annotation.bounds
+        }
+    }
+
+    /// The line width that draws text or a step `scale` times as big.
+    static func width(of annotation: Annotation, scaledBy scale: CGFloat, imageSize size: CGSize) -> Double {
+        let unit = max(1, min(size.width, size.height) / 900)
+        let now = annotation.kind == .step ? radius(annotation, size: size) / 2.5 : fontSize(annotation, size: size) / 4
+        return min(max(1, now * max(0, scale) / unit), 120)
+    }
+
     static func draw(_ annotation: Annotation, in context: CGContext, imageSize size: CGSize) {
         let color = annotationCGColor(annotation.colorHex)
         let lineWidth = scaledWidth(annotation, size: size)
@@ -235,11 +273,11 @@ enum AnnotationRenderer {
             context.strokePath()
         case .step:
             let center = point(annotation.start, size: size)
-            let radius = max(lineWidth * 2.5, min(size.width, size.height) * 0.025)
+            let radius = radius(annotation, size: size)
             context.fillEllipse(in: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
             drawText(String(annotation.step), at: center, size: radius * 1.15, color: CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1), centered: true, in: context)
         case .text:
-            let fontSize = max(14, lineWidth * 4)
+            let fontSize = fontSize(annotation, size: size)
             var anchor = point(annotation.start, size: size)
             anchor.y -= fontSize
             drawText(annotation.text, at: anchor, size: fontSize, color: color, centered: false, in: context)
@@ -262,15 +300,13 @@ enum AnnotationRenderer {
     }
 
     private static func drawText(_ text: String, at position: CGPoint, size: CGFloat, color: CGColor, centered: Bool, in context: CGContext) {
-        guard !text.isEmpty, let font = CTFontCreateWithName("Helvetica-Bold" as CFString, size, nil) as CTFont? else { return }
-        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
-        let attributed = NSAttributedString(string: text, attributes: attributes)
-        let line = CTLineCreateWithAttributedString(attributed)
+        guard !text.isEmpty else { return }
+        let line = textLine(text, size: size, color: color)
         var origin = position
         if centered {
             let bounds = CTLineGetBoundsWithOptions(line, .useOpticalBounds)
             origin.x -= bounds.width / 2
-            origin.y -= CTFontGetCapHeight(font) / 2
+            origin.y -= CTFontGetCapHeight(CTFontCreateWithName("Helvetica-Bold" as CFString, size, nil)) / 2
         }
         context.saveGState()
         context.textPosition = origin

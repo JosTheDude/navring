@@ -527,7 +527,7 @@ struct SignPDFView: View {
                     Button("Larger") { controller.resizeSelection(factor: 1.18) }.disabled(!controller.canDeleteSelection)
                     Button("Delete selected") { controller.deleteSelection() }.disabled(!controller.canDeleteSelection)
                 }
-                Text("Drag items to place them. Click form fields to fill them.").hint()
+                Text("Drag items to place them, and their corners to resize. Click form fields to fill them.").hint()
                 if let problem { Text(problem).hint(.orange).transition(.row) }
             }
             .glides(with: editingSignature)

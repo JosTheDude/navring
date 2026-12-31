@@ -521,7 +521,7 @@ struct MediaCropView: View {
     private static let startingCrop = CGRect(x: 0.12, y: 0.12, width: 0.76, height: 0.76)
     @State private var crop = startingCrop
     @State private var ratio = Ratio.free
-    @State private var dragStart: CGRect?
+    @State private var drag: (box: CGRect, handle: BoxHandle?)?
     @Environment(\.saveTool) private var saveTool
 
     init(source: URL, demoModel: MediaTimelineModel? = nil) {
@@ -609,17 +609,20 @@ struct MediaCropView: View {
                 .background(Rectangle().fill(Look.shared.accent.opacity(0.04)))
                 .frame(width: rect.width, height: rect.height)
                 .handleFocus(Rectangle())
+                .contentShape(Rectangle().inset(by: -BoxHandle.reach))
                 .offset(x: rect.minX, y: rect.minY)
-                .gesture(DragGesture().onChanged { value in
-                    let start = dragStart ?? crop
-                    dragStart = start
-                    let dx = value.translation.width / frame.width
-                    let dy = value.translation.height / frame.height
-                    var next = start
-                    next.origin.x = min(max(0, start.minX + dx), 1 - start.width)
-                    next.origin.y = min(max(0, start.minY + dy), 1 - start.height)
-                    crop = next
-                }.onEnded { _ in dragStart = nil })
+                .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("crop")).onChanged { value in
+                    guard value.translation != .zero else { return }
+                    let start = drag ?? (rect, BoxHandle.hit(value.startLocation, on: rect))
+                    drag = start
+                    let shape = ratio.value ?? (NSEvent.modifierFlags.contains(.shift) ? start.box.width / max(1, start.box.height) : nil)
+                    crop = Self.dragged(start.box, handle: start.handle, by: value.translation, in: frame, aspect: shape)
+                    if start.handle == nil { NSCursor.closedHand.set() }
+                }.onEnded { _ in drag = nil })
+                .onContinuousHover(coordinateSpace: .named("crop")) { phase in
+                    guard case .active(let point) = phase else { return NSCursor.arrow.set() }
+                    if drag == nil { (BoxHandle.hit(point, on: rect)?.cursor ?? .openHand).set() }
+                }
                 .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow]) { press in
                     let amount: CGFloat = press.modifiers.contains(.shift) ? 10 : 1
                     switch press.key {
@@ -638,21 +641,9 @@ struct MediaCropView: View {
                 .accessibilityAdjustableAction { direction in
                     moveCrop(dx: direction == .increment ? stepX : -stepX, dy: 0)
                 }
-            Circle()
-                .fill(Look.shared.accent)
-                .overlay(Circle().stroke(.black.opacity(0.45), lineWidth: 1.5))
-                .frame(width: 18, height: 18)
-                .handleFocus(Circle())
-                .offset(x: rect.maxX - 9, y: rect.maxY - 9)
-                .gesture(DragGesture().onChanged { value in
-                    let start = dragStart ?? crop
-                    dragStart = start
-                    var next = start
-                    next.size.width = min(max(0.08, start.width + value.translation.width / frame.width), 1 - start.minX)
-                    next.size.height = min(max(0.08, start.height + value.translation.height / frame.height), 1 - start.minY)
-                    crop = next
-                    applyRatio()
-                }.onEnded { _ in dragStart = nil })
+            ForEach(BoxHandle.shown(on: rect).filter { $0 != .bottomRight }, id: \.self) { cropDot($0, on: rect).allowsHitTesting(false).accessibilityHidden(true) }
+            cropDot(.bottomRight, on: rect, focusable: true)
+                .allowsHitTesting(false)
                 .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow]) { press in
                     let amount: CGFloat = press.modifiers.contains(.shift) ? 10 : 1
                     switch press.key {
@@ -673,6 +664,31 @@ struct MediaCropView: View {
                     resizeCrop(widthDelta: stepX * sign, heightDelta: stepY * sign)
                 }
         }
+        .coordinateSpace(name: "crop")
+    }
+
+    @ViewBuilder private func cropDot(_ handle: BoxHandle, on rect: CGRect, focusable: Bool = false) -> some View {
+        let point = handle.point(on: rect), size: CGFloat = 14
+        let dot = Circle()
+            .fill(.white)
+            .overlay(Circle().stroke(Look.shared.accent, lineWidth: 2.5))
+            .background(Circle().inset(by: -2).fill(.black.opacity(0.5)))
+            .frame(width: size, height: size)
+        Group { if focusable { dot.handleFocus(Circle()) } else { dot } }
+            .offset(x: point.x - size / 2, y: point.y - size / 2)
+    }
+
+    /// `start` and `frame` are in the canvas, and what comes back is in units of the video.
+    static func dragged(_ start: CGRect, handle: BoxHandle?, by translation: CGSize, in frame: CGRect, aspect: CGFloat?) -> CGRect {
+        var box = start
+        if let handle {
+            box = handle.resized(start, by: CGPoint(x: translation.width, y: translation.height), in: frame, minimum: 24, aspect: aspect)
+        } else {
+            box.origin.x = min(max(frame.minX, start.minX + translation.width), frame.maxX - start.width)
+            box.origin.y = min(max(frame.minY, start.minY + translation.height), frame.maxY - start.height)
+        }
+        return CropGeometry.clampedInside(CGRect(x: (box.minX - frame.minX) / frame.width, y: (box.minY - frame.minY) / frame.height,
+                                                 width: box.width / frame.width, height: box.height / frame.height))
     }
 
     private func cropPositionValue(media: CGSize) -> String {

@@ -525,6 +525,7 @@ struct MediaTimelineView: View {
             .frame(width: Self.grip)
             .frame(maxHeight: .infinity)
             .contentShape(Rectangle().inset(by: -5))
+            .hoverCursor(.resizeLeftRight)
             .handleFocus(shape)
             .offset(x: x(for: seconds, width: width) - (isStart ? Self.grip : 0))
             .gesture(DragGesture(minimumDistance: 0).onChanged { value in
@@ -560,6 +561,7 @@ struct MediaTimelineView: View {
             .overlay(Circle().stroke(.white.opacity(0.85), lineWidth: 1))
             .frame(width: 14, height: 14)
             .contentShape(Circle().inset(by: -5))
+            .hoverCursor(.resizeLeftRight)
             .handleFocus(Circle())
             .offset(x: position - 7)
             .gesture(DragGesture(minimumDistance: 0).onChanged { value in

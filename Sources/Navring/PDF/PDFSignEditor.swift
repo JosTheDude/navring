@@ -35,8 +35,18 @@ import SwiftUI
     }
 }
 
+/// PDFKit keeps choosing a cursor for the text below. Over an item, the item chooses.
+private final class PagesView: PDFView {
+    var isCovered: (CGPoint) -> Bool = { _ in false }
+
+    override func setCursorFor(_ area: PDFAreaOfInterest) {
+        if let window, isCovered(window.mouseLocationOutsideOfEventStream) { return }
+        super.setCursorFor(area)
+    }
+}
+
 final class PDFPlacementEditorView: NSView {
-    private let pdfView = PDFView()
+    private let pdfView = PagesView()
     private var overlays: [PDFOverlayItemView] = []
     private weak var selected: PDFOverlayItemView?
     var onSelectionChanged: ((Bool) -> Void)?
@@ -51,6 +61,9 @@ final class PDFPlacementEditorView: NSView {
         pdfView.displaysPageBreaks = true
         pdfView.backgroundColor = NSColor(white: 0.18, alpha: 1)
         addSubview(pdfView)
+        pdfView.isCovered = { [weak self] point in
+            self?.overlays.contains { !$0.isHidden && $0.reach.contains($0.convert(point, from: nil)) } ?? false
+        }
         NotificationCenter.default.addObserver(self, selector: #selector(pageChanged), name: .PDFViewPageChanged, object: pdfView)
         NotificationCenter.default.addObserver(self, selector: #selector(followPage), name: .PDFViewScaleChanged, object: pdfView)
     }
@@ -221,7 +234,7 @@ final class PDFOverlayItemView: NSView {
     let page: PDFPage
     let ink: SignatureInk
     let text: String
-    var isSelected = false { didSet { needsDisplay = true } }
+    var isSelected = false { didSet { needsDisplay = true; dots.isHidden = !isSelected } }
     /// Where the item sits on its page, in page space.
     var pageRect = CGRect.zero
     /// The page as it lies in the editor. Items stay on it: anything beside the page would vanish from the saved copy.
@@ -231,6 +244,11 @@ final class PDFOverlayItemView: NSView {
     var onDelete: (PDFOverlayItemView) -> Void = { _ in }
     var onCycle: (PDFOverlayItemView, Bool) -> Void = { _, _ in }
     private var dragOffset = CGPoint.zero
+    private let dots = CornerDots()
+    private var resizing: (corner: BoxHandle, frame: CGRect, point: CGPoint)?
+
+    /// Where the item can be taken hold of: with its corners, a little more than its frame.
+    var reach: CGRect { isSelected ? bounds.insetBy(dx: -BoxHandle.reach, dy: -BoxHandle.reach) : bounds }
 
     init(frame frameRect: NSRect, kind: SignElementKind, page: PDFPage, ink: SignatureInk, text: String) {
         self.kind = kind
@@ -244,6 +262,10 @@ final class PDFOverlayItemView: NSView {
         setAccessibilityHelp("Use arrow keys to move it, Option arrow keys to resize it, Delete to remove it, and [ or ] for the previous or next item")
         wantsLayer = true
         layer?.masksToBounds = false
+        dots.frame = bounds.insetBy(dx: -BoxHandle.reach, dy: -BoxHandle.reach)
+        dots.autoresizingMask = [.width, .height]
+        dots.isHidden = true
+        addSubview(dots)
         updateAccessibilityValue()
     }
 
@@ -273,15 +295,61 @@ final class PDFOverlayItemView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        // Before it is selected its corners don't show, so there a drag moves it
+        resizing = corner(at: point).flatMap { corner in superview.map { (corner, frame, $0.convert(event.locationInWindow, from: nil)) } }
         onSelect(self)
         window?.makeFirstResponder(self)
-        let point = convert(event.locationInWindow, from: nil)
         dragOffset = point
+        if resizing == nil { NSCursor.closedHand.set() }
     }
+
+    override func mouseUp(with event: NSEvent) {
+        resizing = nil
+        mouseMoved(with: event)
+    }
+
+    /// This view's y points up, and a handle's down.
+    private func turned(_ rect: CGRect) -> CGRect { CGRect(x: rect.minX, y: -rect.maxY, width: rect.width, height: rect.height) }
+
+    private func corner(at point: CGPoint) -> BoxHandle? {
+        guard isSelected else { return nil }
+        let box = turned(bounds)
+        // A small item keeps its middle free, so it can still be moved
+        guard let handle = BoxHandle.hit(CGPoint(x: point.x, y: -point.y), on: box), BoxHandle.corners.contains(handle) else { return nil }
+        return handle
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard !isHidden, let superview else { return nil }
+        return reach.contains(convert(point, from: superview)) ? self : nil
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds.insetBy(dx: -BoxHandle.reach, dy: -BoxHandle.reach),
+                                       options: [.activeInKeyWindow, .mouseMoved, .mouseEnteredAndExited, .cursorUpdate], owner: self))
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        if let corner = corner(at: point) { corner.cursor.set() } else if reach.contains(point) { NSCursor.openHand.set() }
+    }
+    override func cursorUpdate(with event: NSEvent) { mouseMoved(with: event) }
+    override func mouseExited(with event: NSEvent) { NSCursor.arrow.set() }
 
     override func mouseDragged(with event: NSEvent) {
         guard let superview else { return }
         let point = superview.convert(event.locationInWindow, from: nil)
+        if let resizing {
+            let start = resizing.frame, delta = CGPoint(x: point.x - resizing.point.x, y: resizing.point.y - point.y)
+            // Always in its own shape: a stretched signature isn't yours
+            frame = turned(resizing.corner.resized(turned(start), by: delta, in: turned(pageFrame()), aspect: start.width / max(1, start.height)))
+            needsDisplay = true
+            updateAccessibilityValue()
+            return onMove(self)
+        }
         move(to: CGPoint(x: point.x - dragOffset.x, y: point.y - dragOffset.y))
         updateAccessibilityValue()
         onMove(self)
@@ -342,6 +410,14 @@ final class PDFOverlayItemView: NSView {
 
     func updateAccessibilityValue() {
         setAccessibilityValue("x \(Int(frame.minX.rounded())), y \(Int(frame.minY.rounded())), width \(Int(frame.width.rounded())), height \(Int(frame.height.rounded()))")
+    }
+}
+
+/// The corners of a selected item. They stick out of it, so they are a view of their own.
+private final class CornerDots: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        let box = bounds.insetBy(dx: BoxHandle.reach, dy: BoxHandle.reach)
+        for corner in BoxHandle.corners { BoxHandle.drawDot(at: corner.point(on: box)) }
     }
 }
 

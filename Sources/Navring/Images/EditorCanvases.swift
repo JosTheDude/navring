@@ -35,6 +35,16 @@ private func viewPoint(_ normalized: CGPoint, in rect: CGRect) -> CGPoint {
     CGPoint(x: rect.minX + normalized.x * rect.width, y: rect.minY + normalized.y * rect.height)
 }
 
+private func viewRect(_ normalized: CGRect, in rect: CGRect) -> CGRect {
+    CGRect(origin: viewPoint(normalized.origin, in: rect), size: CGSize(width: normalized.width * rect.width, height: normalized.height * rect.height))
+}
+
+private func normalizedRect(_ box: CGRect, in rect: CGRect) -> CGRect {
+    guard rect.width > 0, rect.height > 0 else { return .zero }
+    return CropGeometry.clampedInside(CGRect(x: (box.minX - rect.minX) / rect.width, y: (box.minY - rect.minY) / rect.height,
+                                             width: box.width / rect.width, height: box.height / rect.height))
+}
+
 private func normalizedPoint(_ point: CGPoint, in rect: CGRect) -> CGPoint? {
     guard rect.width > 0, rect.height > 0 else { return nil }
     return CGPoint(x: min(max((point.x - rect.minX) / rect.width, 0), 1),
@@ -149,25 +159,15 @@ private func configureCanvasAccessibility(_ view: NSView, label: String) {
     view.setAccessibilityHelp("Arrow keys move the selection. Option+arrow keys resize it. Shift makes bigger steps. The [ and ] keys change the selection. Delete removes it.")
 }
 
-final class AnnotationCanvas: NSView {
+/// What the picture editors share: the picture, the keyboard focus, and a cursor that says what a drag would do.
+class EditorCanvas: NSView {
     var image: CGImage { didSet { needsDisplay = true } }
-    private let picture = CanvasPicture()
-    var document: AnnotationDocument
-    var tool: AnnotationKind = .arrow
-    var colorHex = "#FF3B30"
-    var lineWidth = 5.0
-    var textToPlace = "Text"
-    private var activeID: UUID?
-    private var moving = false
-    private var lastPoint = CGPoint.zero
+    fileprivate let picture = CanvasPicture()
 
-    init(image: CGImage, document: AnnotationDocument) {
+    init(image: CGImage) {
         self.image = image
-        self.document = document
         super.init(frame: .zero)
-        wantsLayer = true
-        configureCanvasAccessibility(self, label: "Annotation editor")
-        updateAccessibilityValue()
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.activeInKeyWindow, .inVisibleRect, .mouseMoved, .mouseEnteredAndExited, .cursorUpdate], owner: self))
     }
 
     required init?(coder: NSCoder) { nil }
@@ -187,7 +187,40 @@ final class AnnotationCanvas: NSView {
         return accepted
     }
 
-    private var imageRect: CGRect { aspectFitRect(image: image, in: bounds) }
+    fileprivate var imageRect: CGRect { aspectFitRect(image: image, in: bounds) }
+
+    /// The cursor for a point in this view.
+    func cursor(at point: CGPoint) -> NSCursor { .crosshair }
+
+    override func mouseMoved(with event: NSEvent) { cursor(at: convert(event.locationInWindow, from: nil)).set() }
+    override func cursorUpdate(with event: NSEvent) { mouseMoved(with: event) }
+    override func mouseExited(with event: NSEvent) { NSCursor.arrow.set() }
+
+    fileprivate func drawHandles(on box: CGRect) {
+        for handle in BoxHandle.shown(on: box) { BoxHandle.drawDot(at: handle.point(on: box)) }
+    }
+}
+
+final class AnnotationCanvas: EditorCanvas {
+    var document: AnnotationDocument
+    var tool: AnnotationKind = .arrow
+    var colorHex = "#FF3B30"
+    var lineWidth = 5.0
+    var textToPlace = "Text"
+    private var activeID: UUID?
+    private var moving = false
+    private var lastPoint = CGPoint.zero
+
+    init(image: CGImage, document: AnnotationDocument) {
+        self.document = document
+        super.init(image: image)
+        wantsLayer = true
+        configureCanvasAccessibility(self, label: "Annotation editor")
+        updateAccessibilityValue()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
 
     func updateAccessibilityValue() {
         if let selected = document.annotations.first(where: { $0.id == document.selectedID }) {
@@ -215,19 +248,89 @@ final class AnnotationCanvas: NSView {
             context.restoreGState()
         }
         if let selected = document.annotations.first(where: { $0.id == document.selectedID }) {
-            let box = viewRect(for: selected.bounds, in: rect).insetBy(dx: -4, dy: -4)
-            NSColor.controlAccentColor.setStroke()
-            let path = NSBezierPath(rect: box)
-            path.lineWidth = 1.5
-            path.setLineDash([4, 3], count: 2, phase: 0)
-            path.stroke()
+            if selected.kind != .line, selected.kind != .arrow {
+                NSColor.controlAccentColor.setStroke()
+                let path = NSBezierPath(rect: box(of: selected))
+                path.lineWidth = 1.5
+                path.setLineDash([4, 3], count: 2, phase: 0)
+                path.stroke()
+            }
+            if let reshapable { for (_, point) in grips(on: reshapable) { BoxHandle.drawDot(at: point) } }
         }
         drawFocusRingIfNeeded(self)
     }
 
-    private func viewRect(for normalized: CGRect, in rect: CGRect) -> CGRect {
-        let origin = viewPoint(normalized.origin, in: rect)
-        return CGRect(x: origin.x, y: origin.y, width: normalized.width * rect.width, height: normalized.height * rect.height)
+    private enum Grip { case start, end, side(BoxHandle) }
+    private var grip: Grip?
+    private var gripped: (annotation: Annotation, box: CGRect, point: CGPoint)?
+
+    private func box(of annotation: Annotation) -> CGRect {
+        viewRect(AnnotationRenderer.bounds(of: annotation, imageSize: CGSize(width: image.width, height: image.height)), in: imageRect)
+    }
+
+    /// The selected annotation, while it can be reshaped. Not while drawing freehand, where the next stroke often starts beside the last.
+    private var reshapable: Annotation? {
+        tool == .freehand ? nil : document.annotations.first { $0.id == document.selectedID }
+    }
+
+    private func grips(on annotation: Annotation) -> [(Grip, CGPoint)] {
+        let box = box(of: annotation)
+        switch annotation.kind {
+        case .line, .arrow: return [(.start, viewPoint(annotation.start, in: imageRect)), (.end, viewPoint(annotation.end, in: imageRect))]
+        // Text grows from where it starts
+        case .text: return [(.side(.bottomRight), BoxHandle.bottomRight.point(on: box))]
+        case .step: return BoxHandle.corners.map { (.side($0), $0.point(on: box)) }
+        default: return BoxHandle.shown(on: box).map { (.side($0), $0.point(on: box)) }
+        }
+    }
+
+    private func grip(at point: CGPoint) -> Grip? {
+        guard let annotation = reshapable else { return nil }
+        if let near = grips(on: annotation).filter({ hypot($0.1.x - point.x, $0.1.y - point.y) <= BoxHandle.reach }).first { return near.0 }
+        // With a drawing tool only the dots count, so you can still draw close to the last shape
+        guard tool == .select, ![.line, .arrow, .text, .step].contains(annotation.kind) else { return nil }
+        return BoxHandle.hit(point, on: box(of: annotation)).map { .side($0) }
+    }
+
+    override func cursor(at point: CGPoint) -> NSCursor {
+        switch grip(at: point) {
+        case .side(let handle): return handle.cursor
+        case .start, .end: return .openHand
+        case nil: break
+        }
+        guard tool == .select else { return .crosshair }
+        return hit(point) == nil ? .arrow : .openHand
+    }
+
+    private func hit(_ point: CGPoint) -> Annotation? {
+        document.annotations.last { box(of: $0).insetBy(dx: -BoxHandle.reach, dy: -BoxHandle.reach).contains(point) }
+    }
+
+    private func reshape(to point: CGPoint, keepingShape: Bool) {
+        guard let grip, let gripped else { return }
+        var annotation = gripped.annotation
+        let rect = imageRect
+        switch grip {
+        case .start: annotation.start = normalizedPoint(point, in: rect) ?? annotation.start
+        case .end: annotation.end = normalizedPoint(point, in: rect) ?? annotation.end
+        case .side(let handle):
+            let box = gripped.box, delta = CGPoint(x: point.x - gripped.point.x, y: point.y - gripped.point.y)
+            switch annotation.kind {
+            case .text, .step:
+                // Their size is the line width, and a step grows from its middle
+                let from = annotation.kind == .step ? CGPoint(x: box.midX, y: box.midY) : box.origin
+                let corner = handle.point(on: box), start = CGPoint(x: abs(corner.x - from.x), y: abs(corner.y - from.y))
+                let now = CGPoint(x: (corner.x + delta.x - from.x) * (corner.x < from.x ? -1 : 1), y: (corner.y + delta.y - from.y) * (corner.y < from.y ? -1 : 1))
+                guard start.x > 0, start.y > 0 else { return }
+                annotation.width = AnnotationRenderer.width(of: annotation, scaledBy: max(now.x / start.x, now.y / start.y),
+                                                            imageSize: CGSize(width: image.width, height: image.height))
+            default:
+                let sized = handle.resized(box, by: delta, in: rect, aspect: keepingShape && box.height > 0 ? box.width / box.height : nil)
+                annotation = annotation.fitted(to: normalizedRect(sized, in: rect))
+            }
+        }
+        document.update(annotation)
+        needsDisplay = true
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -237,9 +340,15 @@ final class AnnotationCanvas: NSView {
         document.beginInteraction()
         lastPoint = point
         moving = false
+        grip = grip(at: local)
+        if grip != nil, let reshapable {
+            gripped = (reshapable, box(of: reshapable), local)
+            return
+        }
         switch tool {
         case .select:
-            if let hit = document.hitTest(point) {
+            if let hit = hit(local) {
+                NSCursor.closedHand.set()
                 document.selectedID = hit.id
                 activeID = hit.id
                 moving = true
@@ -268,6 +377,7 @@ final class AnnotationCanvas: NSView {
 
     override func mouseDragged(with event: NSEvent) {
         let local = convert(event.locationInWindow, from: nil)
+        if grip != nil { return reshape(to: local, keepingShape: event.modifierFlags.contains(.shift)) }
         guard let point = normalizedPoint(local, in: imageRect), let activeID,
               var annotation = document.annotations.first(where: { $0.id == activeID }) else { return }
         if moving {
@@ -291,7 +401,10 @@ final class AnnotationCanvas: NSView {
         document.endInteraction()
         activeID = nil
         moving = false
+        grip = nil
+        gripped = nil
         needsDisplay = true
+        mouseMoved(with: event)
     }
 
     private func clampedInside(_ annotation: Annotation) -> Annotation {
@@ -415,40 +528,22 @@ struct AnnotationCanvasView: NSViewRepresentable {
     func rotateRight() { rotation = (rotation + (flipHorizontal == flipVertical ? 1 : 3)) % 4 }
 }
 
-final class CropCanvas: NSView {
-    var image: CGImage { didSet { needsDisplay = true } }
-    private let picture = CanvasPicture()
+final class CropCanvas: EditorCanvas {
     var document: CropDocument
     var aspectRatio: CGFloat?
-    private enum DragMode { case none, create, move, topLeft, topRight, bottomLeft, bottomRight }
+    private enum DragMode { case none, create, move, resize(BoxHandle) }
     private var mode = DragMode.none
     private var startPoint = CGPoint.zero
+    private var startLocal = CGPoint.zero
     private var startRect = CGRect.zero
 
     init(image: CGImage, document: CropDocument) {
-        self.image = image
         self.document = document
-        super.init(frame: .zero)
+        super.init(image: image)
         configureCanvasAccessibility(self, label: "Crop editor")
         updateAccessibilityValue()
     }
     required init?(coder: NSCoder) { nil }
-    override var isFlipped: Bool { true }
-    override var acceptsFirstResponder: Bool { true }
-
-    override func becomeFirstResponder() -> Bool {
-        let accepted = super.becomeFirstResponder()
-        needsDisplay = true
-        return accepted
-    }
-
-    override func resignFirstResponder() -> Bool {
-        let accepted = super.resignFirstResponder()
-        needsDisplay = true
-        return accepted
-    }
-
-    private var imageRect: CGRect { aspectFitRect(image: image, in: bounds) }
 
     private var imageAspect: CGFloat { CGFloat(image.width) / CGFloat(max(1, image.height)) }
 
@@ -471,18 +566,14 @@ final class CropCanvas: NSView {
         [top, bottom, left, right].forEach { $0.fill() }
         NSColor.white.setStroke()
         let border = NSBezierPath(rect: crop); border.lineWidth = 1.5; border.stroke()
-        NSColor.controlAccentColor.setFill()
-        for point in [crop.origin, CGPoint(x: crop.maxX, y: crop.minY), CGPoint(x: crop.minX, y: crop.maxY), CGPoint(x: crop.maxX, y: crop.maxY)] {
-            NSBezierPath(ovalIn: CGRect(x: point.x - 5, y: point.y - 5, width: 10, height: 10)).fill()
-        }
+        drawHandles(on: crop)
         drawFocusRingIfNeeded(self)
     }
 
-    private func viewRect(_ normalized: CGRect, in rect: CGRect) -> CGRect {
-        CGRect(x: rect.minX + normalized.minX * rect.width,
-               y: rect.minY + normalized.minY * rect.height,
-               width: normalized.width * rect.width,
-               height: normalized.height * rect.height)
+    override func cursor(at point: CGPoint) -> NSCursor {
+        let crop = viewRect(document.cropRect, in: imageRect)
+        if let handle = BoxHandle.hit(point, on: crop) { return handle.cursor }
+        return crop.contains(point) ? .openHand : .crosshair
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -490,14 +581,14 @@ final class CropCanvas: NSView {
         let point = convert(event.locationInWindow, from: nil)
         guard let normalized = normalizedPoint(point, in: imageRect) else { return }
         startPoint = normalized
+        startLocal = point
         startRect = document.cropRect
         let crop = viewRect(document.cropRect, in: imageRect)
-        let handles: [(DragMode, CGPoint)] = [(.topLeft, crop.origin), (.topRight, CGPoint(x: crop.maxX, y: crop.minY)),
-                                              (.bottomLeft, CGPoint(x: crop.minX, y: crop.maxY)), (.bottomRight, CGPoint(x: crop.maxX, y: crop.maxY))]
-        if let handle = handles.first(where: { hypot($0.1.x - point.x, $0.1.y - point.y) < 12 }) {
-            mode = handle.0
+        if let handle = BoxHandle.hit(point, on: crop) {
+            mode = .resize(handle)
         } else if document.cropRect.contains(normalized) {
             mode = .move
+            NSCursor.closedHand.set()
         } else {
             mode = .create
             document.cropRect = CGRect(origin: normalized, size: .zero)
@@ -516,18 +607,10 @@ final class CropCanvas: NSView {
                                         to: normalized, aspectRatio: aspectRatio, imageAspect: imageAspect)
         case .move:
             rect = CropGeometry.moved(startRect, by: CGPoint(x: normalized.x - startPoint.x, y: normalized.y - startPoint.y))
-        case .topLeft:
-            rect = CropGeometry.resized(startRect: startRect, corner: .topLeft, to: normalized,
-                                        aspectRatio: aspectRatio, imageAspect: imageAspect)
-        case .topRight:
-            rect = CropGeometry.resized(startRect: startRect, corner: .topRight, to: normalized,
-                                        aspectRatio: aspectRatio, imageAspect: imageAspect)
-        case .bottomLeft:
-            rect = CropGeometry.resized(startRect: startRect, corner: .bottomLeft, to: normalized,
-                                        aspectRatio: aspectRatio, imageAspect: imageAspect)
-        case .bottomRight:
-            rect = CropGeometry.resized(startRect: startRect, corner: .bottomRight, to: normalized,
-                                        aspectRatio: aspectRatio, imageAspect: imageAspect)
+        case .resize(let handle):
+            let image = imageRect, box = viewRect(startRect, in: image)
+            let shape = aspectRatio ?? (event.modifierFlags.contains(.shift) ? box.width / max(1, box.height) : nil)
+            rect = normalizedRect(handle.resized(box, by: CGPoint(x: point.x - startLocal.x, y: point.y - startLocal.y), in: image, aspect: shape), in: image)
         }
         if rect.width > 0.005, rect.height > 0.005 {
             document.cropRect = rect
@@ -537,10 +620,11 @@ final class CropCanvas: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        if mode == .create, document.cropRect.isEmpty { document.cropRect = startRect } // a click, not a drag
+        if case .create = mode, document.cropRect.isEmpty { document.cropRect = startRect } // a click, not a drag
         mode = .none
         needsDisplay = true
         updateAccessibilityValue()
+        mouseMoved(with: event)
     }
 
     override func keyDown(with event: NSEvent) {
@@ -578,47 +662,31 @@ struct CropCanvasView: NSViewRepresentable {
     }
 }
 
-final class RedactionCanvas: NSView {
-    var image: CGImage { didSet { needsDisplay = true } }
-    private let picture = CanvasPicture()
+final class RedactionCanvas: EditorCanvas {
     var regions: [RedactionRegion]
     var selectedID: UUID?
     var defaultStyle: RedactionStyle = .solid
     var onChange: ([RedactionRegion]) -> Void
     var onSelectionChange: (UUID?) -> Void
     private var activeID: UUID?
+    private var hoveredID: UUID?
     private var startPoint = CGPoint.zero
+    private var startLocal = CGPoint.zero
     private var startRect = CGRect.zero
     private var moving = false
+    private var resizing: BoxHandle?
 
     init(image: CGImage, regions: [RedactionRegion], selectedID: UUID?, onChange: @escaping ([RedactionRegion]) -> Void,
          onSelectionChange: @escaping (UUID?) -> Void) {
-        self.image = image
         self.regions = regions
         self.selectedID = selectedID
         self.onChange = onChange
         self.onSelectionChange = onSelectionChange
-        super.init(frame: .zero)
+        super.init(image: image)
         configureCanvasAccessibility(self, label: "Redaction editor")
         updateAccessibilityValue()
     }
     required init?(coder: NSCoder) { nil }
-    override var isFlipped: Bool { true }
-    override var acceptsFirstResponder: Bool { true }
-
-    override func becomeFirstResponder() -> Bool {
-        let accepted = super.becomeFirstResponder()
-        needsDisplay = true
-        return accepted
-    }
-
-    override func resignFirstResponder() -> Bool {
-        let accepted = super.resignFirstResponder()
-        needsDisplay = true
-        return accepted
-    }
-
-    private var imageRect: CGRect { aspectFitRect(image: image, in: bounds) }
 
     func updateAccessibilityValue() {
         if let selected = regions.first(where: { $0.id == selectedID }) {
@@ -641,10 +709,7 @@ final class RedactionCanvas: NSView {
         let rect = imageRect
         picture.draw(image, in: rect)
         for region in regions where region.enabled {
-            let box = CGRect(x: rect.minX + region.rect.minX * rect.width,
-                             y: rect.minY + region.rect.minY * rect.height,
-                             width: region.rect.width * rect.width,
-                             height: region.rect.height * rect.height)
+            let box = viewRect(region.rect, in: rect)
             switch region.style {
             case .solid: NSColor.black.withAlphaComponent(0.88).setFill()
             case .pixelate: NSColor.systemPurple.withAlphaComponent(0.55).setFill()
@@ -655,12 +720,47 @@ final class RedactionCanvas: NSView {
             let path = NSBezierPath(rect: box); path.lineWidth = 1; path.stroke()
             if region.id == selectedID {
                 NSColor.controlAccentColor.setStroke()
-                let selectedPath = NSBezierPath(rect: box.insetBy(dx: -2, dy: -2))
-                selectedPath.lineWidth = 2
-                selectedPath.stroke()
+                path.lineWidth = 2
+                path.stroke()
             }
         }
+        // Over every area, so a neighbour never covers a handle
+        for region in regions where region.enabled && (region.id == selectedID || region.id == hoveredID) {
+            drawHandles(on: viewRect(region.rect, in: rect))
+        }
         drawFocusRingIfNeeded(self)
+    }
+
+    /// What a drag from here would take. The selected area's handles come first, then the smallest area, so one inside another can be reached.
+    private func target(at point: CGPoint) -> (region: RedactionRegion, handle: BoxHandle?)? {
+        let rect = imageRect, enabled = regions.filter(\.enabled)
+        if let selected = enabled.first(where: { $0.id == selectedID }), let handle = BoxHandle.hit(point, on: viewRect(selected.rect, in: rect)) {
+            return (selected, handle)
+        }
+        return enabled.filter { viewRect($0.rect, in: rect).insetBy(dx: -BoxHandle.reach, dy: -BoxHandle.reach).contains(point) }
+            .min { $0.rect.width * $0.rect.height < $1.rect.width * $1.rect.height }
+            .map { ($0, BoxHandle.hit(point, on: viewRect($0.rect, in: rect))) }
+    }
+
+    override func cursor(at point: CGPoint) -> NSCursor {
+        guard let target = target(at: point) else { return .crosshair }
+        return target.handle?.cursor ?? .openHand
+    }
+
+    private func hover(_ id: UUID?) {
+        guard id != hoveredID else { return }
+        hoveredID = id
+        needsDisplay = true
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        hover(target(at: convert(event.locationInWindow, from: nil))?.region.id)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        hover(nil)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -668,10 +768,14 @@ final class RedactionCanvas: NSView {
         let point = convert(event.locationInWindow, from: nil)
         guard let normalized = normalizedPoint(point, in: imageRect) else { return }
         startPoint = normalized
-        if let hit = regions.last(where: { $0.enabled && $0.rect.insetBy(dx: -0.008, dy: -0.008).contains(normalized) }) {
+        startLocal = point
+        resizing = nil
+        if let (hit, handle) = target(at: point) {
             activeID = hit.id
             startRect = hit.rect
-            moving = true
+            resizing = handle
+            moving = handle == nil
+            if moving { NSCursor.closedHand.set() }
             select(hit.id)
         } else {
             let region = RedactionRegion(rect: CGRect(origin: normalized, size: .zero), kind: .manual, text: "Manual", style: defaultStyle)
@@ -688,7 +792,11 @@ final class RedactionCanvas: NSView {
         let point = convert(event.locationInWindow, from: nil)
         guard let normalized = normalizedPoint(point, in: imageRect), let activeID,
               let index = regions.firstIndex(where: { $0.id == activeID }) else { return }
-        if moving {
+        if let resizing {
+            let rect = imageRect, box = viewRect(startRect, in: rect)
+            regions[index].rect = normalizedRect(resizing.resized(box, by: CGPoint(x: point.x - startLocal.x, y: point.y - startLocal.y), in: rect,
+                                                                  aspect: event.modifierFlags.contains(.shift) ? box.width / max(1, box.height) : nil), in: rect)
+        } else if moving {
             var rect = startRect
             rect.origin.x += normalized.x - startPoint.x
             rect.origin.y += normalized.y - startPoint.y
@@ -703,13 +811,15 @@ final class RedactionCanvas: NSView {
 
     override func mouseUp(with event: NSEvent) {
         // Only a stray new area: one that was found can be this thin in a tall picture, and must stay covered
-        if !moving, let activeID, let index = regions.firstIndex(where: { $0.id == activeID }), min(regions[index].rect.width, regions[index].rect.height) < 0.005 {
+        if !moving, resizing == nil, let activeID, let index = regions.firstIndex(where: { $0.id == activeID }), min(regions[index].rect.width, regions[index].rect.height) < 0.005 {
             regions.remove(at: index)
             select(nil)
             onChange(regions)
         }
         activeID = nil
         moving = false
+        resizing = nil
+        mouseMoved(with: event)
     }
 
     private func updateSelectedRect(_ update: (CGRect) -> CGRect) {
