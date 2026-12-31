@@ -17,7 +17,7 @@ root.style.setProperty('--snap', css(spring(0.3, 0.82)))
 root.style.setProperty('--jelly', css(spring(0.5, 0.58)))
 root.style.setProperty('--dither', tile())
 
-// The island is the menu, and it always stays usable. What just happened pours out from under it and hangs below, still joined to it.
+// The island is the menu, and it always stays usable. It grows downward to say what just happened, all in one piece.
 const island = $('#island'), news = $('#news'), views = Object.fromEntries([...document.querySelectorAll('header .view')].map(v => [v.dataset.view, v]))
 const dots = $('.dots', island), places = $('.places', island)
 let busy = false, calm, parcel, opened = null // Where the page was when the phone menu opened
@@ -26,7 +26,7 @@ let sizes = {}, unfolded = -Infinity
 function menu(small) {
   const v = views.nav
   if (sizes.at !== innerWidth) {
-    v.classList.add('sizing'); v.classList.remove('folded'); const open = v.offsetWidth
+    v.classList.add('sizing'); v.style.minWidth = ''; v.classList.remove('folded'); const open = v.offsetWidth
     v.classList.add('folded'); sizes = { at: innerWidth, open, small: v.offsetWidth }
     v.classList.toggle('folded', island.dataset.menu === 'small'); v.offsetWidth; v.classList.remove('sizing')
   }
@@ -34,33 +34,25 @@ function menu(small) {
   v.classList.toggle('folded', small); island.dataset.menu = small ? 'small' : 'open'
   return small ? sizes.small : sizes.open
 }
-const fit = (el, w, h) => Object.assign(el.style, { width: `${w}px`, height: `${h}px`, borderRadius: `${Math.min(h / 2, 30)}px` })
-// The jelly between the menu and the message. Wide while the message squeezes out, thinner the further it stretches
-const neck = Object.assign(document.createElement('div'), { className: 'neck', innerHTML: '<svg aria-hidden="true"><path/><path class="rim"/></svg>' }); news.after(neck)
-let stretch
-function pour(until = performance.now() + 1100) {
-  cancelAnimationFrame(stretch)
-  const a = island.getBoundingClientRect(), b = news.getBoundingClientRect(), gap = b.top - a.bottom
-  neck.classList.toggle('on', gap > 0 && getComputedStyle(news).visibility === 'visible')
-  const foot = 34, waist = Math.max(8, Math.min(26 + (12 - gap) * 6, b.width / 2 - 26 - foot)), mid = gap / 2
-  const side = s => `${s * (waist + foot)} 0C${s * (waist + 9)} 0 ${s * waist} ${mid * 0.4} ${s * waist} ${mid}S${s * (waist + 9)} ${gap} ${s * (waist + foot)} ${gap}`
-  const [fill, rim] = neck.querySelectorAll('path')
-  fill.setAttribute('d', `M${side(-1)}V${gap + 2}H${waist + foot}V${gap}C${waist + 9} ${gap} ${waist} ${gap - mid * 0.4} ${waist} ${mid}S${waist + 9} 0 ${waist + foot} 0V-2H${-waist - foot}Z`)
-  rim.setAttribute('d', `M${side(-1)}M${side(1)}`)
-  neck.style.top = `${a.bottom}px`
-  if (performance.now() < until) stretch = requestAnimationFrame(() => pour(until))
-}
-/** Shows a message under the menu, or tucks it away again without a name. */
+let said = null // The message that shows
+/** How wide a view wants to be, whatever it is stretched to. */
+const natural = v => { v.classList.add('sizing'); const was = v.style.minWidth; v.style.minWidth = ''; const w = v.offsetWidth; v.style.minWidth = was; v.offsetWidth; v.classList.remove('sizing'); return w }
+/** Shows a message in the lower half of the island, or tucks it away again without a name. */
 function tell(name) {
+  if (name && name !== said) { const v = views[name]; v.classList.add('sizing'); v.style.minWidth = `${island.offsetWidth}px`; v.offsetWidth; v.classList.remove('sizing') } // Starts as wide as the menu is now
+  said = name
   for (const n of ['file', 'done']) views[n].classList.toggle('on', n === name)
-  news.classList.toggle('fell', !!name)
-  if (name) fit(news, views[name].offsetWidth, views[name].offsetHeight); else news.removeAttribute('style')
-  pour()
-  root.style.setProperty('--room', name ? `${views[name].offsetHeight - 32}px` : '0px') // The opening's headline makes room
+  news.classList.toggle('fell', !!name); rest()
+  root.style.setProperty('--room', name ? `${views[name].offsetHeight - 36}px` : '0px') // The opening's headline makes room
 }
+/** One black shape: the menu, and under it the list of pages on a phone or what just happened. */
 export const rest = () => {
-  const w = menu(!(opened !== null || scrollY < innerHeight * 0.3 || island.matches(':hover, :focus-within')))
-  fit(island, w, views.nav.offsetHeight + (opened !== null ? places.offsetHeight : 0))
+  const v = opened === null && said ? views[said] : null, nav = views.nav
+  const bar = menu(!(opened !== null || scrollY < innerHeight * 0.3 || island.matches(':hover, :focus-within')))
+  const w = v ? Math.max(bar, Math.min(Math.max(bar + 40, natural(v)), root.clientWidth - 24)) : bar // Swells a little past the menu for a message
+  const h = nav.offsetHeight + (opened !== null ? places.offsetHeight : v ? v.offsetHeight : 0)
+  Object.assign(island.style, { width: `${w}px`, height: `${h}px`, borderRadius: `${Math.min(h / 2, v ? 26 : 30)}px` })
+  nav.style.minWidth = `${w}px`; if (v) v.style.minWidth = `${w}px`
 }
 for (const e of ['pointerenter', 'pointerleave', 'focusin']) island.addEventListener(e, rest)
 island.addEventListener('focusout', () => setTimeout(rest))
@@ -121,7 +113,7 @@ export function delivered(ring, art, title, detail, works = true, sub = 'in the 
     const from = $('.hub', ring.el).getBoundingClientRect(), v = views.done, mini = $('.mini', v), time = 620
     finished(art, title, detail, works, time)
     const x = from.left + from.width / 2, y = from.top + from.height / 2
-    const to = [document.documentElement.clientWidth / 2 - v.offsetWidth / 2 + mini.offsetLeft + mini.offsetWidth / 2, news.offsetTop + mini.offsetTop + mini.offsetHeight / 2] // Where it settles, not where it is on its way there
+    const to = [document.documentElement.clientWidth / 2 - parseFloat(v.style.minWidth) / 2 + mini.offsetLeft + mini.offsetWidth / 2, island.offsetTop + news.offsetTop + mini.offsetTop + mini.offsetHeight / 2] // Where it settles, not where it is on its way there
     const it = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'parcel', ariaHidden: 'true', innerHTML: `<div>${art}</div>` }))
     mini.animate({ opacity: [0, 0] }, time)
     it.animate([

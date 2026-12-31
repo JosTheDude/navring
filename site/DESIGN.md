@@ -1,6 +1,6 @@
 # Navring site design
 
-The look: half a citrus sits on a calm, flat colour like a turntable. It is a real 3D shape with dithered shading, like a two-colour print. The app's own ring floats above it and really works. A black island at the top is the menu. What is happening pours out from under it like jelly, as a second black pill that hangs just below on a soft neck.
+The look: half a citrus sits on a calm, flat colour like a turntable. It is a real 3D shape with dithered shading, like a two-colour print. The app's own ring floats above it and really works. A black island at the top is the menu. It grows downward like jelly to say what is happening, in one solid shape with the menu on top.
 
 ## Fruit and dither
 
@@ -103,7 +103,7 @@ Springs copy SwiftUI's `spring(response, damping)`.
 | What | Value |
 | --- | --- |
 | Island changes shape | spring 0.42, 0.78 |
-| A message pours out from under the menu, and goes back | spring 0.5, 0.58 / 260ms. The neck between them is drawn from where both really are on every frame: wide while they are close, thinner as it stretches |
+| The island grows down for a message, and goes back | height spring 0.5, 0.58, width the island's spring / the island's spring |
 | Fruit turns | tied to the scroll, one eighth of a turn per stop, resting for half of the way |
 | Fruit colour | blends with the same scroll |
 | The page steps back into an iMac | tied to the scroll, over 70% of a screen after the last stop, eased at both ends |
@@ -144,7 +144,7 @@ With reduced motion on, things fade or change at once. Nothing turns.
 ## Rules for the pieces
 
 - Every picture is a real control from the app. It works with a mouse, a finger and the keyboard.
-- The island confirms what a piece did, in a pill that settles 12px under the menu, always joined to it by a neck of the same black: 60px tall, 44px while a file is held. The menu never gives up its place and works the whole time. Presses go through the message to the page. It hides while the phone menu is open, and the opening's headline moves down a little to make room.
+- The island confirms what a piece did, in its own lower half, under the menu: 60px tall, 44px while a file is held, corners 26px. One black shape, never two pieces with a gap or a neck. It swells 20px past the menu on each side, or as far as the message or a phone's screen needs. The menu never gives up its place and works the whole time. Presses go through the message to the page. It hides while the phone menu is open, and the opening's headline moves down a little to make room.
 - A ring under 300px wide lies flat, with a soft shadow. The thick edge and the tilt are only for big rings, because they would fill the gaps between small slices.
 - A ring answers first, in its own middle where you are looking: a line round it, then a tick. Then the result flies up to the island, which lets a message out to catch it. Never only a message somewhere else on the screen.
 - Every slice on every ring does something when pressed. Never only a highlight, and never only "in the app". The build stops if one has nothing to say.
