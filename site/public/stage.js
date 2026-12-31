@@ -6,7 +6,7 @@ import { rings, spring, still } from './ring.js'
 import { Fruit, blend } from './fruit.js'
 import { $, icon, rest, relax, free, holds, after, delivered, holding, aim, squeeze, touchable, effect } from './common.js'
 
-const root = document.documentElement, island = $('#island')
+const root = document.documentElement
 const mac = $('.imac'), screen = $('.screen'), words = $('.words'), dock = $('.stops', screen), desk = $('.desk', screen)
 
 const onStage = () => scrollY < innerHeight * 4.7
@@ -54,9 +54,7 @@ function done(file, i, made) {
   const { title, detail, art, called } = { ...job(slice, file?.dataset, file && first(file)), ...made }
   shown.add(step)
   squeeze(desk, d.at, i, n); half.push(i, n); if (file) setTimeout(() => lean(d.ring.current), 180)
-  // A file that drops by itself never takes the menu from someone using it
-  if (d.intro && island.matches(':hover, :focus-within')) { d.ring.finish(title); later(0) }
-  else delivered(d.ring, art ?? icon(slice[1]), title, detail)
+  delivered(d.ring, art ?? icon(slice[1]), title, detail)
   if (file && !d.intro) setTimeout(() => { picture.innerHTML = art; $('.name', file).textContent = called ?? file.dataset.name }, 160)
   effect(screen, slice[0])
 }

@@ -15,8 +15,8 @@ root.style.setProperty('--dial', css(spring(0.62, 0.84)))
 root.style.setProperty('--snap', css(spring(0.3, 0.82)))
 root.style.setProperty('--dither', tile())
 
-// The island: one black shape that takes the size of whatever it shows.
-const island = $('#island'), views = Object.fromEntries([...island.querySelectorAll('.view')].map(v => [v.dataset.view, v]))
+// The island is the menu, and it always stays usable. What just happened drops out from behind it and settles below.
+const island = $('#island'), news = $('#news'), views = Object.fromEntries([...document.querySelectorAll('header .view')].map(v => [v.dataset.view, v]))
 const dots = $('.dots', island), places = $('.places', island)
 let busy = false, calm, parcel, opened = null // Where the page was when the phone menu opened
 // Scrolling folds the menu: the links slide shut and GitHub keeps only its icon
@@ -32,14 +32,18 @@ function menu(small) {
   v.classList.toggle('folded', small); island.dataset.menu = small ? 'small' : 'open'
   return small ? sizes.small : sizes.open
 }
-export function show(what) {
-  const name = what === 'small' ? 'nav' : what
-  if (name !== 'nav') shut()
-  for (const [n, v] of Object.entries(views)) { v.classList.toggle('on', n === name); v.inert = n !== name }
-  const w = name === 'nav' ? menu(what === 'small') : views[name].offsetWidth, h = views[name].offsetHeight + (opened !== null ? places.offsetHeight : 0)
-  Object.assign(island.style, { width: `${w}px`, height: `${h}px`, borderRadius: `${Math.min(h / 2, 30)}px` })
+const fit = (el, w, h) => Object.assign(el.style, { width: `${w}px`, height: `${h}px`, borderRadius: `${Math.min(h / 2, 30)}px` })
+/** Shows a message under the menu, or tucks it away again without a name. */
+function tell(name) {
+  for (const n of ['file', 'done']) views[n].classList.toggle('on', n === name)
+  news.classList.toggle('fell', !!name)
+  if (name) fit(news, views[name].offsetWidth, views[name].offsetHeight); else news.removeAttribute('style')
+  root.style.setProperty('--room', name ? `${views[name].offsetHeight - 36}px` : '0px') // The opening's headline makes room
 }
-export const rest = () => { if (!busy) show(opened !== null || scrollY < innerHeight * 0.3 || island.matches(':hover, :focus-within') ? 'nav' : 'small') }
+export const rest = () => {
+  const w = menu(!(opened !== null || scrollY < innerHeight * 0.3 || island.matches(':hover, :focus-within')))
+  fit(island, w, views.nav.offsetHeight + (opened !== null ? places.offsetHeight : 0))
+}
 for (const e of ['pointerenter', 'pointerleave', 'focusin']) island.addEventListener(e, rest)
 island.addEventListener('focusout', () => setTimeout(rest))
 
@@ -70,10 +74,10 @@ for (const b of document.querySelectorAll('.lamp')) b.onclick = e => {
   root.classList.add('flip'); document.startViewTransition(flip).finished.finally(() => root.classList.remove('flip'))
 }
 chosen(); addEventListener('storage', chosen); addEventListener('pageshow', chosen)
-/** Something other than the menu is showing. `relax` brings the menu back. */
+/** A message is on its way or showing. `relax` puts it away. */
 export const hold = () => { clearTimeout(calm); clearTimeout(parcel); busy = true }
 export const relax = ms => { clearTimeout(calm); calm = setTimeout(free, ms) }
-export const free = () => { clearTimeout(calm); clearTimeout(parcel); busy = false; rest() }
+export const free = () => { clearTimeout(calm); clearTimeout(parcel); busy = false; tell(null); rest() }
 export const holds = () => busy
 // The first size is just there. Growing into it on every page would be an entrance nobody asked for
 island.classList.add('sizing'); rest(); island.offsetWidth; island.classList.remove('sizing')
@@ -87,7 +91,7 @@ export function finished(art, title, detail, works = true, time = 500) {
   $('.ringed', v).style.display = works ? '' : 'none'
   $('.bar', v).animate({ strokeDashoffset: [1, 0] }, { duration: wait, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'forwards' })
   $('.ringed path', v).animate({ strokeDashoffset: [24, 0] }, { duration: still() ? 0 : 220, delay: wait, easing: 'ease-out', fill: 'both' })
-  hold(); show('done'); after.message(wait + 2400)
+  hold(); tell('done'); after.message(wait + 2400)
 }
 /** For something done on a ring. The ring answers first, where you are looking, then hands the result up to the island. */
 export function delivered(ring, art, title, detail, works = true, sub = 'in the app') {
@@ -96,8 +100,8 @@ export function delivered(ring, art, title, detail, works = true, sub = 'in the 
   parcel = setTimeout(() => {
     const from = $('.hub', ring.el).getBoundingClientRect(), v = views.done, mini = $('.mini', v), time = 620
     finished(art, title, detail, works, time)
-    const box = island.getBoundingClientRect(), x = from.left + from.width / 2, y = from.top + from.height / 2
-    const to = [box.left + box.width / 2 - v.offsetWidth / 2 + mini.offsetLeft + mini.offsetWidth / 2, box.top + mini.offsetTop + mini.offsetHeight / 2]
+    const x = from.left + from.width / 2, y = from.top + from.height / 2
+    const to = [document.documentElement.clientWidth / 2 - v.offsetWidth / 2 + mini.offsetLeft + mini.offsetWidth / 2, news.offsetTop + mini.offsetTop + mini.offsetHeight / 2] // Where it settles, not where it is on its way there
     const it = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'parcel', ariaHidden: 'true', innerHTML: `<div>${art}</div>` }))
     mini.animate({ opacity: [0, 0] }, time)
     it.animate([
@@ -105,7 +109,7 @@ export function delivered(ring, art, title, detail, works = true, sub = 'in the 
       { translate: `${x}px ${y - 16}px`, scale: 1.3, opacity: 1, offset: 0.3, easing: 'cubic-bezier(.5,0,.2,1)' },
       { translate: `${to[0]}px ${to[1]}px`, scale: 1, opacity: 1 },
     ], { duration: time, fill: 'forwards' }).finished.then(() => {
-      it.remove(); if (v.classList.contains('on')) island.animate({ scale: [1, 1.035, 1] }, { duration: 240, easing: 'ease-out' })
+      it.remove(); if (v.classList.contains('on')) news.animate({ scale: [1, 1.035, 1] }, { duration: 240, easing: 'ease-out' })
     })
   }, works ? 640 : 220)
 }
@@ -199,7 +203,7 @@ export function holding(what, d, a) {
     $('.tool', v).innerHTML = '<kbd>⌥ option</kbd>'
     hold()
   } else $('.tool', v).innerHTML = a[0] === null ? 'Choose a tool' : icon(d.ring.slices[a[0]][1]) + d.ring.slices[a[0]][0]
-  show('file')
+  tell('file')
 }
 // Hold the real key and the ones on the page go down with it
 const keys = { Alt: '⌥', Meta: '⌘' }

@@ -1,6 +1,6 @@
 # Navring site design
 
-The look: half a citrus sits on a calm, flat colour like a turntable. It is a real 3D shape with dithered shading, like a two-colour print. The app's own ring floats above it and really works. A black island at the top changes shape to say what is happening.
+The look: half a citrus sits on a calm, flat colour like a turntable. It is a real 3D shape with dithered shading, like a two-colour print. The app's own ring floats above it and really works. A black island at the top is the menu. What is happening drops out from behind it, as a second black pill just below.
 
 ## Fruit and dither
 
@@ -103,6 +103,7 @@ Springs copy SwiftUI's `spring(response, damping)`.
 | What | Value |
 | --- | --- |
 | Island changes shape | spring 0.42, 0.78 |
+| A message drops out from behind the menu, and goes back | the island's spring / 260ms |
 | Fruit turns | tied to the scroll, one eighth of a turn per stop, resting for half of the way |
 | Fruit colour | blends with the same scroll |
 | The page steps back into an iMac | tied to the scroll, over 70% of a screen after the last stop, eased at both ends |
@@ -112,7 +113,7 @@ Springs copy SwiftUI's `spring(response, damping)`.
 | A picked slice jumps out | 260ms `cubic-bezier(.2,.74,.26,1)` |
 | Hover and press | 140 to 160ms, press shrinks to 0.96 |
 | App pieces snap (chosen button, music tab, windows) | spring 0.3, 0.82 |
-| Cards arrive | once when they come into view: the file drops in (spring 0.5, 0.66), the tools rise 40ms apart |
+| The stack | one riffle when it comes into view, each card up 14px, 70ms apart. Folds with spring 0.62, 0.84. The open card leans up to 2.5 degrees to the pointer |
 | A file in a card | turns over for Convert, squashes for Compress, dashes for Speed, hops for the rest. Spring 0.42, 0.62 |
 | Share Safely scan | 1100ms, once when it comes into view |
 | Signature draws | 1200ms, once when it comes into view |
@@ -142,13 +143,13 @@ With reduced motion on, things fade or change at once. Nothing turns.
 ## Rules for the pieces
 
 - Every picture is a real control from the app. It works with a mouse, a finger and the keyboard.
-- The island confirms what a piece did.
-- A ring answers first, in its own middle where you are looking: a line round it, then a tick. Then the result flies up to the island, which opens to catch it. Never only a message somewhere else on the screen.
+- The island confirms what a piece did, in a pill that settles 8px under the menu: 60px tall, 44px while a file is held. The menu never gives up its place and works the whole time. Presses go through the message to the page. It hides while the phone menu is open, and the opening's headline moves down a little to make room.
+- A ring answers first, in its own middle where you are looking: a line round it, then a tick. Then the result flies up to the island, which lets a message out to catch it. Never only a message somewhere else on the screen.
 - Every slice on every ring does something when pressed. Never only a highlight, and never only "in the app". The build stops if one has nothing to say.
 - On the stage a slice with a ring inside opens it, by a press or by resting a file on it. The middle goes back, or on to the next ring. The file on the desk becomes the result until the ring starts over.
 - A tool that has a window in the app opens a small one on the stage: a 440px app window that grows out of the ring's middle (spring 0.42, 0.8) and shrinks back into it. It starts with something sensible already done, so saving always works. What you make in it is what lands on the desk. The red button, Escape, scrolling on or picking up a file closes it.
 - The middle always names the slice under the pointer. A result makes way as soon as you point at another one. The gaps belong to the nearest slice.
-- Under the opening, four cards sum up images, video, audio and PDF for anyone who scrolled past: 2 by 2, one column on a phone. Each has its fruit's wall, one file, six tools as black pills and a link to the rest. Pointing at a tool shows what the file would become. Pressing it, or dropping the file on it, does it. Pressing the file starts it over.
+- Under the opening, a stack of four playing cards sums up images, video, audio and PDF, in the opening's own words. A citrus pip in the corner, the fruit's wall, and a 6px cut in the page's colour round each card, so every one reads as its own card on top of the last. No shadows between them. CSS does the whole layout, so it is right before the script arrives. One is open and the others are folded to a 150px edge, or 62px one under the other up to 1000px wide. The headline is small (up to 42px) and the whole stack is about 300px tall, because it is only a reminder. Press a card, use the arrow keys, or throw the open one to a side. On the open one, pointing at a tool shows what the file would become. Pressing it, or dropping the file on it, does it. Pressing the file starts it over.
 - The styles ring is a whole ring too, in all five styles: sub-rings, tool windows, a middle that goes back or on to the next ring, and four files to drop on it. Its wall and fruit follow the kind. The accent stays the one you chose. Arrows, Return and Escape work on it. On a phone, rings with fewer than eight slices show their names.
 - On the Quick ring, Dark Mode, Focus, Mission Control, Lock and Screenshot do it to the page.
 - The row of stops under the ring says where you are and jumps there.
@@ -209,6 +210,7 @@ With reduced motion on, things fade or change at once. Nothing turns.
 - Anything that moves by itself in a loop.
 - A rectangular focus outline round a ring. Keyboard focus shows on the ring's middle.
 - The island growing from nothing when a page loads.
+- Messages that take the menu's place, so you can't use it.
 - Only a bright page. It was blinding at night.
 - Going dark by itself because the Mac is dark.
 - Icons that tilt or draw themselves again on hover, or the same icon on every row.

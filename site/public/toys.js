@@ -27,11 +27,13 @@ const segs = () => all('.seg').forEach(slide)
 addEventListener('change', e => { const s = e.target.closest?.('.seg'); if (s) slide(s) })
 addEventListener('resize', segs)
 
-// The four kinds in short, for anyone who scrolled past the opening. Pointing at a tool shows what it does, pressing it does it
-for (const el of all('#glance .wall')) {
+// The opening again as a stack of playing cards. Pointing at a tool shows what it does, pressing it does it
+const pip = `<svg class="pip" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12"/><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="8.6"/><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/></svg>`
+for (const el of all('.card')) {
   const { kind } = el.dataset, tools = rings[kind][1].slice(0, 6) // The last two are rings of their own
-  $('.what', el).insertAdjacentHTML('afterend', `<div class="holds">${all('.file', new DOMParser().parseFromString(fileButtons, 'text/html')).find(f => f.dataset.kind === kind).outerHTML}<small></small></div>
-    <div class="chips">${tools.map(([name, mark]) => `<button class="pill">${icon(mark)}<span>${name}</span></button>`).join('')}<a href="/tools/#${kind}">All ${{ image: 'image', video: 'video', audio: 'audio', pdf: 'PDF' }[kind]} tools</a></div>`)
+  $('h3 button', el).insertAdjacentHTML('afterbegin', pip); el.insertAdjacentHTML('beforeend', pip)
+  $('.front', el).insertAdjacentHTML('afterend', `<div class="holds">${all('.file', new DOMParser().parseFromString(fileButtons, 'text/html')).find(f => f.dataset.kind === kind).outerHTML}<small></small></div>`)
+  $('.front', el).insertAdjacentHTML('beforeend', `<div class="chips">${tools.map(([name, mark]) => `<button class="pill">${icon(mark)}<span>${name}</span></button>`).join('')}<a href="/tools/#${kind}">All ${{ image: 'image', video: 'video', audio: 'audio', pdf: 'PDF' }[kind]} tools</a></div>`)
   const file = $('.file', el), thumb = $('.thumb', file), chips = all('.pill', el), f = file.dataset, start = { art: arts[kind], detail: f.size }
   let now = start // What the file is. Pointing at a tool only shows what it would be
   const see = ({ art, called, detail }) => { thumb.innerHTML = art; $('.name', file).textContent = called ?? f.name; $('small', el).textContent = detail }
@@ -57,14 +59,48 @@ for (const el of all('#glance .wall')) {
     drop: () => { const i = over; at(-1); if (i >= 0) press(i) },
   })
   file.onclick = () => { now = start; see(now); move(hop) }
-  if (!still()) {
-    el.classList.add('new')
-    seen(el, () => {
-      el.classList.remove('new')
-      file.animate({ translate: ['0 -70px', '0 0'], rotate: ['-10deg', '0deg'], opacity: [0, 1] }, spring(0.5, 0.66))
-      chips.forEach((b, i) => b.animate({ translate: ['0 18px', '0 0'], opacity: [0, 1] }, { ...spring(0.42, 0.76), delay: 60 + i * 40, fill: 'backwards' }))
+}
+// The stack. One card is open and the others are folded to their edge. The CSS lays them out, side by side or one under the other
+{
+  const deck = $('.deck'), cards = all('.card', deck), names = cards.map(c => $('h3 button', c))
+  let on = 0
+  function lay() {
+    cards.forEach((c, i) => {
+      c.classList.toggle('faceup', i === on); names[i].ariaExpanded = String(i === on)
+      for (const part of ['p', '.chips', '.holds']) $(part, c).inert = i !== on
     })
   }
+  const open = i => { on = (i + 4) % 4; lay() }
+  cards.forEach((c, i) => {
+    names[i].onclick = () => { if (i !== on) open(i) }
+    names[i].onkeydown = e => { const by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]; if (by) { e.preventDefault(); open(i + by); names[on].focus({ preventScroll: true }) } }
+    // The open card leans to the pointer. Throw it to either side and the next one opens
+    let from
+    const lean = (x = 0, y = 0) => { c.style.setProperty('--x', `${x * 5}deg`); c.style.setProperty('--y', `${y * -5}deg`) }
+    c.addEventListener('pointerdown', e => { if (i === on && !e.button && !e.target.closest('.pill, a, .file')) from = { x: e.clientX, id: e.pointerId, by: 0 } })
+    c.addEventListener('pointermove', e => {
+      if (from) {
+        from.by = e.clientX - from.x; if (!from.held && Math.abs(from.by) < 6) return
+        if (!from.held) { from.held = true; c.setPointerCapture(from.id); c.classList.add('thrown') }
+        c.style.translate = `${from.by}px ${Math.abs(from.by) * -0.06}px`; c.style.rotate = `${from.by / 40}deg`
+      } else if (i === on && e.pointerType === 'mouse' && !e.buttons && !still()) { const r = c.getBoundingClientRect(); lean((e.clientX - r.left) / r.width - 0.5, (e.clientY - r.top) / r.height - 0.5) }
+    })
+    c.addEventListener('pointerleave', () => lean())
+    const end = e => {
+      if (!from) return
+      const { by, held } = from, was = [c.style.translate, c.style.rotate]; from = null; if (!held) return
+      c.classList.remove('thrown'); c.style.translate = c.style.rotate = ''; lean()
+      if (!still()) c.animate({ translate: [was[0], '0 0'], rotate: [was[1], '0deg'] }, spring(0.46, 0.72))
+      if (e.type === 'pointerup' && Math.abs(by) > 80) open(on + (by < 0 ? 1 : -1))
+    }
+    c.addEventListener('pointerup', end); c.addEventListener('pointercancel', end)
+  })
+  // As tall as the tallest card needs
+  const fit = () => deck.style.setProperty('--high', `${Math.max(...cards.map(c => $('.front', c).offsetHeight))}px`)
+  let wide; new ResizeObserver(() => { if (deck.clientWidth === wide) return; wide = deck.clientWidth; deck.classList.add('sizing'); fit(); deck.offsetWidth; deck.classList.remove('sizing') }).observe(deck)
+  lay()
+  // A riffle from left to right, once
+  if (!still()) seen(deck, () => cards.forEach((c, i) => c.animate({ translate: ['0 0', '0 -14px', '0 0'] }, { duration: 420, delay: i * 70, easing: 'ease-in-out' })))
 }
 
 // Share Safely
