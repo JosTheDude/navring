@@ -2,6 +2,7 @@
 import { $, touchable } from './common.js'
 import { Fruit, blend } from './fruit.js'
 import { still, spring } from './ring.js'
+import { hand } from './hand.js'
 
 const el = $('.wheel'), desk = $('.desk', el), hub = $('.hubcap', el), card = $('.answer', el), [q, a] = card.children
 const fruit = new Fruit($('canvas', el), { colors: blend('pdf', 'pdf', 0), tilt: 0.5 }), all = [...document.querySelectorAll('.faq details')]
@@ -35,3 +36,4 @@ const place = () => {
   desk.style.setProperty('--x', `${fruit.look.x}px`); desk.style.setProperty('--y', `${fruit.look.y}px`); fruit.draw()
 }
 new ResizeObserver(place).observe(el); place()
+hand(desk, h => h.spin(fruit.look))

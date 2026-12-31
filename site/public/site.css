@@ -127,7 +127,7 @@ section { max-width: 1160px; margin: 0 auto; padding: 0 24px 160px; } #glance { 
 /* The opening again, as a stack of playing cards */
 #glance { padding-bottom: 120px; } #glance h2 { font-size: clamp(30px, 3.2vw, 42px); }
 /* All of the layout is here, so the stack is right before the script arrives. Each card overlaps the one before, with a cut round it in the page's colour */
-.deck { --edge: 150px; --under: 26px; --open: calc(100cqw - 3 * var(--edge) - var(--under)); container-type: inline-size; display: flex; height: var(--high, 286px); margin-top: 28px; }
+.deck { position: relative; --edge: 150px; --under: 26px; --open: calc(100cqw - 3 * var(--edge) - var(--under)); container-type: inline-size; display: flex; height: var(--high, 286px); margin-top: 28px; }
 .wall.card { --size: var(--edge); display: block; flex: none; place-content: start; width: calc(var(--size) + var(--under)); height: 100%; margin-left: calc(var(--under) * -1); min-height: 0; padding: 0; border-radius: 28px; box-shadow: 0 0 0 6px var(--page); user-select: none; -webkit-user-select: none; touch-action: pan-y; transform: perspective(1100px) rotateX(var(--y, 0deg)) rotateY(var(--x, 0deg)); transition: width var(--dial), height var(--dial), transform .3s var(--out), box-shadow .2s; } .wall.card.faceup { --size: var(--open); } .wall.card:first-child { margin-left: 0; }
 .front { width: var(--open); padding: 22px 24px 24px; } .card h3 { font-size: 23px; line-height: 1.2; } .card h3 button { border: 0; background: none; padding: 0; font: inherit; letter-spacing: -.03em; display: flex; align-items: center; gap: 9px; border-radius: 8px; } .card:not(.faceup) h3 button::after { content: ''; position: absolute; inset: 0; } .card :is(.front p, .chips) { opacity: 0; translate: 14px 0; transition: opacity .12s, translate .12s; } .faceup :is(.front p, .chips) { opacity: 1; translate: 0 0; transition: opacity .24s .12s, translate .4s .08s var(--out); } .faceup .chips { transition-delay: .18s, .14s; }
 .front p { font-size: 18px; line-height: 1.4; margin-top: 14px; max-width: 22em; padding-right: 0; } .front p, .chips { width: calc(100% - 190px); }
@@ -281,3 +281,8 @@ footer { padding-top: 72px; font-size: 16px; } footer > div { width: calc(100% -
 /* Taller than wide: no chin or stand, so it reads as a phone or tablet */
 @media (orientation: portrait) { .case { --chin: 16px; border-radius: 40px; background: #17131a; box-shadow: none; } .case i { display: none; } .screen { border-radius: calc(26px * var(--p, 0)); } }
 @media (prefers-reduced-motion: reduce) { .stage { height: 480svh; } html { scroll-behavior: auto; } .panel, .panel.past { translate: 0 0; } *, ::before, ::after { transition-duration: 0s !important; transition-delay: 0s !important; } }
+/* The hand that shows how a toy works. Its fingertip is the point */
+.hand { position: absolute; left: 0; top: 0; z-index: 60; width: 0; height: 0; pointer-events: none; }
+.hand svg { position: absolute; left: -13px; top: -4px; width: 38px; height: 38px; overflow: visible; transform-origin: 34% 10%; fill: none; stroke: #2a0f33; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 4px 6px rgb(42 15 51 / .3)); transition: scale .16s var(--out); }
+.hand .skin { fill: #fff; } .hand.down svg { scale: .84; }
+.hand i { position: absolute; left: -20px; top: -20px; width: 40px; height: 40px; border-radius: 50%; border: 3px solid #fff; opacity: 0; }

@@ -2,6 +2,7 @@
 import { $, icon, finished, ticked, pull, seen } from './common.js'
 import { photo } from './art.js'
 import { still, spring } from './ring.js'
+import { hand } from './hand.js'
 
 const pause = ms => new Promise(r => setTimeout(r, still() ? 0 : ms))
 const el = $('#offline')
@@ -53,3 +54,4 @@ push.onclick = async () => {
   finished(photo, 'Compressed', online ? '2.1 MB, was 8.4 MB' : '2.1 MB, with Wi-Fi off')
 }
 seen(safe, () => setTimeout(shut, still() ? 0 : 420))
+hand(el, async h => { await h.wait(1100); await h.drag(pic, cloud, 700); await h.wait(500) })

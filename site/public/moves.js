@@ -3,6 +3,7 @@ import { $, icon, finished, delivered, pull } from './common.js'
 import { Ring, still, spring } from './ring.js'
 import { job } from './jobs.js'
 import { photo } from './art.js'
+import { hand, at, used } from './hand.js'
 
 const pop = el => { if (!still()) el.animate({ scale: [1, 1.12, 1] }, spring(0.34, 0.6)) }
 
@@ -25,7 +26,7 @@ const open = () => {
 const close = () => { if (!down) return; down = false; cap.classList.remove('down'); shutting = setTimeout(() => { small.close(); hint.innerHTML = idle }, 900) }
 cap.addEventListener('pointerdown', open); addEventListener('pointerup', close); addEventListener('pointercancel', close); addEventListener('blur', close)
 cap.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open() } }); cap.addEventListener('keyup', close)
-addEventListener('keydown', e => { const r = box.getBoundingClientRect(); if (e.key === 'Alt' && r.bottom > 0 && r.top < innerHeight) open() }); addEventListener('keyup', e => { if (e.key === 'Alt') close() })
+addEventListener('keydown', e => { const r = box.getBoundingClientRect(); if (e.key === 'Alt' && r.bottom > 0 && r.top < innerHeight) { used(box); open() } }); addEventListener('keyup', e => { if (e.key === 'Alt') close() })
 
 // Let go
 const land = $('.letgo'), ring = new Ring('image'), held = $('.file', land), file = { kind: 'image', name: 'Mountains.heic', to: 'Mountains.jpg', size: '8.4 MB', small: '2.1 MB' }
@@ -46,4 +47,13 @@ addEventListener('keydown', e => {
   const row = controls[does[e.key]], r = row?.getBoundingClientRect()
   if (!row || e.repeat || r.bottom < 0 || r.top > innerHeight) return
   clearTimeout(lit); for (const c of controls) c.classList.toggle('here', c === row); lit = setTimeout(() => row.classList.remove('here'), 1400)
+})
+
+// Shown in order: pick it up, press, let go
+const pickup = $('.pickup'), one = pickup.querySelectorAll('.file')[2]
+hand(pickup, async h => { await h.drag($('.thumb', one), at(pickup, 0.62, 0.34), 620) })
+hand(box, async h => { await h.go(at(cap, 0.6, 0.6)); h.down(); await h.wait(1500); h.up() })
+hand(land, async h => {
+  const [w, r] = [$('.thumb', held), ring.el]
+  await h.drag(w, at(r, 0.73, 0.27), 900); await h.wait(700)
 })

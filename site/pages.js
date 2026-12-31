@@ -30,7 +30,7 @@ function page(path, { title, about, fruit = 'image', graph, script }, body) {
 <meta property="og:title" content="${plain(title)}"><meta property="og:description" content="${plain(about)}"><meta property="og:url" content="${site}${path}"><meta property="og:image" content="${site}/icon.png">
 <meta name="twitter:card" content="summary"><meta name="twitter:creator" content="@barnav"><meta name="author" content="@barnav">
 <link rel="canonical" href="${site}${path}"><link rel="icon" href="/icon.png"><link rel="stylesheet" href="/desk.css"><link rel="stylesheet" href="/site.css"><link rel="stylesheet" href="/guide.css">
-<link rel="modulepreload" href="/common.js"><link rel="modulepreload" href="/desk.js"><link rel="modulepreload" href="/jobs.js"><link rel="modulepreload" href="/ring.js"><link rel="modulepreload" href="/fruit.js"><link rel="modulepreload" href="/icons.js">
+<link rel="modulepreload" href="/common.js"><link rel="modulepreload" href="/hand.js"><link rel="modulepreload" href="/desk.js"><link rel="modulepreload" href="/jobs.js"><link rel="modulepreload" href="/ring.js"><link rel="modulepreload" href="/fruit.js"><link rel="modulepreload" href="/icons.js">
 <script type="module" src="/guide.js"></script>
 ${script ? `<script type="module" src="${script}"></script>\n` : ''}${swap}${graph ? facts(graph) : ''}</head>
 <body>

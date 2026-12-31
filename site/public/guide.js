@@ -1,4 +1,5 @@
 // The guides: a ring to practise on, steps you can tick off, and the search on the list of guides.
+import { hand } from './hand.js'
 import { $, icon, finished, delivered, holding, aim, squeeze, touchable, relax, holds, rest } from './common.js'
 import { Fruit, blend } from './fruit.js'
 import { rings, spring, still } from './ring.js'
@@ -75,6 +76,14 @@ if (el) {
     mark()
   }
   place(); let was = el.clientWidth
+  // The hand goes the whole way once
+  hand(el, async h => {
+    await h.wait(900)
+    for (let n = 0; n < path.length; n++) {
+      await h.tap(() => { const r = desk.getBoundingClientRect(), s = d.size * 0.33, a = -Math.PI / 2 + want() * 2 * Math.PI / d.ring.slices.length; return [r.left + middle.x + s * Math.cos(a), r.top + middle.y + s * Math.sin(a)] })
+      await h.wait(420)
+    }
+  }, true)
   addEventListener('resize', () => { if (el.clientWidth !== was) { was = el.clientWidth; place() } })
 }
 

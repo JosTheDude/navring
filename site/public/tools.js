@@ -4,6 +4,7 @@ import { Fruit, blend } from './fruit.js'
 import { Ring, rings, still } from './ring.js'
 import { job } from './jobs.js'
 import { fileButtons, others } from './art.js'
+import { hand } from './hand.js'
 
 rings.file = ['Files', [['Convert', 'refresh-cw'], ['Uninstall', 'trash-2'], ['Float', 'layers'], ['AirDrop', 'wifi'], ['Move to', 'folder'], ['Copy to', 'copy'], ['Terminal', 'terminal'], ['More', 'circle-ellipsis']]]
 
@@ -69,3 +70,6 @@ const place = () => {
   Object.assign(fruit.look, { x: spot.x, y: spot.y + size * 0.05, radius: size * 0.62, shade: size / 2, cell: w < 480 ? 1.5 : 2 }); fruit.draw(); mark()
 }
 new ResizeObserver(place).observe(el); place(); light(null); follow()
+hand(el, async h => {
+  for (const i of [0, 1, 2, 3]) { await h.go(() => { const r = el.getBoundingClientRect(), a = (i * 45 - 90) * Math.PI / 180; return [r.left + spot.x + spot.size * 0.33 * Math.cos(a), r.top + spot.y + spot.size * 0.33 * Math.sin(a)] }, i ? 420 : 620); await h.wait(180) }
+}, true)

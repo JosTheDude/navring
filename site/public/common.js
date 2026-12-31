@@ -1,4 +1,5 @@
 // What every page shares: the island, buttons that turn into a tick, fruit you can touch, and the live keycaps.
+import { acting } from './hand.js'
 import { icons } from './icons.js'
 import { spring, still } from './ring.js'
 import { tile } from './fruit.js'
@@ -103,6 +104,7 @@ export const after = { message: relax }
 
 /** The island says what just happened. `works` is false for tools that only open in the app. */
 export function finished(art, title, detail, works = true, time = 500) {
+  if (acting()) return
   const v = views.done, wait = works && !still() ? time : 0
   $('.mini', v).innerHTML = art; $('.title', v).textContent = title; $('.detail', v).textContent = detail
   $('.ringed', v).style.display = works ? '' : 'none'
@@ -112,6 +114,7 @@ export function finished(art, title, detail, works = true, time = 500) {
 }
 /** For something done on a ring. The ring answers first, where you are looking, then hands the result up to the island. */
 export function delivered(ring, art, title, detail, works = true, sub = 'in the app') {
+  if (acting()) return ring.finish(title, works ? '' : sub)
   hold(); ring.finish(title, works ? '' : sub)
   if (still()) return finished(art, title, detail, works)
   parcel = setTimeout(() => {
@@ -214,6 +217,7 @@ export function touchable(f, where, spin, stopped) {
 
 /** What the island shows while a file is in the hand. */
 export function holding(what, d, a) {
+  if (acting()) return
   const v = views.file
   if (what === 'lift') {
     $('.mini', v).innerHTML = $('.thumb', a[0]).innerHTML; $('.what', v).textContent = $('.name', a[0]).textContent

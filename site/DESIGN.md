@@ -116,8 +116,9 @@ Springs copy SwiftUI's `spring(response, damping)`.
 | The stack | one riffle when it comes into view, each card up 14px, 70ms apart. Folds with spring 0.62, 0.84. The open card leans up to 2.5 degrees to the pointer |
 | A file in a card | turns over for Convert, squashes for Compress, dashes for Speed, hops for the rest. Spring 0.42, 0.62 |
 | Share Safely scan | 1100ms, once when it comes into view |
-| Signature draws | 1200ms, once when it comes into view |
-| Background wipes away | 700ms, once when it comes into view |
+| Signature draws | 1700ms with the hand, 1200ms for Sign for me |
+| Background wipes away | 1100ms with the hand, 700ms for a new colour |
+| The hand | comes in from below right in 260ms, moves for 420 to 900ms, presses to 0.84 with a white ring, gone in 200ms. Starts 280ms after the last scroll |
 | Laptop lid | 620ms `cubic-bezier(.5,0,.12,1)` |
 | Rows, pages and questions move | 280 to 340ms |
 | Ring's middle ticks | 400ms round, 220ms tick, gone after 2000ms |
@@ -157,7 +158,9 @@ With reduced motion on, things fade or change at once. Nothing turns.
 - Every button that works turns its icon into a tick, in the same place and size, even when the island says so too. A button with no icon swaps its words for the tick. A button never changes size or shape for it.
 - The menu is About, Tools, Security, FAQ, Guides, each its own page. The page you are on sits on `#2b2b2e`. Then the light switch, a 32px circle. Then GitHub as its own button (`#2b2b2e`, hover `#434347`), then Download. Scrolling folds the links and the switch away and GitHub down to its icon, and a small two-line menu button appears left of GitHub, so it is clear there is more. Pointing at the island opens it again, and so does pressing the button. For 600ms after that a click on a link does nothing, because the links slide in under the pointer. Up to 380px wide, GitHub is always only the icon.
 - On a phone, two lines at the end of the menu open the island downward into the list of pages: 18px, 44px rows. The lines turn into a cross. Scrolling, or a press anywhere else, closes it.
-- One piece plays by itself once, so it says what it does. After that it waits for you.
+- A small white hand plays with each toy once, so it is clear that you can too. It comes in when you stop at a toy, uses it the way you would, puts back what it can and leaves. It sends real pointer events, so the toy itself answers.
+- You always win over the hand. It lets go the moment you press, type or move the mouse over that toy, and a toy you have used is never shown. It never takes the keyboard's focus, and the menu says nothing about what it did. One toy at a time, never in a loop, and not at all with reduced motion.
+- A new toy gets its own few steps with `hand()` from `hand.js`.
 - On a phone the Homebrew button goes away. You can't use it there.
 - In the opening, the ring opens in the middle of the fruit, below the words, never over them.
 

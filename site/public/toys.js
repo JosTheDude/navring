@@ -7,6 +7,7 @@ import { Ring, rings, wedge, spring, still } from './ring.js'
 import { Desk } from './desk.js'
 import { job } from './jobs.js'
 import { edit, editors } from './editor.js'
+import { hand, at as part } from './hand.js'
 import './offline.js'
 
 const all = (s, el = document) => [...el.querySelectorAll(s)]
@@ -101,6 +102,10 @@ for (const el of all('.card')) {
   lay()
   // A riffle from left to right, once
   if (!still()) seen(deck, () => cards.forEach((c, i) => c.animate({ translate: ['0 0', '0 -14px', '0 0'] }, { duration: 420, delay: i * 70, easing: 'ease-in-out' })))
+  hand(deck, async h => {
+    const c = cards[on], file = $('.file', c)
+    await h.wait(700); await h.drag($('.thumb', file), $('.pill', c)); await h.wait(1300); await h.tap($('.thumb', file))
+  })
 }
 
 // Share Safely
@@ -121,6 +126,7 @@ for (const el of all('.card')) {
     for (const s of secrets) { await pause(180); s.ariaPressed = 'true' }
     count()
   })
+  hand(el, async h => { await h.wait(2300); await h.tap(secrets[1]); await h.wait(700); await h.tap(secrets[1], 200) })
 }
 
 // Clipboard
@@ -165,6 +171,7 @@ for (const el of all('.card')) {
   $('.star', el).onclick = () => { shown[at].star = !shown[at].star; draw(at) }
   $('.push', el).onclick = paste
   draw()
+  hand(el, async h => { for (const i of [2, 3]) { await h.tap(part(all('button', list)[i], 0.3)); await h.wait(420) } })
 }
 
 // Music
@@ -205,9 +212,10 @@ for (const el of all('.card')) {
   $('.tab', el).onclick = () => { open(true); if (matchMedia('(hover: hover)').matches) play.focus({ preventScroll: true }) }
   el.onpointerenter = e => { if (e.pointerType === 'mouse') open(true) }
   el.onpointerleave = e => { if (e.pointerType === 'mouse') away = setTimeout(() => { if (!el.contains(document.activeElement) || !document.activeElement.matches(':focus-visible')) open(false) }, 700) }
-  addEventListener('click', e => { if (!e.composedPath().includes(el)) open(false) }) // The path, since pressing play swaps the icon
+  addEventListener('click', e => { if (e.isTrusted && !e.composedPath().includes(el)) open(false) }) // The path, since pressing play swaps the icon
   el.addEventListener('focusout', e => { if (e.relatedTarget && !el.contains(e.relatedTarget)) open(false) })
   load(0, 38); open(false); once(el, () => open(true))
+  hand(el, async h => { await h.wait(700); open(true); await h.wait(600); await h.tap(next); await h.wait(420); await h.slide(seek, seek.max * 0.4) })
 }
 
 // Sign
@@ -237,7 +245,13 @@ for (const el of all('.card')) {
     e.currentTarget.textContent = on ? 'Remove date' : 'Add date'
   }
   save.onclick = () => { ticked(save); finished(pdf, 'Signed', 'Lease signed.pdf') }
-  once(pad, () => { if (pad.dataset.own === undefined) write() })
+  hand(el, async h => {
+    const line = $('path', pad); if (pad.dataset.own !== undefined || save.disabled) return
+    const long = line.getTotalLength(), pen = k => () => { const r = pad.getBoundingClientRect(), p = line.getPointAtLength(long * k); return [r.left + p.x / 260 * r.width, r.top + p.y / 74 * r.height] }
+    let k = 0; h.undo = () => { line.style.strokeDasharray = '' }
+    line.style.strokeDasharray = '0 2'; await h.go(pen(0)); h.el.classList.add('down')
+    await h.go(() => pen(k)(), 1700, { each: e => { k = e; line.style.strokeDasharray = `${e} 2`; h.put(pen(e)()) } })
+  }, true) // As a mouse, so passing over the line signs nothing
 }
 
 // Background
@@ -260,7 +274,7 @@ for (const el of all('.card')) {
     if (still()) return set(to)
     requestAnimationFrame(function step(now) { const p = Math.min(1, (now - start) / 700); set(from + (to - from) * (1 - (1 - p) ** 4)); if (p < 1) requestAnimationFrame(step) })
   }
-  set(100); once(box, () => sweep(50))
+  set(still() ? 50 : 100); hand(el, h => h.slide(range, 45, 1100))
 }
 
 // Merge
@@ -276,6 +290,7 @@ for (const el of all('.card')) {
     if (one) { ticked(push); finished(pdf, 'Merged', '3 PDFs, one file') }
   }
   lay()
+  hand(el, async h => { await h.tap(part(pages[order[2]], 0.9, 0.3)); await h.wait(620); await h.tap(part(pages[order[2]], 0.9, 0.3)) })
 }
 
 // Trim
@@ -318,6 +333,7 @@ for (const el of all('.card')) {
   }
   $('.push', el).onclick = e => { ticked(e.currentTarget); finished(video, 'Trimmed', `${(range[1] - range[0]).toFixed(1)} s kept of ${LONG} s`) }
   set(1, 10.4, true); set(0, 4, true)
+  hand(el, async h => { await h.drag(ends[1], part(strip, 0.56)); await h.wait(260); await h.drag(ends[0], part(strip, 0.16)) })
 }
 
 // Uninstall
@@ -337,6 +353,7 @@ for (const el of all('.card')) {
   el.addEventListener('change', draw)
   push.onclick = () => { trashed = !trashed; draw(); ticked(push); trashed ? finished(icon('trash-2'), 'Moved to Trash', `${sum()} MB. You can undo it`) : finished(icon('undo-2'), 'Put back', 'Everything is where it was') }
   draw()
+  hand(el, async h => { await h.tap(boxes[3]); await h.wait(560); await h.tap(boxes[3], 200) })
 }
 
 // Keep Awake
@@ -349,6 +366,7 @@ for (const el of all('.card')) {
     if (e.target.role === 'switch') { $('.mac', el).classList.toggle('shut', e.target.checked); if (e.target.checked) finished(icon('laptop'), 'Lid closed, still running', until(long())) }
     else finished(icon('coffee'), 'Staying awake', until(long()))
   })
+  hand(el, async h => { await h.tap($('.switch i', el)); await h.wait(1500); await h.tap($('.switch i', el), 200) })
 }
 
 // Focus
@@ -359,6 +377,7 @@ for (const el of all('.card')) {
   wins.forEach(w => { w.onclick = () => { wins.forEach(x => x.ariaPressed = String(x === w)); w.style.zIndex = ++top }; w.onpointerenter = e => { if (e.pointerType === 'mouse' && desk.classList.contains('focus')) w.onclick() } })
   desk.classList.add('focus')
   pill.onclick = () => { const on = desk.classList.toggle('focus'); $('span', pill).textContent = on ? 'Exit Focus' : 'Turn on Focus'; pill.ariaPressed = String(on) }
+  hand(el, async h => { await h.tap(part(wins[0], 0.3, 0.3)); await h.wait(620); await h.tap(part(wins[1], 0.5, 0.2)); await h.wait(620); await h.tap(part(wins[2], 0.8, 0.8)) })
 }
 
 // Clean keyboard
@@ -392,6 +411,7 @@ for (const el of all('.card')) {
     if (box.classList.contains('open')) { if (!e.repeat) lock(); return }
     hit(k); if (k.matches('.cmd')) unlock(k)
   }
+  hand(el, async h => { await h.go(part(box, 0.12, 0.3)); await h.go(part(box, 0.9, 0.3), 620); await h.go(part(box, 0.16, 0.5), 700); await h.go(part(box, 0.8, 0.7), 620) })
 }
 
 // Styles. A whole ring, sub-menus, windows and all, drawn five ways
@@ -527,6 +547,11 @@ for (const el of all('.card')) {
   swatches.forEach(b => b.onclick = () => { paint(b.style.getPropertyValue('--c')); swatches.forEach(x => x.ariaPressed = String(x === b)); any.parentElement.classList.remove('on') })
   any.oninput = () => { paint(any.value); any.parentElement.style.setProperty('--c', any.value); any.parentElement.classList.add('on'); swatches.forEach(x => x.ariaPressed = 'false') }
   big.dataset.material = 'Solid'; paint('#ffab40'); draw('style')
+  hand(el, async h => {
+    const over = i => () => { const r = svg.getBoundingClientRect(), a = ang(i); return [r.left + r.width / 2 + r.width * 0.31 * Math.cos(a), r.top + r.height / 2 + r.height * 0.31 * Math.sin(a)] }
+    for (const i of [1, 2, 3, 4]) { await h.go(over(i), i === 1 ? 620 : 420); await h.wait(160) }
+    await h.tap(over(6), 560); await h.wait(700); await h.tap(svg, 420) // In to File tools, and out again
+  }, true)
 }
 
 // The last ring gets the app
@@ -557,5 +582,6 @@ for (const el of all('.card')) {
   d.meet = () => { const r = wait.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } }
   const lay = () => { const small = innerWidth < 761; Object.assign(half.look, { x: el.clientWidth / 2, y: small ? 462 : 600, radius: small ? 270 : 420, shade: small ? 75 : 70 }); half.draw() }
   new ResizeObserver(lay).observe(el); lay()
+  hand(el, h => h.spin(half.look))
 }
 segs(); document.fonts.ready.then(segs)
