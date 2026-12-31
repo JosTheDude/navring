@@ -129,6 +129,11 @@ Springs copy SwiftUI's `spring(response, damping)`.
 | Menu folds | the island's spring, the words gone in 120ms |
 | Footer juice | rises with the scroll, pushed by the pointer, settles by itself. Still with reduced motion |
 | Step number to tick | spring 0.3, 0.82 |
+| Padlock | falls shut 420ms after it comes into view, rattles 340ms when something is refused |
+| A thing you pull | follows the hand with growing resistance, springs back when let go |
+| A request on the wire | 900ms there, 900ms back, only when pressed |
+| Permission switch | the app's snap spring, and the row's icon tile fills with colour |
+| Lemon | spins 1700ms and slows down, or goes as far as your hand sends it |
 
 With reduced motion on, things fade or change at once. Nothing turns.
 
@@ -144,7 +149,7 @@ With reduced motion on, things fade or change at once. Nothing turns.
 - On the Quick ring, Dark Mode, Focus, Mission Control, Lock and Screenshot do it to the page.
 - The row of stops under the ring says where you are and jumps there.
 - Every button that works turns into a tick, even when the island says so too.
-- The menu is About, Tools, Security, FAQ, Guides, each its own page. The page you are on sits on `#2b2b2e`. Then the light switch, a 32px circle. Then GitHub as its own button (`#2b2b2e`, hover `#434347`), then Download. Scrolling folds the links and the switch away and GitHub down to its icon. Up to 380px wide, GitHub is always only the icon.
+- The menu is About, Tools, Security, FAQ, Guides, each its own page. The page you are on sits on `#2b2b2e`. Then the light switch, a 32px circle. Then GitHub as its own button (`#2b2b2e`, hover `#434347`), then Download. Scrolling folds the links and the switch away and GitHub down to its icon, and a small two-line menu button appears left of GitHub, so it is clear there is more. Pointing at the island opens it again, and so does pressing the button. For 600ms after that a click on a link does nothing, because the links slide in under the pointer. Up to 380px wide, GitHub is always only the icon.
 - On a phone, two lines at the end of the menu open the island downward into the list of pages: 18px, 44px rows. The lines turn into a cross. Scrolling, or a press anywhere else, closes it.
 - One piece plays by itself once, so it says what it does. After that it waits for you.
 - On a phone the Homebrew button goes away. You can't use it there.
@@ -160,9 +165,15 @@ With reduced motion on, things fade or change at once. Nothing turns.
 
 ## About, Tools, Security and FAQ
 
-- The words are in `about.js`, built by `pages.js`. Each page has one headline, one plain paragraph and one thing to play with. The rest is text.
-- Facts sit in rows: 22px term, 19px answer, a `#e3dfe5` line between them. The three moves on About are the same rows with a 38 to 68px term.
+- The words are in `about.js`, built by `pages.js`. Each page has one headline, one plain paragraph and one big thing to play with. Smaller things to press sit in the text, each showing the fact beside it.
+- Facts sit in rows: 22px term, 19px answer, a `#e3dfe5` line between them. Each starts with an icon tile: 44px, 13px corners, in the page's wall colour. The icon shows what the row is about, and it keeps still.
+- Section headlines have no full stop. Page headlines do.
+- About: three moves on three walls (files to pull, a big Option key that also answers the real one, a ring to drop on), and control rows that light up when their real key is pressed.
+- FAQ: a lemon to spin. It picks a question and answers it.
+- Pressing a tool on Tools does its job on the ring beside it, or in the island when the ring is out of sight.
+- Commands inside an answer copy themselves when pressed.
 - On Tools the ring stays beside the list and follows it. Pointing at a tool lights its slice. Pressing a slice colours its row in the wall colour for 2200ms. Up to 1000px wide the ring sits above the list.
+- Security is about locks. The photo's window is a padlock. A sketchy cloud follows the pointer with its eyes, asks for the photo and never gets it. It sleeps when Wi-Fi is off. Under it, the real requests travel along a wire, permissions flip like switches, and a piece of the real code is there to steal. The cloud is a joke about converters in general, never a named one.
 - Security is short: when Navring touches the internet, permissions, and the open code. The weak spots are said elsewhere: no notarization in the FAQ and terms, clipboard history not encrypted in the privacy policy.
 
 ## Voice
@@ -180,6 +191,9 @@ With reduced motion on, things fade or change at once. Nothing turns.
 - Titles and links use the words people search for: "How to compress a PDF on a Mac", `/guides/compress-a-pdf/`.
 - Navring comes first, in a line with the download under the headline and then its steps. Apple's own apps come second, with real steps and an honest catch.
 - Steps are numbered in the fruit's wall colour and tick to plum.
+- Each list of steps has a small citrus that fills one segment per ticked step.
+- The list of guides can be narrowed by kind, or by dropping a real file on the page. Only its name is read, and the page says so.
+- Privacy and terms open in full. A short version is one press away, and the page says the full one counts.
 - Privacy and terms are one 720px column. Every claim must match the app's README.
 
 ## Never
@@ -193,6 +207,7 @@ With reduced motion on, things fade or change at once. Nothing turns.
 - The island growing from nothing when a page loads.
 - Only a bright page. It was blinding at night.
 - Going dark by itself because the Mac is dark.
+- Icons that tilt or draw themselves again on hover, or the same icon on every row.
 - A footer wordmark whose letters lift or change colour one by one.
 - Apple's SF Symbols or SF Pro files on the web. Icons are Lucide.
 - Another product's name, words or pictures.

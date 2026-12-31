@@ -2,7 +2,7 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { groups } from './guides.js'
 import { privacy, terms, updated } from './legal.js'
-import { moves, controls, tools, online, permissions, questions } from './about.js'
+import { moves, controls, tools, online, permissions, loot, questions } from './about.js'
 import { photo, video, pdf, others } from './public/art.js'
 import { rings } from './public/ring.js'
 import { job } from './public/jobs.js'
@@ -49,51 +49,68 @@ ${part('footer')}
 
 const get = `<div class="actions"><a class="btn dark" href="/download" data-icon="download">Download for Mac</a><button class="btn soft" data-brew data-icon="copy">Copy Homebrew command</button></div>`
 const steps = (list, name) => `<ol class="steps" data-name="${plain(name)}">${list.map(s => `<li><label><input type="checkbox"><span class="n"></span><span>${s}</span></label></li>`).join('')}</ol>`
-const links = list => `<ul class="links">${list.map(g => `<li><a href="/guides/${g.slug}/">${g.short}</a></li>`).join('')}</ul>`
+const tile = name => `<span class="tile" data-icon="${name}"></span>`
+// The icon a slice has in the app's rings
+const marks = Object.fromEntries(Object.values(rings).flatMap(([, slices]) => slices))
+const mark = name => { if (!marks[name]) throw new Error(`no icon for ${name}`); return marks[name] }
+Object.assign(marks, { 'Info': 'info', 'Uninstall': 'trash-2', 'Clean keyboard': 'keyboard' })
+const own = { 'what-is-a-radial-menu': 'info', 'convert-without-uploading': 'lock', 'compress-a-photo': 'image', 'compress-a-video': 'play', 'mov-to-mp4': 'play', 'heic-to-jpg': 'image', 'extract-audio-from-a-video': 'music' }
+const links = list => `<ul class="links">${list.map(g => `<li><a href="/guides/${g.slug}/">${tile(own[g.slug] ?? mark(g.path.at(-1) === '1920 px' || g.path[0] === 'Background' ? g.path[g.path.length > 2 ? 1 : 0] : g.path.at(-1)))}${g.short}</a></li>`).join('')}</ul>`
 const art = file => /pdf/i.test(file) ? pdf : /\.mov/.test(file) ? video : /Orange/.test(file) ? others.orange : /Screenshot/.test(file) ? others.shot : /\.app/.test(file) ? others.app : photo
 
+// Just enough colour for a few lines of Swift
+const swift = code => code.split('\n').map(l => `<span class="l">${l.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\b(static|func|guard|else|return|let)\b|\b(Int|CGPoint|CGFloat)\b|\b(\d+)\b|\b(sin|cos|position)\b/g, (m, a, b, c, d) => `<i class="${a ? 'k' : b ? 't' : c ? 'd' : 'f'}">${m}</i>`)}</span>`).join('\n')
+
 // The four pages in the menu
-const rows = list => `<dl class="rows">${list.map(([t, d]) => `<div><dt>${t}</dt><dd>${d}</dd></div>`).join('')}</dl>`
+const rows = (list, kind = '') => `<dl class="rows ${kind}">${list.map(([mark, t, d, more = '']) => `<div><dt>${tile(mark)}${t}</dt><dd>${d}${more}</dd></div>`).join('')}</dl>`
+const ask = ([mark, q, a]) => `<details name="faq"><summary>${tile(mark)}<span>${q}</span></summary><p>${a}</p></details>`
 const asked = list => ({ '@type': 'FAQPage', mainEntity: list.map(([q, a]) => ({ '@type': 'Question', name: words(q), acceptedAnswer: { '@type': 'Answer', text: words(a) } })) })
-const menu = [['about', 'About'], ['tools', 'Every tool'], ['security', 'Security'], ['faq', 'Questions']]
-const next = here => `<section class="more"><div><h2>Keep going.</h2><ul class="links">${menu.filter(([s]) => s !== here).map(([s, n]) => `<li><a href="/${s}/">${n}</a></li>`).join('')}</ul></div>
-  <div><h2>Get Navring.</h2><p class="lead">Free and open source, for macOS 14 or later.</p>${get}</div></section>`
+const menu = [['about', 'About', 'info'], ['tools', 'Every tool', 'layout-grid'], ['security', 'Security', 'lock'], ['faq', 'Questions', 'message-circle']]
+const next = here => `<section class="more"><div><h2>Keep going.</h2><ul class="links">${menu.filter(([s]) => s !== here).map(([s, n, m]) => `<li><a href="/${s}/">${tile(m)}${n}</a></li>`).join('')}</ul></div>
+  <div><h2>Get Navring.</h2><p class="lead">It's free, fully open source, and runs on macOS 14 or later.</p>${get}</div></section>`
 
-page('/about/', { title: 'About', about: 'Navring is a ring of tools for your Mac. It opens under your pointer with what fits the file you are holding, and is gone once you choose.' }, `<section class="hello"><h1>A ring, right where your pointer is.</h1>
-  <p class="lead">Navring is a ring of tools for your Mac. It waits in the menu bar, opens with what fits the file you're holding, and is gone once you choose.</p>
-  <figure><div class="wall try" data-fruit="image" data-kind="image" data-path="Compress" data-done="Compressed|2.1 MB, was 8.4 MB"><canvas aria-hidden="true"></canvas><div class="desk"><button class="file" data-kind="image" aria-label="Mountains.heic. Drag it, or press Return to open its ring."><span class="thumb">${photo}</span><span class="name">Mountains.heic</span></button></div></div>
-  <figcaption>Go on, try it. Drag the photo onto the ring and let go on <b>Compress</b>.</figcaption></figure></section>
+const file = (kind, art, name, label) => `<button class="file" data-kind="${kind}" aria-label="${name}. ${label}"><span class="thumb">${art}</span><span class="name">${name}</span></button>`
+const plays = {
+  pickup: `<div class="desk">${file('pdf', pdf, 'Lease.pdf', 'Pick it up.')}${file('video', video, 'Launch.mov', 'Pick it up.')}${file('image', photo, 'Mountains.heic', 'Pick it up.')}</div>`,
+  summon: `<div class="desk tight"></div><button class="cap" aria-label="The Option key. Hold it to open the ring."><span>⌥</span><small>option</small></button><p class="told" role="status">Press it<span data-mac>, or the real one</span></p>`,
+  letgo: `<div class="desk tight"></div>${file('image', photo, 'Mountains.heic', 'Drag it onto the ring, or press Return to compress it.')}`,
+}
+page('/about/', { title: 'About', about: 'Navring is a ring of tools for your Mac. It opens right under your pointer with what fits the file you\'re holding, and it\'s gone once you choose.', script: '/moves.js' }, `<section class="hello"><h1>A ring, right where your pointer is.</h1>
+  <p class="lead">We put all your Mac's little file jobs in one ring. It waits in the menu bar, opens with what fits the file you're holding, and it's gone once you choose.</p>
+  <figure><div class="wall try" data-fruit="image" data-kind="image" data-path="Compress" data-done="Compressed|2.1 MB, was 8.4 MB"><canvas aria-hidden="true"></canvas><div class="desk">${file('image', photo, 'Mountains.heic', 'Drag it, or press Return to open its ring.')}</div></div>
+  <figcaption>Go on, try it! Drag the photo onto the ring and let go on <b>Compress</b>.</figcaption></figure></section>
 
-<section><h2>Three moves, one hand.</h2><dl class="rows large">${moves.map(([t, d]) => `<div><dt>${t}</dt><dd>${d}</dd></div>`).join('')}</dl></section>
+<section><h2>Three moves, one hand</h2><p class="lead">That's really all there is to it. Feel free to poke at these.</p>
+  <div class="moves">${moves.map(([id, t, d], i) => `<div><div class="wall ${id}" data-fruit="${['pdf', 'image', 'quick'][i]}">${plays[id]}</div><h3>${t}</h3><p>${d}</p></div>`).join('')}</div></section>
 
-<section class="row"><div class="say"><h2>Why a ring?</h2></div><div><p class="lead">In a list, the last item is always the furthest away. In a ring, every choice is the same short move from where you already are. After a while your hand knows the direction, and you stop looking.</p><p><a class="all" href="/guides/what-is-a-radial-menu/">More about radial menus</a></p></div></section>
+<section><h2>All the controls</h2><p data-mac class="lead">Try the real keys on this page, their row lights up.</p>${rows(controls, 'answers')}</section>
 
-<section><h2>All the controls.</h2>${rows(controls)}</section>
-
-<section class="row"><div class="say"><h2>Made in the open.</h2></div><div><p class="lead">Navring is made by <a href="https://x.com/barnav">@barnav</a>. It's free, fully open source <a href="https://github.com/JosTheDude/navring">on GitHub</a>, and built with Apple's own frameworks and nothing else. Found a bug or have an idea? Feel free to send it our way!</p></div></section>
+<section class="row"><div class="say"><h2>Made in the open</h2></div><div><p class="lead">Navring is made by <a href="https://x.com/barnav">@barnav</a>. It's free, fully open source <a href="https://github.com/JosTheDude/navring">on GitHub</a>, and built with Apple's own frameworks and nothing else. Found a bug or have an idea? Feel free to send it our way!</p></div></section>
 
 ${next('about')}`)
 
-page('/tools/', { title: 'Every tool', about: 'Every tool in Navring: convert, compress, trim, merge, sign and more, for images, video, audio, PDFs, files and the Mac itself.', script: '/tools.js' }, `<section class="hello"><h1>Everything in the rings.</h1><p class="lead">We made six rings: one for each kind of thing you can hold, and one for the Mac itself. Every tool has its own direction, so your hand gets to know them.</p></section>
+page('/tools/', { title: 'Every tool', about: 'Every tool in Navring: convert, compress, trim, merge, sign and more, for images, video, audio, PDFs, files and the Mac itself.', script: '/tools.js' }, `<section class="hello"><h1>Everything in the rings.</h1><p class="lead">We made six rings: one for each kind of thing you can hold, and one for the Mac itself. Every tool has its own direction, so your hand gets to know them. Press any of them to see what it does!</p></section>
 <section class="atlas"><div class="map"><div class="wall" data-fruit="image"><canvas aria-hidden="true"></canvas><div class="desk"></div>
     <div class="stops" role="group" aria-label="Which ring">${tools.map(([k, n], i) => `<button data-kind="${k}" aria-current="${!i}">${{ file: 'Files', quick: 'Quick' }[k] ?? n}</button>`).join('')}</div></div></div>
-  <div>${tools.map(([k, n, list]) => `<div class="kind" data-kind="${k}" id="${k}"><h2>${n}</h2><ul>${list.map(([slice, name, text, guide]) => `<li data-slice="${slice}"><b>${name}</b><span>${text}${guide ? ` <a href="/guides/${guide}/" aria-label="Guide: ${groups.flatMap(g => g.guides).find(g => g.slug === guide).short}">Guide</a>` : ''}</span></li>`).join('')}</ul></div>`).join('')}</div></section>
+  <div>${tools.map(([k, n, list]) => `<div class="kind" data-kind="${k}" id="${k}"><h2>${n}</h2><ul>${list.map(([slice, name, text, guide, does = '', says]) => `<li data-slice="${slice}" data-does="${does || slice || name}" data-mark="${mark(does || slice || name)}"${says ? ` data-says="${plain(says)}"` : ''}>${tile(mark(does || slice || name))}<b><button>${name}</button></b><span>${text}${guide ? ` <a href="/guides/${guide}/" aria-label="Guide: ${groups.flatMap(g => g.guides).find(g => g.slug === guide).short}">Guide</a>` : ''}</span></li>`).join('')}</ul></div>`).join('')}</div></section>
 ${next('tools')}`)
 
-page('/security/', { title: 'Security', about: 'Navring runs all tools entirely on your Mac. Here is every time it touches the internet, how we use permissions, and where to find the code.', fruit: 'quick', script: '/offline.js' }, `<section class="hello"><h1>Your files stay put.</h1>
+page('/security/', { title: 'Security', about: 'Navring runs all tools entirely on your Mac. Here is every time it touches the internet, how we use permissions, and where to find the code.', fruit: 'quick', script: '/security.js' }, `<section class="hello"><h1>Your files stay put.</h1>
   <p class="lead">Navring runs all tools entirely on your Mac. No more relying on sketchy cloud convert services to keep your files safe.</p>
   <figure><div class="wall" data-fruit="quick" id="offline"></div></figure></section>
 
-<section><h2>Here's every time Navring touches the internet</h2><p class="lead">Yup, we keep it all public for you to review. Feel free to check our <a href="https://github.com/JosTheDude/navring">codebase</a> to back it up.</p>${rows(online)}</section>
+<section><h2>Here's every time Navring touches the internet</h2><p class="lead">Yup, we keep it all public for you to review. Feel free to check our <a href="https://github.com/JosTheDude/navring">codebase</a> to back it up.</p>${rows(online.map(([t, d, to, sent, back, m]) => [to === 'package' ? 'refresh-cw' : to, t, d, `<div class="wire" data-sent="${plain(sent)}" data-back="${plain(back)}" data-mark="${m}"><span data-icon="laptop"></span><span class="wireway"><i></i></span><span data-icon="${to}"></span></div><div class="under"><p class="told" role="status">Curious what we send?</p><button class="push">Show me</button></div>`]))}</section>
 
-<section><h2>Permissions information</h2><p class="lead">All permissions are fully optional and can be taken back. But if you're curious how we use them...</p>${rows(permissions)}</section>
+<section><h2>Permissions information</h2><p class="lead">All permissions are fully optional and can be taken back. But if you're curious how we use them...</p>${rows(permissions.map(([t, d, on, off], i) => [['accessibility', 'monitor', 'workflow'][i], t, d, `<div class="under"><p class="told" role="status">Off until you say so.</p><button class="flick" role="switch" aria-checked="false" aria-label="${t}" data-on="${plain(on)}" data-off="${plain(off)}"><i></i></button></div>`]))}</section>
 
-<section class="row"><div class="say"><h2>Feel free to steal the code</h2></div><div><p class="lead">Navring is fully open source, so there's nothing to hide. Read it, build it yourself, or take the parts you like for your own app. It's all <a href="https://github.com/JosTheDude/navring">on GitHub</a> under the <a href="https://github.com/JosTheDude/navring/blob/main/LICENSE">MIT license</a>, so just keep our copyright notice with it.</p></div></section>
+<section class="row"><div class="say"><h2>Feel free to steal the code</h2><p class="lead">Navring is fully open source, so there's nothing to hide. Read it, build it yourself, or take the parts you like for your own app.</p><p class="lead">It's all <a href="https://github.com/JosTheDude/navring">on GitHub</a> under the <a href="https://github.com/JosTheDude/navring/blob/main/LICENSE">MIT license</a>, so just keep our copyright notice with it.</p></div>
+  <div class="wall" data-fruit="quick"><div class="win loot"><div class="bar"><b>RingGeometry.swift</b><button class="push" data-icon="copy">Steal it</button></div><pre tabindex="0" aria-label="The code that puts every slice in its place">${swift(loot)}</pre></div></div></section>
 
 ${next('security')}`)
 
-page('/faq/', { title: 'Questions and answers', about: 'Is Navring free? Do my files get uploaded? How do I open the ring? Short answers about installing, using and removing Navring.', fruit: 'pdf', graph: [asked(questions.flatMap(([, list]) => list))] }, `<section class="hello"><h1>Before you ask.</h1><p class="lead">We kept the answers short. If yours isn't here, feel free to <a href="https://github.com/JosTheDude/navring/issues">ask us on GitHub</a>!</p></section>
-${questions.map(([n, list]) => `<section class="faq"><h2>${n}</h2><div>${list.map(([q, a]) => `<details name="faq"><summary>${q}</summary><p>${a}</p></details>`).join('')}</div></section>`).join('\n')}
+page('/faq/', { title: 'Questions and answers', about: 'Is Navring free? Do my files get uploaded? How do I open the ring? Short answers about installing, using and removing Navring.', fruit: 'pdf', script: '/spin.js', graph: [asked(questions.flatMap(([, list]) => list.map(([, ...qa]) => qa)))] }, `<section class="hello"><h1>Before you ask.</h1><p class="lead">We kept the answers short. If yours isn't here, feel free to <a href="https://github.com/JosTheDude/navring/issues">ask us on GitHub</a>! Not sure what to ask? Give the lemon a spin.</p>
+  <figure><div class="wall wheel" data-fruit="pdf"><canvas aria-hidden="true"></canvas><div class="desk"><button class="hubcap" aria-label="Spin for a question">Spin</button></div><div class="win answer" role="status"><b>What should I ask?</b><p>Spin the lemon and we'll pick one for you.</p></div></div></figure></section>
+${questions.map(([n, list]) => `<section class="faq"><h2>${n}</h2><div>${list.map(ask).join('')}</div></section>`).join('\n')}
 ${next('faq')}`)
 
 rmSync(new URL('guides', out), { recursive: true, force: true })
@@ -108,27 +125,29 @@ for (const { name, kind: usual, guides } of groups) guides.forEach((g, i) => {
   ]
   const quick = `${g.file ? `Drag the file, press <kbd>⌥</kbd>` : `Hold <kbd>⌥</kbd> <kbd>⌘</kbd>`} and pick <b>${g.path.join('</b>, then <b>')}</b>.`
   page(`/guides/${g.slug}/`, { title: g.title, about, fruit, graph }, `<section class="ask"><div><h1>${g.title}</h1><p class="lead">${g.answer}</p>
-    <div class="quick"><img src="/icon.png" alt="" width="48" height="48"><p><b>The easy way is Navring.</b> ${quick} It's free, and your files stay on your Mac.</p></div>${get}</div>
+    <div class="quick"><img src="/icon.png" alt="" width="48" height="48"><p><b>The easy way is Navring.</b> ${quick} It's free, and your files never leave your Mac.</p></div>${get}</div>
   <figure><div class="wall try" data-fruit="${fruit}" data-kind="${kind}" data-path="${plain(g.path.join('|'))}" data-done="${plain(g.done.join('|'))}"><canvas aria-hidden="true"></canvas><div class="desk">${g.file ? `<button class="file${g.pile ? ' pile' : ''}" data-kind="${kind}" aria-label="${g.file}. Drag it, or press Return to open its ring."><span class="thumb">${art(g.file)}</span><span class="name">${g.file}</span></button>` : ''}</div></div>
-  <figcaption>Try it here. ${way}</figcaption></figure></section>
+  <figcaption>Go on, try it here! ${way}</figcaption></figure></section>
 
 <section class="ways"><div><h2>${g.two?.[1] ?? `${g.short} with Navring`}</h2>${steps(g.app, g.short)}<p class="catch">${g.note}</p></div>
   <div><h2>${g.two?.[0] ?? `${g.short} with Apple's own apps`}</h2>${steps(g.mac, g.short)}<p class="catch"><b>The catch.</b> ${g.limit}</p></div></section>
 
-<section class="faq"><h2>Good to know.</h2><div>${g.asks.map(([q, a]) => `<details name="faq"><summary>${q}</summary><p>${a}</p></details>`).join('')}</div></section>
+<section class="faq"><h2>Good to know</h2><div>${g.asks.map(qa => ask(['message-circle', ...qa])).join('')}</div></section>
 
-<section class="more"><div><h2>${name}, continued.</h2>${links(others)}<p><a class="all" href="/guides/">All guides</a></p></div>
-  <div><h2>Get Navring.</h2><p class="lead">Free and open source, for macOS 14 or later.</p>${get}</div></section>`)
+<section class="more"><div><h2>More like this</h2>${links(others)}<p><a class="all" href="/guides/">All guides</a></p></div>
+  <div><h2>Get Navring.</h2><p class="lead">It's free, fully open source, and runs on macOS 14 or later.</p>${get}</div></section>`)
 })
 
 page('/guides/', { title: 'Mac guides for PDFs, photos and video', about: 'How to compress, convert, merge, sign and resize files on a Mac. Short guides, with Navring or the apps you already have.' }, `<section class="index"><h1>What do you need done?</h1>
   <p class="lead">Short guides for everyday jobs on your Mac. We'll show you the easy way, plus how to do it with only Apple's apps.</p>
   <label class="find"><span data-icon="search"></span><input type="search" placeholder="Try “compress” or “heic”" aria-label="Search the guides" autocomplete="off" spellcheck="false"><kbd>/</kbd></label>
+  <div class="sorts" role="group" aria-label="What do you have?">${[['pdf', 'file-text', 'A PDF'], ['image', 'image', 'A photo'], ['video', 'play', 'A video or sound'], ['quick', 'folder', 'Something else']].map(([k, m, n]) => `<button data-kind="${k}" data-fruit="${k}" aria-pressed="false" data-icon="${m}">${n}</button>`).join('')}<p data-mac>Or drop a file anywhere on this page. We only read its name!</p></div>
   <p class="none" role="status" hidden>We don't have that one yet. Feel free to <a href="https://github.com/JosTheDude/navring/issues">ask for it on GitHub</a>!</p>
   ${groups.map(g => `<div class="group" data-fruit="${g.kind}"><h2>${g.name}</h2>${links(g.guides).replace(/<li><a href="\/guides\/(.*?)\/"/g, (_, slug) => { const it = g.guides.find(x => x.slug === slug); return `<li data-find="${plain(`${it.title} ${it.short} ${it.also} ${it.answer} ${it.path.join(' ')} ${slug}`).toLowerCase()}"><a href="/guides/${slug}/"` })}</div>`).join('\n  ')}</section>`)
 
 for (const p of [privacy, terms]) page(`/${p.slug}/`, p, `<article class="legal"><h1>${p.title}</h1><p class="lead">${p.lead}</p><p class="date">Last changed ${updated}</p>
-${p.parts.map(([h, html]) => `<h2>${h}</h2>${html}`).join('\n')}</article>`)
+<div class="lengths" role="group" aria-label="How much to read"><button aria-pressed="false" data-icon="type">Short version</button><button aria-pressed="true" data-icon="book-open">Full version</button><p>The full version is the one that counts.</p></div>
+${p.parts.map(([m, short, h, html]) => `<div class="part"><h2>${tile(m)}${h}</h2><p class="brief">${short} <button class="whole">Read it all</button></p><div class="whole-text">${html}</div></div>`).join('\n')}</article>`)
 
 writeFileSync(new URL('robots.txt', out), `User-agent: *\nAllow: /\n\nSitemap: ${site}/sitemap.xml\n`)
 writeFileSync(new URL('sitemap.xml', out), `<?xml version="1.0" encoding="UTF-8"?>
@@ -145,3 +164,4 @@ for (const [kind, [, slices]] of Object.entries(rings)) for (const slice of slic
   const { title, detail } = job(slice, root === 'quick' ? undefined : { kind: root, name: 'A.b', to: 'A.c', size: '2 MB', small: '1 MB' }, root === 'quick' ? undefined : photo)
   if (!title || !detail || /undefined/.test(title + detail)) throw new Error(`${kind}/${slice[0]} does nothing`)
 }
+for (const [kind, , list] of tools) for (const [slice, name, , , does, says] of list) if (!says && !job([does || slice || name, ''], { kind: 'image', name: 'A.b', to: 'A.c', size: '2 MB', small: '1 MB' }).detail) throw new Error(`${kind}/${name} does nothing on the Tools page`)

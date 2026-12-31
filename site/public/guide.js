@@ -1,7 +1,7 @@
 // The guides: a ring to practise on, steps you can tick off, and the search on the list of guides.
 import { $, icon, finished, delivered, holding, aim, squeeze, touchable, relax, holds, rest } from './common.js'
 import { Fruit, blend } from './fruit.js'
-import { rings, still } from './ring.js'
+import { rings, spring, still } from './ring.js'
 import { Desk } from './desk.js'
 import './jobs.js'
 
@@ -79,19 +79,59 @@ if (el) {
 }
 
 for (const list of document.querySelectorAll('.steps')) list.addEventListener('change', () => {
-  if (!$('input:not(:checked)', list)) finished(icon('check'), 'All done', list.dataset.name)
+  slices(list)
+  if (!$('input:not(:checked)', list)) { const m = $('.meter', list.parentElement); if (!still()) m.animate({ rotate: ['0deg', '360deg'], scale: [1, 1.25, 1] }, spring(0.6, 0.7)); finished(icon('check'), 'All done!', list.dataset.name) }
 })
+// A little citrus beside each list fills up, one segment for each step you tick
+const slices = list => { const m = $('.meter', list.parentElement); [...list.querySelectorAll('input')].forEach((b, i) => m.children[i + 1].classList.toggle('full', b.checked)) }
+for (const list of document.querySelectorAll('.steps')) {
+  const n = list.children.length, at = (r, a) => `${(20 + r * Math.sin(a)).toFixed(2)} ${(20 - r * Math.cos(a)).toFixed(2)}`
+  $('h2', list.parentElement).insertAdjacentHTML('beforeend', `<svg class="meter" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18.500"/>${Array.from({ length: n }, (_, i) => { const a = i * 2 * Math.PI / n, b = (i + 1) * 2 * Math.PI / n, m = (a + b) / 2, g = 0.09; return `<path d="M${at(3.5, m)}L${at(14.5, a + g)}A14.500 14.500 0 0 1 ${at(14.5, b - g)}Z"/>` }).join('')}</svg>`)
+  slices(list)
+}
 
 const find = $('.index input')
 if (find) {
+  const kinds = [...document.querySelectorAll('.sorts button')]
+  let only = null
   const items = [...document.querySelectorAll('.links li')], groups = [...document.querySelectorAll('.group')]
   const look = () => {
     const words = find.value.toLowerCase().split(/\s+/).filter(Boolean)
-    for (const i of items) i.hidden = !words.every(w => i.dataset.find.includes(w))
+    for (const i of items) i.hidden = !words.every(w => i.dataset.find.includes(w)) || (only && i.closest('.group').dataset.fruit !== only)
+    for (const b of kinds) b.ariaPressed = String(b.dataset.kind === only)
     for (const g of groups) g.hidden = !$('li:not([hidden])', g)
     $('.none').hidden = groups.some(g => !g.hidden)
   }
-  find.addEventListener('input', look); look()
-  find.addEventListener('keydown', e => { if (e.key === 'Enter') $('.links li:not([hidden]) a')?.click(); if (e.key === 'Escape') { find.value = ''; look() } })
+  find.addEventListener('input', () => { only = null; look() }); look()
+  const sort = kind => { only = kind; find.value = ''; look(); }
+  for (const b of kinds) b.onclick = () => sort(only === b.dataset.kind ? null : b.dataset.kind)
+  // Drop a real file on the page. Only its name is read, never what is in it
+  const types = { pdf: /\.pdf$/i, image: /\.(heic|heif|jpe?g|png|webp|tiff?|gif|avif|bmp)$/i, video: /\.(mov|mp4|m4v|avi|mkv|webm|mp3|m4a|wav|aiff?|flac)$/i, quick: /\.(app|zip|dmg|docx?|rtf|txt|pages)$/i }
+  const page = $('.index'), has = e => e.dataTransfer?.types.includes('Files')
+  let deep = 0
+  addEventListener('dragenter', e => { if (has(e)) { deep++; page.classList.add('over') } })
+  addEventListener('dragleave', e => { if (has(e) && --deep <= 0) { deep = 0; page.classList.remove('over') } })
+  addEventListener('dragover', e => { if (has(e)) e.preventDefault() })
+  addEventListener('drop', e => {
+    if (!has(e)) return
+    e.preventDefault(); deep = 0; page.classList.remove('over')
+    const name = e.dataTransfer.files[0]?.name ?? '', kind = Object.keys(types).find(k => types[k].test(name))
+    if (!kind) return finished(icon('search'), 'Hmm, not that one', 'We don\'t have guides for it yet', false)
+    sort(kind); finished(icon('lock'), 'Here\'s what you can do', 'We only read its name')
+  })
+  find.addEventListener('keydown', e => { if (e.key === 'Enter') $('.links li:not([hidden]) a')?.click(); if (e.key === 'Escape') { find.value = ''; only = null; look() } })
   addEventListener('keydown', e => { if (e.key === '/' && !e.metaKey && !e.ctrlKey && document.activeElement !== find) { e.preventDefault(); find.focus() } })
+}
+
+// The privacy policy and the terms come short or in full
+const brief = $('.legal .lengths')
+if (brief) {
+  const legal = $('.legal'), [short, full] = brief.children
+  const set = on => {
+    const now = () => { legal.classList.toggle('short', on); short.ariaPressed = String(on); full.ariaPressed = String(!on) }
+    now(); if (!still()) for (const p of legal.querySelectorAll('.part')) p.animate({ opacity: [0, 1], translate: ['0 10px', '0 0'] }, { duration: 300, easing: 'cubic-bezier(.2,.74,.26,1)' })
+    for (const p of legal.querySelectorAll('.part')) p.classList.remove('open')
+  }
+  short.onclick = () => set(true); full.onclick = () => set(false)
+  for (const b of legal.querySelectorAll('.whole')) b.onclick = () => b.closest('.part').classList.add('open')
 }

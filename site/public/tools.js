@@ -1,7 +1,9 @@
 // The Tools page: one ring that follows the list. Point at a tool to see its slice, press a slice to find its tool.
-import { $, aim, squeeze, touchable } from './common.js'
+import { $, aim, squeeze, touchable, icon, delivered, finished } from './common.js'
 import { Fruit, blend } from './fruit.js'
 import { Ring, rings, still } from './ring.js'
+import { job } from './jobs.js'
+import { fileButtons, others } from './art.js'
 
 rings.file = ['Files', [['Convert', 'refresh-cw'], ['Uninstall', 'trash-2'], ['Float', 'layers'], ['AirDrop', 'wifi'], ['Move to', 'folder'], ['Copy to', 'copy'], ['Terminal', 'terminal'], ['More', 'circle-ellipsis']]]
 
@@ -44,6 +46,20 @@ ring.el.addEventListener('click', e => {
   light(i); ring.choose(i); squeeze(desk, spot, i, ring.slices.length); fruit.push(i, ring.slices.length)
   clearTimeout(timer); lit?.classList.remove('here'); lit = row; row.classList.add('here'); timer = setTimeout(() => row.classList.remove('here'), 2200)
   row.scrollIntoView({ block: 'center', behavior: still() ? 'auto' : 'smooth' })
+})
+
+// Pressing a tool in the list does it, on the ring beside it
+const samples = Object.fromEntries([...new DOMParser().parseFromString(fileButtons, 'text/html').querySelectorAll('.file')].map(f => [f.dataset.kind, [f.dataset, $('.thumb', f).innerHTML]]))
+samples.file = [{ kind: 'pdf', name: 'Notes.rtf', to: 'Notes.pdf', size: '1.2 MB', small: '400 KB' }, others.shot]
+list.addEventListener('click', e => {
+  const b = e.target.closest('li button'); if (!b) return
+  const li = b.closest('li'), kind = li.closest('.kind').dataset.kind, [file, art] = samples[kind] ?? []
+  if (li.dataset.does === 'Dark Mode') $('.lamp').click()
+  show(kind); const i = sliceOf(li), mark = li.dataset.mark
+  const { title, detail, art: made } = li.dataset.says ? { title: li.dataset.says.split('|')[0], detail: li.dataset.says.split('|')[1] } : job([li.dataset.does, mark], file, art)
+  light(i); ring.choose(i); squeeze(desk, spot, i, ring.slices.length); fruit.push(i, ring.slices.length)
+  const r = el.getBoundingClientRect(), near = r.bottom > 60 && r.top < innerHeight - 60 // On a phone the ring may be out of sight
+  if (near) delivered(ring, made ?? icon(mark), title, detail); else finished(made ?? icon(mark), title, detail)
 })
 
 const place = () => {

@@ -20,7 +20,7 @@ const island = $('#island'), views = Object.fromEntries([...island.querySelector
 const dots = $('.dots', island), places = $('.places', island)
 let busy = false, calm, parcel, opened = null // Where the page was when the phone menu opened
 // Scrolling folds the menu: the links slide shut and GitHub keeps only its icon
-let sizes = {}
+let sizes = {}, unfolded = -Infinity
 function menu(small) {
   const v = views.nav
   if (sizes.at !== innerWidth) {
@@ -28,6 +28,7 @@ function menu(small) {
     v.classList.add('folded'); sizes = { at: innerWidth, open, small: v.offsetWidth }
     v.classList.toggle('folded', island.dataset.menu === 'small'); v.offsetWidth; v.classList.remove('sizing')
   }
+  if (!small && island.dataset.menu === 'small') unfolded = performance.now()
   v.classList.toggle('folded', small); island.dataset.menu = small ? 'small' : 'open'
   return small ? sizes.small : sizes.open
 }
@@ -50,6 +51,10 @@ addEventListener('pointerdown', e => { if (!island.contains(e.target)) fold() })
 addEventListener('scroll', () => { if (opened !== null && Math.abs(scrollY - opened) > 24) fold() }, { passive: true })
 addEventListener('keydown', e => { if (e.key === 'Escape' && opened !== null) { fold(); dots.focus() } })
 addEventListener('resize', fold); addEventListener('pageshow', e => { if (e.persisted) fold() })
+// The small menu button only shows while the menu is folded. Pointing at the island opens it, and so does a tap
+$('.unfold', island).onclick = e => { if (e.pointerType !== 'mouse') $('.wide a', views.nav).focus() }
+// A click meant for that button must not land on the link that slides in under the pointer
+$('.wide', views.nav).addEventListener('click', e => { if (e.detail && e.timeStamp - unfolded < 600) { e.preventDefault(); e.stopPropagation(); document.activeElement.blur() } }, true)
 // Light until you choose. The choice stays in this browser
 function lights(now) {
   const bar = $('meta[name=theme-color]'); if (bar) bar.content = now === 'dark' ? '#421322' : '#ffb42e'
@@ -153,10 +158,10 @@ function splash(where, x, y, near, a, arc) {
 
 export const squeeze = (where, { x, y, size }, i, n = 8) => splash(where, x, y, size * 0.47, (i * 360 / n - 90) * Math.PI / 180, 1.17)
 
-/** Press a fruit and it gives, with a splash under your finger. With `spin` you can also turn it and let it run. */
-export function touchable(f, where, spin) {
+/** Press a fruit and it gives, with a splash under your finger. With `spin` you can also turn it and let it run, and `stopped` hears when it is done. */
+export function touchable(f, where, spin, stopped) {
   const { look } = f, spot = e => { const r = where.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top; return { x, y, dx: (x - look.x) / look.radius, dy: (y - look.y) / look.radius / Math.cos(look.tilt) } }
-  const on = e => !e.target.closest('button, a, .slice, .floor, .hub, .controls') && Math.hypot(spot(e).dx, spot(e).dy) < 1
+  const on = e => !e.target.closest('button, a, .slice, .floor, .hub, .controls, .answer') && Math.hypot(spot(e).dx, spot(e).dy) < 1
   let grip, speed = 0
   where.addEventListener('pointermove', e => { if (!grip) where.style.cursor = on(e) ? spin ? 'grab' : 'pointer' : '' })
   where.addEventListener('pointerdown', e => {
@@ -174,11 +179,12 @@ export function touchable(f, where, spin) {
     if (!grip) return
     const { far, t } = grip, s = spot(e); grip = null; where.style.cursor = spin ? 'grab' : 'pointer'
     if (far < 2) { f.push(Math.atan2(s.dx, -s.dy) / Math.PI * 4); return splash(where, s.x, s.y, 6, 0, 2 * Math.PI) }
-    if (still() || e.timeStamp - t > 80) return
+    if (still() || e.timeStamp - t > 80) return stopped?.()
     speed = Math.max(-1.2, Math.min(1.2, speed)); let was = performance.now()
     requestAnimationFrame(function run(now) {
       const ms = Math.min(32, Math.max(0, now - was)); was = now
-      if (grip || Math.abs(speed) < 0.004) return
+      if (grip) return
+      if (Math.abs(speed) < 0.004) return stopped?.()
       look.turn += speed * ms; speed *= Math.exp(-ms / 420); f.draw(); requestAnimationFrame(run)
     })
   })
@@ -201,5 +207,31 @@ const press = (e, on) => { if (keys[e.key]) for (const k of document.querySelect
 addEventListener('keydown', e => press(e, true)); addEventListener('keyup', e => press(e, false))
 addEventListener('blur', () => { for (const k of document.querySelectorAll('kbd.down')) k.classList.remove('down') })
 
+/** Something you can pick up. It stretches after the hand, `far` at most, and springs home when you let go. `move` and `drop` hear where it is. */
+export function pull(el, { far = Infinity, move, drop } = {}) {
+  let from, was
+  const by = e => { const x = e.clientX - from.x, y = e.clientY - from.y, d = Math.hypot(x, y), k = far === Infinity || !d ? 1 : far * (1 - Math.exp(-d / far)) / d; return { x: x * k, y: y * k, d } }
+  el.addEventListener('pointerdown', e => { if (e.button) return; el.setPointerCapture(e.pointerId); from = { x: e.clientX, y: e.clientY }; was = 0 })
+  el.addEventListener('pointermove', e => { if (!from) return; const p = by(e); was = Math.max(was, p.d); if (was < 4) return; el.classList.add('pulled'); el.style.translate = `${p.x}px ${p.y}px`; move?.(p, e) })
+  const end = e => {
+    if (!from) return
+    const p = by(e), at = el.style.translate; from = null; el.classList.remove('pulled'); el.style.translate = ''
+    if (was >= 4) { if (!still()) el.animate({ translate: [at, '0 0'] }, spring(0.42, 0.58)); drop?.(p, e) }
+  }
+  el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end)
+  el.addEventListener('click', e => { if (was >= 4) { e.stopImmediatePropagation(); was = 0 } }, true) // Letting go is not a press
+}
+
+/** Calls `then` once, when most of `el` is on the screen. */
+export function seen(el, then) {
+  const eye = new IntersectionObserver(([e]) => { if (e.isIntersecting) { eye.disconnect(); then() } }, { threshold: 0.6 }); eye.observe(el)
+}
+
 for (const el of document.querySelectorAll('[data-icon]')) el.insertAdjacentHTML('afterbegin', icon(el.dataset.icon))
 for (const el of document.querySelectorAll('[data-brew]')) el.onclick = copyBrew
+// A command inside a sentence copies itself when you press it
+for (const code of document.querySelectorAll('main :is(details, .part, .rows) code')) if (code.textContent.startsWith('brew')) {
+  const b = Object.assign(document.createElement('button'), { className: 'copy', ariaLabel: `Copy ${code.textContent}` })
+  code.replaceWith(b); b.append(code)
+  b.onclick = async () => { try { await navigator.clipboard.writeText(code.textContent); finished(icon('clipboard'), 'Copied', 'Paste it into Terminal') } catch { finished(icon('terminal'), 'Copy this', code.textContent, false) } }
+}
