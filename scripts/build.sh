@@ -6,6 +6,8 @@ cd "$(dirname "$0")/.."
 APP=build/Navring.app
 VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" Resources/Info.plist)
 ARCHS=${ARCHS:-"arm64 x86_64"}
+# The team that will sign with a Developer ID. Empty until there is one: see docs/NOTARIZATION.md
+APPLE_TEAM_ID=${APPLE_TEAM_ID:-}
 
 rm -rf build && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 # Each architecture gets its own scratch folder, because SwiftPM locks it, so they can build at the same time
@@ -24,7 +26,25 @@ lipo -create $SLICES -output "$APP/Contents/MacOS/Navring"
 rm $SLICES
 cp Resources/AppIcon.icns "$APP/Contents/Resources/"
 cp Resources/Info.plist "$APP/Contents/"
-codesign --force --sign "${SIGN_IDENTITY:--}" --options runtime --entitlements Resources/Navring.entitlements "$APP"
+sign() { codesign --force --sign "${SIGN_IDENTITY:--}" --options runtime --entitlements Resources/Navring.entitlements "$@" "$APP"; }
+case "${SIGN_IDENTITY:-}" in
+"Developer ID Application: "*) sign --timestamp ;; # notarization needs Apple's timestamp
+"JosTheDude Code Signing")
+    # The updater only installs what fits the running app's own rule, so the last releases with this certificate must already accept the Developer ID
+    if [ -n "$APPLE_TEAM_ID" ]; then
+        sign --requirements "=designated => identifier \"io.github.josthedude.Navring\" and (certificate leaf = H\"b582ff449771cbd029196763067f66b381162225\" or (anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = \"$APPLE_TEAM_ID\"))"
+    else
+        sign
+    fi ;;
+*) sign ;;
+esac
+if [ -n "${NOTARY_KEY_ID:-}" ]; then
+    ditto -c -k --keepParent "$APP" build/notarize.zip
+    xcrun notarytool submit build/notarize.zip --key "$NOTARY_KEY" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER" --wait --timeout 30m
+    rm build/notarize.zip
+    # Before packaging, so that the copies in the zip and the disk image open without internet. Fails if Apple said no.
+    xcrun stapler staple "$APP"
+fi
 ditto -c -k --keepParent "$APP" "build/Navring-$VERSION.zip"
 
 # The disk image: the app beside a link to Applications, laid out by the files that scripts/disk-image.* made

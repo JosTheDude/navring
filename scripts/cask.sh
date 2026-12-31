@@ -11,6 +11,16 @@ navring) OTHER=navring@beta LIVECHECK='url :url
 navring@beta) OTHER=navring LIVECHECK='skip "Updated by the release workflow"' ;;
 *) echo "unknown cask $NAME" >&2; exit 1 ;;
 esac
+# A stapled app has Apple's ticket in this file, and opens without help
+POSTFLIGHT=
+if ! unzip -Z1 "build/Navring-$VERSION.zip" | grep -qx Navring.app/Contents/CodeResources; then
+    POSTFLIGHT='
+  # Release builds are not notarized, so Gatekeeper would block the first launch.
+  postflight_steps do
+    run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{appdir}}/Navring.app"]
+  end
+'
+fi
 cat <<CASK
 cask "$NAME" do
   version "$VERSION"
@@ -30,12 +40,7 @@ cask "$NAME" do
   depends_on macos: :sonoma
 
   app "Navring.app"
-
-  # Release builds are not notarized, so Gatekeeper would block the first launch.
-  postflight_steps do
-    run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{appdir}}/Navring.app"]
-  end
-
+$POSTFLIGHT
   uninstall quit: "io.github.josthedude.Navring"
 
   # The folder in the trash list holds the note that sleep must be turned back on, so that happens first. The rule
